@@ -212,6 +212,7 @@ struct PlayerKeys: NSViewRepresentable {
         weak var session: MPVSession?
         private var monitor: Any?
         private var normalPresentation: NSApplication.PresentationOptions?
+        private var fullscreenDelegate: FullscreenDelegate?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -220,6 +221,10 @@ struct PlayerKeys: NSViewRepresentable {
             stop()
             guard let window else { return }
             session?.window = window
+            let delegate = FullscreenDelegate(forwardingTo: window.delegate)
+            delegate.window = window
+            fullscreenDelegate = delegate
+            window.delegate = delegate
             let center = NotificationCenter.default
             for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didBecomeKeyNotification,
                          NSWindow.didResignKeyNotification] {
@@ -249,11 +254,10 @@ struct PlayerKeys: NSViewRepresentable {
                 return
             }
             let options = NSApp.presentationOptions
-            if normalPresentation == nil { normalPresentation = options }
+            if normalPresentation == nil { normalPresentation = fullscreenDelegate?.originalOptions ?? options }
             // Auto-hide still reveals the system bar at the screen edge. While this fullscreen
             // player has focus, hide it completely using AppKit's presentation mode.
-            var fullscreen = options.subtracting([.autoHideMenuBar, .autoHideDock, .autoHideToolbar])
-            fullscreen.formUnion([.fullScreen, .hideMenuBar, .hideDock])
+            let fullscreen = FullscreenDelegate.playerOptions(options)
             if options != fullscreen { NSApp.presentationOptions = fullscreen }
         }
 
@@ -266,6 +270,11 @@ struct PlayerKeys: NSViewRepresentable {
         func stop() {
             NotificationCenter.default.removeObserver(self)
             restorePresentation()
+            if let fullscreenDelegate, let window = fullscreenDelegate.window,
+               window.delegate === fullscreenDelegate {
+                window.delegate = fullscreenDelegate.original
+            }
+            fullscreenDelegate = nil
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
         }
@@ -283,6 +292,37 @@ struct PlayerKeys: NSViewRepresentable {
             }
             return false
         }
+    }
+}
+
+/// Supplies the presentation options as AppKit enters the native fullscreen Space.
+private final class FullscreenDelegate: NSObject, NSWindowDelegate {
+    weak var window: NSWindow?
+    weak var original: (any NSWindowDelegate)?
+
+    private(set) var originalOptions: NSApplication.PresentationOptions?
+
+    init(forwardingTo original: (any NSWindowDelegate)?) {
+        self.original = original
+    }
+
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
+        let options = original?.window?(window, willUseFullScreenPresentationOptions: proposedOptions) ?? proposedOptions
+        originalOptions = options
+        return Self.playerOptions(options)
+    }
+
+    static func playerOptions(_ options: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
+        options.subtracting([.autoHideMenuBar, .autoHideDock, .autoHideToolbar])
+            .union([.fullScreen, .hideMenuBar, .hideDock])
+    }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
     }
 }
 

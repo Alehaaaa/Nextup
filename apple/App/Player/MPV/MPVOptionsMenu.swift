@@ -4,43 +4,16 @@ import NextupKit
 /// Audio, subtitles (the file's own and downloaded), timing, speed and chapters in one system menu.
 struct MPVOptionsMenu: View {
     let session: MPVSession
+    @State private var episodes: [Episode] = []
+    var timeline = false
     var body: some View {
+        if timeline { timelineControls } else { options }
+    }
+
+    @ViewBuilder
+    private var options: some View {
         let player = session.player
         Menu {
-            let audio = player.tracks.filter { $0.kind == .audio }
-            if audio.count > 1 {
-                Menu("Audio", systemImage: "waveform") {
-                    ForEach(audio) { track in
-                        Button { player.select(track, kind: .audio) } label: { row(track.title, track.selected) }
-                    }
-                }
-            }
-            Menu("Subtitles", systemImage: "captions.bubble") {
-                let subs = player.tracks.filter { $0.kind == .sub }
-                Button { player.select(nil, kind: .sub) } label: { row("Off", !subs.contains(where: \.selected)) }
-                ForEach(subs) { track in
-                    Button { player.select(track, kind: .sub) } label: { row(track.title, track.selected) }
-                }
-                if !session.subtitleTracks.isEmpty {
-                    Menu("Download Subtitles", systemImage: "arrow.down.circle") {
-                        ForEach(session.subtitleTracks.map(\.lang).uniquedInOrder(), id: \.self) { code in
-                            let tracks = session.subtitleTracks.filter { $0.lang == code }
-                            Menu("\(SubtitleTrack.languageName(code)) (\(tracks.count))") {
-                                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                                    Button { session.add(track) } label: { row("\(track.source) \(index + 1)", session.addedSubtitleID == track.id) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Menu("Subtitle Style", systemImage: "textformat") { subtitleAppearance }
-            Menu("Subtitle Timing", systemImage: "timer") {
-                ForEach([-1.0, -0.5, -0.1, 0.1, 0.5, 1.0], id: \.self) { step in
-                    Button(String(format: step < 0 ? "Earlier by %.1f s" : "Later by %.1f s", abs(step))) { session.subtitleDelay += step }
-                }
-                Button("Reset") { session.subtitleDelay = 0 }.disabled(session.subtitleDelay == 0)
-            }
             Menu("Playback Speed", systemImage: "gauge.with.dots.needle.67percent") {
                 ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { value in
                     Button { player.setSpeed(value) } label: { row(value == 1 ? "Normal" : String(format: "%gx", value), player.speed == value) }
@@ -49,15 +22,6 @@ struct MPVOptionsMenu: View {
             Button { withAnimation { player.fillsScreen.toggle() } } label: {
                 Label(player.fillsScreen ? "Fit to Screen" : "Zoom to Fill",
                       systemImage: player.fillsScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-            }
-            if !session.chapters.isEmpty {
-                Menu("Chapters", systemImage: "list.bullet.rectangle") {
-                    ForEach(session.chapters) { chapter in
-                        Button { session.seek(to: chapter.time) } label: {
-                            Text("\(chapter.title)  \(Self.clock(chapter.time))")
-                        }
-                    }
-                }
             }
             Section {
                 ForEach(ExternalPlayer.options(for: session.request.url).filter { $0.name != "Browser" }) { option in
@@ -72,6 +36,101 @@ struct MPVOptionsMenu: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
+    }
+
+    var timelineControls: some View {
+        let audio = session.player.tracks.filter { $0.kind == .audio }
+        return HStack(spacing: 8) {
+            timelineMenu("Subtitles", symbol: "captions.bubble") {
+                subtitleTracks
+                Divider()
+                Menu("Subtitle Style", systemImage: "textformat") { subtitleAppearance }
+                Menu("Subtitle Timing", systemImage: "timer") { subtitleTiming }
+            }
+            if audio.count > 1 {
+                timelineMenu("Audio", symbol: "waveform") {
+                    ForEach(audio) { track in
+                        Button { session.player.select(track, kind: .audio) } label: { row(track.title, track.selected) }
+                    }
+                }
+            }
+            if !session.chapters.isEmpty {
+                timelineMenu("Chapters", symbol: "list.bullet.rectangle") { chapters }
+            }
+            if session.request.season != nil, !session.request.isClip {
+                timelineMenu("Episodes", symbol: "rectangle.stack") {
+                    if episodes.isEmpty { Text("Episodes Unavailable") }
+                    ForEach(episodes) { episode in
+                        let current = episode.number == session.request.episode
+                        Button {
+                            Task { await session.play(episode: episode, finished: false) }
+                        } label: {
+                            row("\(episode.code) · \(episode.title)", current)
+                        }
+                        .disabled(current)
+                    }
+                }
+            }
+        }
+        .task(id: session.request.playbackKey) {
+            episodes = []
+            let request = session.request
+            guard let season = request.season, !request.isClip else { return }
+            let result = await session.appModel.episodes(of: request.item, season: season)
+            guard !Task.isCancelled else { return }
+            episodes = result ?? []
+        }
+    }
+
+    private func timelineMenu<Content: View>(_ title: String, symbol: String,
+                                              @ViewBuilder content: () -> Content) -> some View {
+        Menu(content: content) {
+            PlayerGlyph(symbol: symbol)
+        }
+        .accessibilityLabel(title)
+        .help(title)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+    }
+
+    @ViewBuilder
+    private var subtitleTracks: some View {
+        let player = session.player
+        let subs = player.tracks.filter { $0.kind == .sub }
+        Button { player.select(nil, kind: .sub) } label: { row("Off", !subs.contains(where: \.selected)) }
+        ForEach(subs) { track in
+            Button { player.select(track, kind: .sub) } label: { row(track.title, track.selected) }
+        }
+        if !session.subtitleTracks.isEmpty {
+            Menu("Download Subtitles", systemImage: "arrow.down.circle") {
+                ForEach(session.subtitleTracks.map(\.lang).uniquedInOrder(), id: \.self) { code in
+                    let tracks = session.subtitleTracks.filter { $0.lang == code }
+                    Menu("\(SubtitleTrack.languageName(code)) (\(tracks.count))") {
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                            Button { session.add(track) } label: { row("\(track.source) \(index + 1)", session.addedSubtitleID == track.id) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var subtitleTiming: some View {
+        ForEach([-1.0, -0.5, -0.1, 0.1, 0.5, 1.0], id: \.self) { step in
+            Button(String(format: step < 0 ? "Earlier by %.1f s" : "Later by %.1f s", abs(step))) { session.subtitleDelay += step }
+        }
+        Button("Reset") { session.subtitleDelay = 0 }.disabled(session.subtitleDelay == 0)
+    }
+
+    @ViewBuilder
+    private var chapters: some View {
+        ForEach(session.chapters) { chapter in
+            Button { session.seek(to: chapter.time) } label: {
+                Text("\(chapter.title)  \(Self.clock(chapter.time))")
+            }
+        }
     }
 
     @ViewBuilder

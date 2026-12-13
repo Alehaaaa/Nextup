@@ -217,6 +217,8 @@ struct MPVPlayerScreen: View {
                         .heroScaled(compact ? 1 : HeroScale.factor(for: size))
                         .transition(.opacity)
                 }
+                MPVOptionsMenu(session: session, timeline: true)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 HStack(spacing: 12) {
                     Text(MPVOptionsMenu.clock(scrubbing ?? session.position)).monospacedDigit()
                     Slider(value: Binding(get: { scrubbing ?? session.position },
