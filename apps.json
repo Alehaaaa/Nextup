@@ -3,7 +3,7 @@
   "identifier": "io.github.alehaaaa.nextup.native.commits",
   "subtitle": "The native SwiftUI Nextup for iPhone and iPad, built from every commit.",
   "description": "Nextup is an independent, unofficial fork of Debrify with a Reels feed, Continue Watching synced across Trakt, Simkl and MDBList, offline-first downloads and a reworked glass interface.\n\nEvery commit to swift in Alehaaaa/nextup is built automatically and published here with a changelog of what changed since the previous build, so updates show up right in SideStore or AltStore. The source keeps the last few builds, so you can always roll back.\n\nNot affiliated with or endorsed by the official Debrify project.",
-  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/c27deb6a4e415f7e9b6d37867dca7cee746e0b60/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/74c8744368d2753b61804ce13946061e0f614ded/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
   "website": "https://github.com/Alehaaaa/nextup",
   "tintColor": "#7C4DFF",
   "featuredApps": [
@@ -16,11 +16,20 @@
       "developerName": "Alehaaaa",
       "subtitle": "Native beta of Nextup for iPhone and iPad.",
       "localizedDescription": "A native SwiftUI rebuild of Nextup, shared with the Mac app. It is in early development and does not yet have every feature of the main app.\n\n• TMDB home rows, search and title pages\n• Stremio addons for catalogs and streams\n• Real-Debrid and TorBox playback\n• Trakt sign-in, scrobbling, paused items and watchlist\n• Continue Watching on this device\n\nNextup doesn't host or provide any content; you connect the services you already use.\n\nThese are untested builds of every commit, made by GitHub Actions. SideStore or AltStore re-signs them with your own certificate on install. Nextup is an independent fork of Debrify and isn't affiliated with the official project.",
-      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/c27deb6a4e415f7e9b6d37867dca7cee746e0b60/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/74c8744368d2753b61804ce13946061e0f614ded/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
       "tintColor": "#7C4DFF",
       "category": "entertainment",
       "screenshots": {},
       "versions": [
+        {
+          "version": "0.1.122",
+          "buildVersion": "202612132248",
+          "date": "2026-12-13T22:54:56Z",
+          "localizedDescription": "What's new:\n• Add player timeline menus and configure native fullscreen presentation (74c87443)\n• Hide the system menu bar during fullscreen playback (3063c241)\n\nBuild 202612132248 from swift@74c8744\nhttps://github.com/Alehaaaa/nextup/compare/c27deb6...74c8744",
+          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-122-74c8744/nextup-native-ios-122-74c8744.ipa",
+          "size": 18340472,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "0.1.120",
           "buildVersion": "202612132235",
@@ -100,15 +109,6 @@
           "localizedDescription": "What's new:\n• Downloads: call Swift.min inside the Array extension (it resolved to Array.min and broke the build) (8eed2bbe)\n• Ratings: Rotten Tomatoes' original icons, used by its rules (564d66d9)\n• Downloads: progress sweep on covers, dial on the detail page, detail pages from Downloads, show auto-download (c64962e6)\n• Settings: group every service under Connections, tidy About (73a7f827)\n• Hide Spoilers: blur stills, titles and synopses of unwatched episodes on title pages and in Downloads (Settings → Playback) (86b8e4bf)\n• Filters: prefer and hide sources by words in the release name, added as removable pills (00fb3fad)\n\nBuild 202612091108 from swift@8eed2bb\nhttps://github.com/Alehaaaa/nextup/compare/49d83c6...8eed2bb",
           "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-92-8eed2bb/nextup-native-ios-92-8eed2bb.ipa",
           "size": 17312662,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.82",
-          "buildVersion": "202612091034",
-          "date": "2026-12-09T10:44:09Z",
-          "localizedDescription": "What's new:\n• Ratings: the services' own icons instead of coloured dots (49d83c6c)\n\nBuild 202612091034 from swift@49d83c6\nhttps://github.com/Alehaaaa/nextup/compare/568317f...49d83c6",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-82-49d83c6/nextup-native-ios-82-49d83c6.ipa",
-          "size": 16965603,
           "minOSVersion": "26.0"
         }
       ],
