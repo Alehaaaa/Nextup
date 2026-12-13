@@ -3,59 +3,88 @@ import NextupKit
 
 /// Finding a title's sources (addons, then providers) and turning one into a playable URL.
 extension AppModel {
-    /// Every source for a movie or episode: addon streams first, then provider results not
-    /// already listed (same torrent hash). `update` gets the list each time more arrives, with
-    /// how many providers are still working, so the sources sheet fills in as answers come.
-    func streams(for target: SourceTarget, includeProviders: Bool = true,
+    /// Updates the picker as sources arrive, including while an add-on is still responding.
+    func streams(for target: SourceTarget,
                  update: @MainActor (StreamLookup, _ pendingProviders: Int) -> Void = { _, _ in }) async -> StreamLookup {
-        let started = Date()
-        var item = target.item
-        // Addons find titles by IMDb id. Titles opened from a TMDB row before their page has
-        // loaded don't have it yet, which used to return no addon sources at all.
-        if item.imdbID == nil, let tmdbID = item.tmdbID, tmdb.isConfigured {
-            item.imdbID = try? await tmdb.externalIMDbID(kind: item.kind, tmdbID: tmdbID)
-            if item.imdbID == nil { Log.error("No IMDb id for \(item.title); addons can't be asked", "sources") }
-        }
-        let addonsCopy = addons
-        let client = addonClient
-        var keyword = item.title
-        if let s = target.season, let e = target.episode { keyword += " " + Episode.formatCode(season: s, episode: e) }
-        else if let year = item.year { keyword += " \(year)" }
-        let query = TorrentQuery(imdbID: item.imdbID, keyword: keyword, isSeries: item.kind == .series,
-                                 season: target.season, episode: target.episode)
-        let engineCount = includeProviders ? providers.enabledEngines.filter(\.supportsTitles).count : 0
-        let videoID = item.imdbID.map { AddonClient.videoID(imdbID: $0, season: target.season, episode: target.episode) }
-
-        // Providers start at once, in the background; addons come first in the list.
-        let providerStream = includeProviders ? providers.searchEach(query) : AsyncStream { $0.finish() }
-        var lookup = StreamLookup(streams: [], failedAddons: [], askedAddons: 0)
-        if let cached = addonStreamCache[Self.streamCacheKey(target)], Date().timeIntervalSince(cached.date) < 300 {
-            lookup = await cached.task.value
-        }
-        if lookup.streams.isEmpty {
-            lookup = await Self.addonStreams(client: client, addons: addonsCopy, type: item.kind.stremioType, id: videoID)
-        }
-        lookup.askedAddons += engineCount
-        var pending = engineCount
-        update(lookup, pending)
-        Log.info("Addons answered in \(String(format: "%.1f", Date().timeIntervalSince(started))) s", "sources")
-
-        var hashes = Set(lookup.streams.compactMap { $0.infoHash?.lowercased() })
-        var fromProviders = 0
-        for await (name, found) in providerStream {
-            pending -= 1
-            if let found {
-                for result in found where hashes.insert(result.infoHash).inserted {
-                    lookup.streams.append(result.stream)
-                    fromProviders += 1
-                }
-            } else {
-                lookup.failedAddons.append(name)
-            }
+        var result = StreamLookup(streams: [], failedAddons: [], askedAddons: 0)
+        let (updates, search) = sourceUpdates(for: target)
+        defer { search.cancel() }
+        for await (lookup, pending) in updates {
+            result = lookup
             update(lookup, pending)
         }
-        Log.info("\(item.title) \(target.season.map { "S\($0)" } ?? "")\(target.episode.map { "E\($0)" } ?? ""): \(lookup.streams.count) sources, \(fromProviders) from providers in \(String(format: "%.1f", Date().timeIntervalSince(started))) s, failed: \(lookup.failedAddons.joined(separator: ", "))", "sources")
-        return lookup
+        return result
+    }
+
+    private enum SourceResponse: Sendable {
+        case addons(StreamLookup)
+        case provider(String, [TorrentResult]?)
+        case providersFinished
+    }
+
+    /// One search per play attempt. Provider results can be consumed before the add-on deadline,
+    /// and a prefetch's empty result still counts as a completed add-on lookup.
+    private func sourceUpdates(for target: SourceTarget) -> (AsyncStream<(StreamLookup, Int)>, Task<Void, Never>) {
+        let (updates, output) = AsyncStream<(StreamLookup, Int)>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let task = Task {
+            defer { output.finish() }
+            let started = Date()
+            var item = target.item
+            let key = Self.streamCacheKey(target)
+            let prefetch = addonStreamCache[key].flatMap { cached in
+                Date().timeIntervalSince(cached.date) < 300 ? cached.task : nil
+            }
+            if item.imdbID == nil, let tmdbID = item.tmdbID, tmdb.isConfigured {
+                item.imdbID = try? await tmdb.externalIMDbID(kind: item.kind, tmdbID: tmdbID)
+            }
+            guard !Task.isCancelled else { return }
+            var keyword = item.title
+            if let s = target.season, let e = target.episode { keyword += " " + Episode.formatCode(season: s, episode: e) }
+            else if let year = item.year { keyword += " \(year)" }
+            let query = TorrentQuery(imdbID: item.imdbID, keyword: keyword, isSeries: item.kind == .series,
+                                     season: target.season, episode: target.episode)
+            let client = addonClient, installed = addons, type = item.kind.stremioType
+            let videoID = item.imdbID.map { AddonClient.videoID(imdbID: $0, season: target.season, episode: target.episode) }
+            let count = providers.enabledEngines.filter(\.supportsTitles).count
+            let providerStream = providers.searchEach(query)
+            let (responses, input) = AsyncStream<SourceResponse>.makeStream()
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    if let prefetch {
+                        input.yield(.addons(await prefetch.value))
+                    } else {
+                        input.yield(.addons(await Self.addonStreams(client: client, addons: installed, type: type, id: videoID)))
+                    }
+                }
+                group.addTask {
+                    for await (name, found) in providerStream { input.yield(.provider(name, found)) }
+                    input.yield(.providersFinished)
+                }
+                var addonLookup: StreamLookup?
+                var found: [TorrentResult] = []
+                var failed: [String] = []
+                var pending = count
+                for await response in responses {
+                    switch response {
+                    case .addons(let lookup): addonLookup = lookup
+                    case .providersFinished: pending = 0
+                    case .provider(let name, let results):
+                        pending -= 1
+                        if let results { found.append(contentsOf: results) } else { failed.append(name) }
+                    }
+                    var lookup = addonLookup ?? StreamLookup(streams: [], failedAddons: [], askedAddons: 0)
+                    var hashes = Set(lookup.streams.compactMap { $0.infoHash?.lowercased() })
+                    lookup.streams += found.filter { hashes.insert($0.infoHash.lowercased()).inserted }.map(\.stream)
+                    lookup.askedAddons += count
+                    lookup.failedAddons += failed
+                    output.yield((lookup, pending))
+                    if pending == 0, addonLookup != nil { break }
+                }
+                input.finish()
+            }
+            Log.info("Source lookup finished in \(String(format: "%.1f", Date().timeIntervalSince(started))) s", "sources")
+        }
+        return (updates, task)
     }
 
     private static func streamCacheKey(_ target: SourceTarget) -> String {
@@ -124,31 +153,29 @@ extension AppModel {
     /// Used by automatic downloads, Up Next and Play Best Source. Downloads also respect the
     /// download quality cap.
     func autoResolve(_ target: SourceTarget, attempts: Int = 4, remember: Bool = false) async throws -> ResolvedStream {
-        // Addons answer in a second or two and usually have cached debrid links; providers are
-        // only waited for when the addons have nothing that opens.
+        let started = Date()
+        let (updates, search) = sourceUpdates(for: target)
+        defer { search.cancel() }
         var tried = Set<String>()
-        for includeProviders in [false, true] {
-            Log.info("Best source: looking\(includeProviders ? " with providers" : " in addons")", "sources")
-            let lookup = await streams(for: target, includeProviders: includeProviders)
+        for await (lookup, _) in updates {
+            try Task.checkCancellation()
             let cap = target.intent == .download ? preferences.downloadMaxQuality : 0
+            let hasDebrid = activeDebrid != nil
             let ranked = preferences.arrange(lookup.streams, sort: .best)
-                .filter { $0.url != nil || ($0.infoHash != nil && activeDebrid != nil) }
+                .filter { $0.url != nil || ($0.infoHash != nil && hasDebrid) }
                 .filter { cap == 0 || $0.traits.quality.rawValue <= cap }
-                .filter { !tried.contains($0.id) }
-            Log.info("Best source: \(lookup.streams.count) found, \(ranked.count) to try", "sources")
-            for stream in ranked.prefix(attempts) {
+            for stream in ranked where tried.count < attempts * 2 {
                 try Task.checkCancellation()
-                tried.insert(stream.id)
-                do {
-                    let resolved = try await resolve(stream, for: target)
-                    Log.info("Best source: opened \(resolved.filename ?? "-")", "sources")
+                guard tried.insert(stream.id).inserted else { continue }
+                if let resolved = try? await resolve(stream, for: target) {
                     if remember { rememberSource(stream, for: target) }
+                    Log.info("Best source ready in \(String(format: "%.1f", Date().timeIntervalSince(started))) s", "sources")
                     return resolved
-                } catch {
-                    Log.info("Best source: one didn't open: \(Log.describe(error))", "sources")
                 }
             }
+            if tried.count >= attempts * 2 { break }
         }
+        try Task.checkCancellation()
         throw ResolveError.nothingPlayable
     }
 }

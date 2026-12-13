@@ -198,9 +198,22 @@ final class MPVSession {
         showControls()
     }
 
+    private var trackedMenus = 0
+
+    func beginMenuTracking() {
+        trackedMenus += 1
+        showControls()
+    }
+
+    func endMenuTracking() {
+        trackedMenus = max(0, trackedMenus - 1)
+        if trackedMenus == 0 { showControls() }
+    }
+
     func showControls() {
-        controlsVisible = true
+        if !controlsVisible { controlsVisible = true }
         hideTask?.cancel()
+        guard trackedMenus == 0 else { return }
         hideTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard let self, !Task.isCancelled, !self.isPaused else { return }

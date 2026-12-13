@@ -14,10 +14,6 @@ struct MPVPlayerScreen: View {
     @State private var size: CGSize = .zero
     /// Until the picture first moves, the title's art and a spinner cover the screen.
     @State private var started = false
-    @State private var showingSubtitleStyle = false
-    #if os(macOS)
-    @Environment(\.openWindow) private var openWindow
-    #endif
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -36,6 +32,7 @@ struct MPVPlayerScreen: View {
             Color.black.ignoresSafeArea()
             video
                 .ignoresSafeArea()
+                .allowsHitTesting(false)
             PlayerGestures(session: session)
                 .ignoresSafeArea()
             if player.isBuffering && player.failure == nil && !onTV && started {
@@ -78,15 +75,14 @@ struct MPVPlayerScreen: View {
             if let flash = session.flash { PlayerFlash(flash: flash).padding(.top, 72).transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.2), value: session.flash == nil)
+        .overlay(alignment: .top) {
+            topControls
+                .opacity(session.controlsVisible ? 1 : 0)
+                .allowsHitTesting(session.controlsVisible)
+                .animation(.easeInOut(duration: 0.25), value: session.controlsVisible)
+        }
         .preferredColorScheme(.dark)
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
-        #if os(iOS)
-        .sheet(isPresented: $showingSubtitleStyle) {
-            NavigationStack { SubtitleStyleView(showsDone: true) }
-                .environment(session.appModel)
-                .presentationDetents([.medium, .large])
-        }
-        #endif
         .onChange(of: player.isLoaded && !player.isBuffering) { _, playing in
             if playing { withAnimation(.easeOut(duration: 0.35)) { started = true } }
         }
@@ -100,7 +96,15 @@ struct MPVPlayerScreen: View {
         .statusBarHidden(!session.controlsVisible)
         .persistentSystemOverlays(.hidden)
         #else
-        .onContinuousHover { _ in session.showControls() }
+        .onContinuousHover { phase in
+            if case .active = phase { session.showControls() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+            session.beginMenuTracking()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+            session.endMenuTracking()
+        }
         // A still mouse disappears with the controls, as in QuickTime and TV; moving it brings both back.
         .onChange(of: session.controlsVisible) { _, visible in
             if !visible { NSCursor.setHiddenUntilMouseMoves(true) }
@@ -174,33 +178,36 @@ struct MPVPlayerScreen: View {
         }
     }
 
-    private var controls: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                transportButton("Close", "xmark", size: PlayerGlyph.barSize, glyph: PlayerGlyph.barGlyph) { onClose() }
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                #if os(iOS)
-                AirPlayButton()
-                    .frame(width: PlayerGlyph.barSize, height: PlayerGlyph.barSize)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                if session.pictureInPicture.isPossible {
-                    transportButton("Picture in Picture", "pip.enter", size: PlayerGlyph.barSize, glyph: PlayerGlyph.barGlyph) {
-                        session.pictureInPicture.start()
-                    }
-                }
-                #endif
-                MPVOptionsMenu(session: session) {
-                    #if os(macOS)
-                    openWindow(id: SubtitleStyleWindow.id)
-                    #else
-                    showingSubtitleStyle = true
-                    #endif
+    private var topControls: some View {
+        HStack(spacing: 12) {
+            transportButton("Close", "xmark", size: PlayerGlyph.barSize, glyph: PlayerGlyph.barGlyph) { onClose() }
+                .keyboardShortcut(.cancelAction)
+            Spacer()
+            #if os(iOS)
+            AirPlayButton()
+                .frame(width: PlayerGlyph.barSize, height: PlayerGlyph.barSize)
+                .glassEffect(.regular.interactive(), in: .circle)
+            if session.pictureInPicture.isPossible {
+                transportButton("Picture in Picture", "pip.enter", size: PlayerGlyph.barSize, glyph: PlayerGlyph.barGlyph) {
+                    session.pictureInPicture.start()
                 }
             }
-            .padding(.horizontal)
-            .padding(.top, 8)
+            #endif
+            MPVOptionsMenu(session: session)
+        }
+        .padding(.horizontal)
+        #if os(macOS)
+        // Leave room for the fullscreen window controls and menu-bar reveal area.
+        .padding(.top, 28)
+        #else
+        .padding(.top, 8)
+        #endif
 
+        .foregroundStyle(.white)
+    }
+
+    private var controls: some View {
+        VStack(spacing: 0) {
             Spacer()
 
             VStack(alignment: .leading, spacing: 8) {

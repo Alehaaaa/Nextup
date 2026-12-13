@@ -105,16 +105,6 @@ struct NextupApp: App {
 
         #if os(macOS)
 
-        // Subtitle styling beside the player, with a live preview; changes show on the video at once.
-        Window("Subtitle Style", id: SubtitleStyleWindow.id) {
-            NavigationStack { SubtitleStyleView() }
-                .environment(model)
-                .preferredColorScheme(.dark)
-                .frame(minWidth: 440, idealWidth: 480, minHeight: 560, idealHeight: 720)
-        }
-        .windowResizability(.contentMinSize)
-        .defaultSize(width: 480, height: 720)
-
         // A regular window rather than a Settings scene: the Settings scene's centred preference
         // toolbar put the back button of inner pages on a row of its own.
         Window("Settings", id: SettingsWindow.id) {

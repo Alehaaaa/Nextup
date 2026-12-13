@@ -4,9 +4,6 @@ import NextupKit
 /// Audio, subtitles (the file's own and downloaded), timing, speed and chapters in one system menu.
 struct MPVOptionsMenu: View {
     let session: MPVSession
-    /// Opens the Subtitle Style window (Mac) or sheet.
-    var customizeSubtitles: () -> Void = {}
-
     var body: some View {
         let player = session.player
         Menu {
@@ -37,24 +34,7 @@ struct MPVOptionsMenu: View {
                     }
                 }
             }
-            Menu("Subtitle Style", systemImage: "textformat") {
-                ForEach(SubtitlePreset.allCases) { preset in
-                    Button {
-                        var style = session.subtitleStyle
-                        preset.apply(to: &style)
-                        session.subtitleStyle = style
-                    } label: { row(preset.label, session.subtitleStyle.preset == preset) }
-                }
-                Section {
-                    Button("Larger", systemImage: "textformat.size.larger") {
-                        session.subtitleStyle.sizeIndex = min(SubtitleStyle.sizes.count - 1, session.subtitleStyle.sizeIndex + 1)
-                    }
-                    Button("Smaller", systemImage: "textformat.size.smaller") {
-                        session.subtitleStyle.sizeIndex = max(0, session.subtitleStyle.sizeIndex - 1)
-                    }
-                }
-                Button("Customize…", systemImage: "slider.horizontal.3") { customizeSubtitles() }
-            }
+            Menu("Subtitle Style", systemImage: "textformat") { subtitleAppearance }
             Menu("Subtitle Timing", systemImage: "timer") {
                 ForEach([-1.0, -0.5, -0.1, 0.1, 0.5, 1.0], id: \.self) { step in
                     Button(String(format: step < 0 ? "Earlier by %.1f s" : "Later by %.1f s", abs(step))) { session.subtitleDelay += step }
@@ -72,10 +52,9 @@ struct MPVOptionsMenu: View {
             }
             if !session.chapters.isEmpty {
                 Menu("Chapters", systemImage: "list.bullet.rectangle") {
-                    let current = session.chapters.last { $0.time <= session.position + 0.5 }
                     ForEach(session.chapters) { chapter in
                         Button { session.seek(to: chapter.time) } label: {
-                            row("\(chapter.title)  \(Self.clock(chapter.time))", chapter == current)
+                            Text("\(chapter.title)  \(Self.clock(chapter.time))")
                         }
                     }
                 }
@@ -93,6 +72,88 @@ struct MPVOptionsMenu: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
+    }
+
+    @ViewBuilder
+    private var subtitleAppearance: some View {
+        let style = session.subtitleStyle
+        Picker(selection: Binding(get: { session.subtitleStyle.preset }, set: { preset in
+            guard let preset else { return }
+            var updated = session.subtitleStyle
+            preset.apply(to: &updated)
+            session.subtitleStyle = updated
+        })) {
+            if style.preset == nil { Text("Custom").tag(nil as SubtitlePreset?) }
+            ForEach(SubtitlePreset.allCases) { Text($0.label).tag(Optional($0)) }
+        } label: { Label("Preset", systemImage: "swatchpalette") }
+        Picker(selection: styleValue(\.sizeIndex, customizesPreset: false)) {
+            ForEach(SubtitleStyle.sizes.indices, id: \.self) { Text("\(Int(SubtitleStyle.sizes[$0]))").tag($0) }
+        } label: { Label("Text Size", systemImage: "textformat.size") }
+        Picker(selection: styleValue(\.font)) {
+            ForEach(SubtitleFont.allCases) { Text($0.label).tag($0) }
+        } label: { Label("Font", systemImage: "textformat") }
+        Toggle(isOn: styleValue(\.bold)) { Label("Bold", systemImage: "bold") }
+        Toggle(isOn: styleValue(\.background)) { Label("Background Box", systemImage: "rectangle.fill") }
+        Menu("Advanced", systemImage: "slider.horizontal.3") {
+            subtitleColor("Text Color", \.textColor)
+            subtitleColor("Outline Color", \.outlineColor)
+            Picker("Outline Width", selection: styleValue(\.outlineSize)) {
+                let widths = Array(Set([0.0, 1, 2, 2.5, 3.5, 5, style.outlineSize])).sorted()
+                ForEach(widths, id: \.self) { Text($0, format: .number).tag($0) }
+            }
+            Picker("Shadow", selection: styleValue(\.shadow)) {
+                let offsets = Array(Set([0.0, 1, 2, 2.5, 3, 5, style.shadow])).sorted()
+                ForEach(offsets, id: \.self) { Text($0, format: .number).tag($0) }
+            }
+            subtitleOpacity("Shadow Opacity", \.shadowOpacity)
+            if style.background {
+                subtitleColor("Background Color", \.backgroundColor)
+                subtitleOpacity("Background Opacity", \.backgroundOpacity)
+            }
+        }
+        Divider()
+        Picker(selection: styleValue(\.useScreenMargins, customizesPreset: false)) {
+            Text("Bottom of Screen").tag(true)
+            Text("Inside Video").tag(false)
+        } label: { Label("Placement", systemImage: "captions.bubble") }
+        Picker(selection: styleValue(\.position, customizesPreset: false)) {
+            let positions = Array(Set([100.0, 95, 90, 85, 80, style.position])).sorted(by: >)
+            ForEach(positions, id: \.self) { value in
+                Text(value == 100 ? "Bottom" : "Raise \(Int(100 - value))%").tag(value)
+            }
+        } label: { Label("Vertical Offset", systemImage: "arrow.up.and.down") }
+        Toggle(isOn: styleValue(\.overrideFileStyles, customizesPreset: false)) {
+            Label("Apply Style to Styled Tracks", systemImage: "paintbrush")
+        }
+        Button("Reset Subtitle Style", systemImage: "arrow.counterclockwise") { session.subtitleStyle = SubtitleStyle() }
+    }
+
+    private func subtitleColor(_ title: String, _ key: WritableKeyPath<SubtitleStyle, String>) -> some View {
+        let colors = [("White", "#FFFFFF"), ("Yellow", "#FFE14D"), ("Black", "#000000"),
+                      ("Soft White", "#F2F2F2"), ("Charcoal", "#202020")]
+        let current = session.subtitleStyle[keyPath: key]
+        return Picker(title, selection: styleValue(key)) {
+            if !colors.contains(where: { $0.1 == current }) { Text("Custom").tag(current) }
+            ForEach(colors, id: \.1) { name, hex in Text(name).tag(hex) }
+        }
+    }
+
+    private func subtitleOpacity(_ title: String, _ key: WritableKeyPath<SubtitleStyle, Double>) -> some View {
+        let current = session.subtitleStyle[keyPath: key]
+        let levels = Array(Set([0.0, 0.25, 0.5, 0.75, 1, current])).sorted()
+        return Picker(title, selection: styleValue(key)) {
+            ForEach(levels, id: \.self) { Text($0, format: .percent).tag($0) }
+        }
+    }
+
+    private func styleValue<Value>(_ key: WritableKeyPath<SubtitleStyle, Value>,
+                                   customizesPreset: Bool = true) -> Binding<Value> {
+        Binding(get: { session.subtitleStyle[keyPath: key] }, set: { value in
+            var style = session.subtitleStyle
+            style[keyPath: key] = value
+            if customizesPreset { style.preset = nil }
+            session.subtitleStyle = style
+        })
     }
 
     @ViewBuilder

@@ -100,14 +100,19 @@ final class MPVPlayer {
         set("video-rotate", "no")
         set("keep-open", "yes")
         set("cache", "yes")
+        #if os(macOS)
+        set("demuxer-max-bytes", "256MiB")
+        #else
         set("demuxer-max-bytes", "150MiB")
+        #endif
+        // Resume after enough data has arrived to avoid several short stalls in a row.
+        set("cache-pause-wait", "2")
         set("demuxer-readahead-secs", "30")
         set("subs-match-os-language", "yes")
         set("subs-fallback", "yes")
         // Subtitles sized to the picture rather than the window, so they stay the same in portrait and
         // landscape, a little smaller than mpv's default.
         set("sub-scale-with-window", "no")
-        set("sub-use-margins", "no")
         set("user-agent", "Nextup/1.0")
         _ = mpv_request_log_messages(mpv, "warn")
         if mpv_initialize(mpv) < 0 {
@@ -255,7 +260,10 @@ final class MPVPlayer {
 
     /// Applies a subtitle look; mpv redraws the line on screen at once.
     func apply(_ style: SubtitleStyle) {
-        for (name, value) in style.mpvOptions { set(name, value) }
+        guard let handle else { return }
+        for (name, value) in style.mpvOptions {
+            _ = mpv_set_property_string(handle, name, value)
+        }
     }
 
     /// Positive values show subtitles later.
@@ -403,7 +411,14 @@ final class MPVPlayer {
         position = double("time-pos") ?? position
         duration = double("duration") ?? duration
         setPaused(flag("pause") ?? isPaused)
-        isBuffering = (flag("paused-for-cache") ?? false) || (!isLoaded && failure == nil)
+        let waitingForCache = flag("paused-for-cache") ?? false
+        let buffering = waitingForCache || (!isLoaded && failure == nil)
+        if buffering != isBuffering {
+            isBuffering = buffering
+            if isLoaded {
+                Log.info(buffering ? "Playback waiting for network cache" : "Playback cache recovered", "mpv")
+            }
+        }
         reachedEnd = flag("eof-reached") ?? false
         readSubtitleCue()
         watchForStalledVideo()

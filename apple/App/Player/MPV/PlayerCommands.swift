@@ -211,6 +211,7 @@ struct PlayerKeys: NSViewRepresentable {
     final class KeyView: NSView {
         weak var session: MPVSession?
         private var monitor: Any?
+        private var normalPresentation: NSApplication.PresentationOptions?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -219,6 +220,14 @@ struct PlayerKeys: NSViewRepresentable {
             stop()
             guard let window else { return }
             session?.window = window
+            let center = NotificationCenter.default
+            for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didBecomeKeyNotification,
+                         NSWindow.didResignKeyNotification] {
+                center.addObserver(self, selector: #selector(updatePresentation), name: name, object: window)
+            }
+            center.addObserver(self, selector: #selector(restorePresentation),
+                               name: NSWindow.willExitFullScreenNotification, object: window)
+            updatePresentation()
             // A search field behind the player must not keep the keyboard.
             window.makeFirstResponder(nil)
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -226,7 +235,29 @@ struct PlayerKeys: NSViewRepresentable {
             }
         }
 
+        @objc private func updatePresentation() {
+            guard let window, window.isKeyWindow, window.styleMask.contains(.fullScreen) else {
+                restorePresentation()
+                return
+            }
+            guard normalPresentation == nil else { return }
+            let options = NSApp.presentationOptions
+            if options.contains(.autoHideMenuBar) || options.contains(.hideMenuBar) { return }
+            normalPresentation = options
+            var fullscreen = options.union([.fullScreen, .autoHideMenuBar])
+            if !fullscreen.contains(.hideDock) { fullscreen.insert(.autoHideDock) }
+            NSApp.presentationOptions = fullscreen
+        }
+
+        @objc private func restorePresentation() {
+            guard let normalPresentation else { return }
+            self.normalPresentation = nil
+            NSApp.presentationOptions = normalPresentation
+        }
+
         func stop() {
+            NotificationCenter.default.removeObserver(self)
+            restorePresentation()
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
         }

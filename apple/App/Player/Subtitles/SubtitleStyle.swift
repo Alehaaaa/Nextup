@@ -25,10 +25,12 @@ enum SubtitlePreset: String, CaseIterable, Codable, Identifiable {
     /// The whole look, keeping the viewer's size and position.
     func apply(to style: inout SubtitleStyle) {
         let size = style.sizeIndex, position = style.position, override = style.overrideFileStyles
+        let useScreenMargins = style.useScreenMargins
         style = SubtitleStyle()
         style.preset = self
         style.sizeIndex = size
         style.position = position
+        style.useScreenMargins = useScreenMargins
         style.overrideFileStyles = override
         switch self {
         case .classic:
@@ -124,6 +126,7 @@ struct SubtitleStyle: Codable, Equatable {
     var backgroundOpacity = 0.6
     /// mpv's sub-pos: 100 at the bottom, smaller moves the lines up.
     var position = 100.0
+    var useScreenMargins = true
     /// Also restyle subtitles that bring their own styling (ASS/SSA, often anime).
     var overrideFileStyles = false
 
@@ -147,6 +150,7 @@ struct SubtitleStyle: Codable, Equatable {
         background = try c.decodeIfPresent(Bool.self, forKey: .background) ?? d.background
         backgroundColor = try c.decodeIfPresent(String.self, forKey: .backgroundColor) ?? d.backgroundColor
         backgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? d.backgroundOpacity
+        useScreenMargins = try c.decodeIfPresent(Bool.self, forKey: .useScreenMargins) ?? d.useScreenMargins
         position = try c.decodeIfPresent(Double.self, forKey: .position) ?? d.position
         overrideFileStyles = try c.decodeIfPresent(Bool.self, forKey: .overrideFileStyles) ?? d.overrideFileStyles
     }
@@ -167,6 +171,8 @@ struct SubtitleStyle: Codable, Equatable {
             ("sub-shadow-color", Self.mpvColor("#000000", opacity: shadowOpacity)),
             ("sub-back-color", Self.mpvColor(backgroundColor, opacity: background ? backgroundOpacity : 0)),
             ("sub-pos", String(Int(position))),
+            ("sub-use-margins", useScreenMargins ? "yes" : "no"),
+            ("sub-ass-force-margins", useScreenMargins ? "yes" : "no"),
             ("sub-ass-override", overrideFileStyles ? "force" : "scale"),
         ]
     }
