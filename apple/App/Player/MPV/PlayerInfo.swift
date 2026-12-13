@@ -13,6 +13,10 @@ struct PlayerInfo: Equatable {
     var date: String?
     var certification: String?
     var genres: [String] = []
+    /// The title's original language (ISO 639-1), for picking the audio track.
+    var originalLanguage: String?
+    /// Every score switched on in Settings, as on the title page.
+    var ratings: [Rating] = []
 
     /// What the request already knows, shown at once while TMDB answers.
     init(request: PlaybackRequest) {
@@ -36,6 +40,7 @@ struct PlayerInfo: Equatable {
             info.runtimeMinutes = detail.runtimeMinutes
             info.certification = detail.certification
             info.genres = Array(detail.genres.prefix(2))
+            info.originalLanguage = detail.originalLanguageCode
             if info.overview.isEmpty { info.overview = detail.item.overview }
             if info.rating == nil { info.rating = detail.item.rating }
             if let released = detail.releaseDate { info.date = Self.year(released) }
@@ -60,7 +65,7 @@ struct PlayerInfo: Equatable {
     /// "★ 7.4 · 1h 52m · 2024 · PG-13 · Crime, Drama".
     var facts: [String] {
         var out: [String] = []
-        if let rating, rating > 0 { out.append("★ " + rating.formatted(.number.precision(.fractionLength(1)))) }
+        if ratings.isEmpty, let rating, rating > 0 { out.append("★ " + rating.formatted(.number.precision(.fractionLength(1)))) }
         if let runtimeMinutes, runtimeMinutes > 0 {
             out.append(runtimeMinutes >= 60 ? "\(runtimeMinutes / 60)h \(runtimeMinutes % 60)m" : "\(runtimeMinutes)m")
         }
@@ -77,39 +82,43 @@ struct PlayerInfoBlock: View {
     let compact: Bool
     /// An iPhone on its side: no description and a narrower block, so it stays clear of play/pause.
     var short = false
+    @Environment(\.heroScale) private var scale
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+        VStack(alignment: .leading, spacing: (compact ? 4 : 6) * scale) {
             logo
             if let line = info.episodeLine {
-                Text(line).font(compact ? .subheadline : .headline).lineLimit(1)
+                Text(line).heroFont(compact ? .subheadline : .headline).lineLimit(1)
             }
             if !info.facts.isEmpty {
                 Text(info.facts.joined(separator: "  ·  "))
-                    .font(.caption)
+                    .heroFont(.caption)
                     .foregroundStyle(.white.opacity(0.8))
                     .lineLimit(1)
             }
+            if !info.ratings.isEmpty, !short {
+                RatingsRow(ratings: info.ratings)
+            }
             if !info.overview.isEmpty, !short {
                 Text(info.overview.readable)
-                    .font(compact ? .caption : .subheadline)
+                    .heroFont(compact ? .caption : .subheadline)
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(compact ? 2 : 3)
             }
         }
-        .frame(maxWidth: short ? 280 : 440, alignment: .leading)
+        .heroFrame(maxWidth: short ? 280 : 440, alignment: .leading)
         .shadow(color: .black.opacity(0.6), radius: 6)
         .allowsHitTesting(false)
     }
 
     @ViewBuilder
     private var logo: some View {
-        let title = Text(info.title).font(compact ? .title3 : .title2).bold().lineLimit(2)
+        let title = Text(info.title).heroFont(compact ? .title3 : .title2, .bold).lineLimit(2)
         if let url = info.logoURL {
             AsyncImage(url: url) { phase in
                 if let image = phase.image {
                     image.resizable().scaledToFit()
-                        .frame(maxWidth: compact ? 180 : 260, maxHeight: short ? 40 : compact ? 48 : 72, alignment: .leading)
+                        .heroFrame(maxWidth: compact ? 180 : 260, maxHeight: short ? 40 : compact ? 48 : 72, alignment: .leading)
                         .accessibilityLabel(info.title)
                 } else {
                     title

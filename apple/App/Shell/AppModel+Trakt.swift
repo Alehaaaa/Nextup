@@ -95,6 +95,7 @@ extension AppModel {
     /// Movies and episodes paused on Trakt, most recent first, one entry per title.
     func traktPaused() async throws -> [TraktPausedEntry] {
         guard trakt.isSignedIn else { return [] }
+        await refreshWatchedHistory()
         var seen = Set<String>()
         var entries: [TraktPausedEntry] = try await trakt.playback()
             .sorted { ($0.paused_at ?? .distantPast) > ($1.paused_at ?? .distantPast) }
@@ -108,6 +109,9 @@ extension AppModel {
                     return nil
                 }
                 guard seen.insert(item.id).inserted else { return nil }
+                // Trakt can keep a finished title as paused; Up Next carries the show on instead.
+                guard entry.progress < 90, !watchedHistory.isWatched(item, season: entry.episode?.season, episode: entry.episode?.number,
+                                                                     since: entry.paused_at ?? .distantPast) else { return nil }
                 return TraktPausedEntry(item: item, season: entry.episode?.season, episode: entry.episode?.number,
                                         episodeTitle: entry.episode?.title, progress: entry.progress / 100, date: entry.paused_at)
             }

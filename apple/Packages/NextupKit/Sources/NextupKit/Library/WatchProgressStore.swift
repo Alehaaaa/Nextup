@@ -28,6 +28,34 @@ public struct WatchProgress: Codable, Hashable, Sendable, Identifiable {
     public var fraction: Double { duration > 0 ? min(1, max(0, position / duration)) : 0 }
     /// Matches the Flutter app: past 90% counts as finished.
     public var isFinished: Bool { fraction >= 0.9 }
+
+    /// Newest first, one entry per title. The newest keeps its place and position, and takes the
+    /// ids and artwork it lacks from the older copies.
+    public static func onePerTitle(_ entries: [WatchProgress]) -> [WatchProgress] {
+        var result: [WatchProgress] = []
+        for entry in entries.sorted(by: { $0.updatedAt > $1.updatedAt }) {
+            guard let first = result.firstIndex(where: { $0.item.isSameTitle(as: entry.item) }) else {
+                result.append(entry)
+                continue
+            }
+            result[first].item = result[first].item.filled(from: entry.item)
+            // The ids just gained can show that a later entry is this title too.
+            while let extra = result.indices.first(where: { $0 > first && result[$0].item.isSameTitle(as: result[first].item) }) {
+                result[first].item = result[first].item.filled(from: result[extra].item)
+                result.remove(at: extra)
+            }
+        }
+        return result
+    }
+}
+
+extension Array where Element == WatchProgress {
+    /// The entry for a title: by a shared id if any has one, else by title and year.
+    public func firstIndex(of item: MediaItem) -> Int? {
+        let keys = Set(item.playbackKeys(season: nil, episode: nil))
+        return firstIndex { !keys.isDisjoint(with: $0.item.playbackKeys(season: nil, episode: nil)) }
+            ?? firstIndex { $0.item.isSameTitle(as: item) }
+    }
 }
 
 /// Local Continue Watching, capped like the Flutter app (50 entries).
@@ -42,7 +70,19 @@ public final class WatchProgressStore: @unchecked Sendable {
 
     public func all() -> [WatchProgress] {
         lock.lock(); defer { lock.unlock() }
-        return (store.load([WatchProgress].self, key: key) ?? []).sorted { $0.updatedAt > $1.updatedAt }
+        return WatchProgress.onePerTitle(store.load([WatchProgress].self, key: key) ?? [])
+    }
+
+    /// Saved resume position of a movie or episode, under whichever of its ids it was saved.
+    public func position(for item: MediaItem, season: Int?, episode: Int?) -> Double? {
+        // Continue Watching holds the latest position of the title, whichever id it was played by.
+        let entries = all()
+        if let entry = entries.firstIndex(of: item).map({ entries[$0] }), entry.season == season, entry.episode == episode {
+            return entry.isFinished ? nil : entry.position
+        }
+        lock.lock(); defer { lock.unlock() }
+        let positions = store.load([String: Double].self, key: positionsKey) ?? [:]
+        return item.playbackKeys(season: season, episode: episode).lazy.compactMap { positions[$0] }.first
     }
 
     /// Saved resume position for a specific movie or episode, in seconds.
@@ -53,12 +93,16 @@ public final class WatchProgressStore: @unchecked Sendable {
 
     public func record(_ progress: WatchProgress) {
         lock.lock(); defer { lock.unlock() }
+        var progress = progress
+        var list = WatchProgress.onePerTitle(store.load([WatchProgress].self, key: key) ?? [])
+        if let old = list.firstIndex(of: progress.item) { progress.item = progress.item.filled(from: list.remove(at: old).item) }
+
         var positions = store.load([String: Double].self, key: positionsKey) ?? [:]
-        positions[progress.playbackKey] = progress.isFinished ? nil : progress.position
+        for key in progress.item.playbackKeys(season: progress.season, episode: progress.episode) {
+            positions[key] = progress.isFinished ? nil : progress.position
+        }
         store.save(positions, key: positionsKey)
 
-        var list = store.load([WatchProgress].self, key: key) ?? []
-        list.removeAll { $0.id == progress.id }
         // A finished movie leaves the row; a finished episode keeps the show (Next Up) at that point.
         if !(progress.isFinished && progress.item.kind == .movie) {
             list.insert(progress, at: 0)
@@ -70,15 +114,18 @@ public final class WatchProgressStore: @unchecked Sendable {
     public func replaceAll(_ entries: [WatchProgress]) {
         lock.lock(); defer { lock.unlock() }
         var positions = store.load([String: Double].self, key: positionsKey) ?? [:]
-        for entry in entries where !entry.isFinished { positions[entry.playbackKey] = entry.position }
+        let entries = WatchProgress.onePerTitle(entries)
+        for entry in entries where !entry.isFinished {
+            for key in entry.item.playbackKeys(season: entry.season, episode: entry.episode) { positions[key] = entry.position }
+        }
         store.save(positions, key: positionsKey)
-        store.save(Array(entries.sorted { $0.updatedAt > $1.updatedAt }.prefix(Self.cap)), key: key)
+        store.save(Array(entries.prefix(Self.cap)), key: key)
     }
 
-    public func remove(_ id: String) {
+    public func remove(_ item: MediaItem) {
         lock.lock(); defer { lock.unlock() }
-        var list = store.load([WatchProgress].self, key: key) ?? []
-        list.removeAll { $0.id == id }
+        var list = WatchProgress.onePerTitle(store.load([WatchProgress].self, key: key) ?? [])
+        if let index = list.firstIndex(of: item) { list.remove(at: index) }
         store.save(list, key: key)
     }
 }

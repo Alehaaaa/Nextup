@@ -286,7 +286,8 @@ extension TraktClient {
     /// history is only downloaded again when it moved.
     public func watchedActivity() async throws -> String {
         let (value, _) = try await get(Activities.self, "/sync/last_activities", auth: true)
-        return [value.movies?.watched_at, value.episodes?.watched_at, value.shows?.hidden_at].map { $0 ?? "-" }.joined(separator: "|")
+        // The first part changes with how the history is read, so a copy read the old way is replaced.
+        return ["progress", value.movies?.watched_at ?? "-", value.episodes?.watched_at ?? "-", value.shows?.hidden_at ?? "-"].joined(separator: "|")
     }
 
     private struct WatchedMovieRow: Decodable {
@@ -307,11 +308,11 @@ extension TraktClient {
     }
 
     /// Every page of an endpoint that may or may not page (Trakt added paging to these later).
-    private func allPages<T: Decodable>(_ type: T.Type, _ path: String) async throws -> [T] {
+    private func allPages<T: Decodable>(_ type: T.Type, _ path: String, query: [String: String] = [:]) async throws -> [T] {
         var result: [T] = []
         var page = 1
         while page <= 200 {
-            let (rows, count) = try await get([T].self, path, query: ["page": String(page), "limit": "250"], auth: true)
+            let (rows, count) = try await get([T].self, path, query: query.merging(["page": String(page), "limit": "250"]) { $1 }, auth: true)
             result += rows
             guard let count, page < count, !rows.isEmpty else { break }
             page += 1
@@ -323,7 +324,8 @@ extension TraktClient {
     /// progress reset (a rewatch started with "Reset progress" counts from zero, as on Trakt).
     public func watchedHistory() async throws -> WatchedHistory.Snapshot {
         async let movieRows = allPages(Lenient<WatchedMovieRow>.self, "/sync/watched/movies")
-        async let showRows = allPages(Lenient<WatchedShowRow>.self, "/sync/watched/shows")
+        // Since July 2026 Trakt leaves the episodes out unless they are asked for.
+        async let showRows = allPages(Lenient<WatchedShowRow>.self, "/sync/watched/shows", query: ["extended": "progress"])
         var snapshot = WatchedHistory.Snapshot()
         for row in try await movieRows.compactMap(\.value) {
             guard let item = row.movie.item(.movie) else { continue }

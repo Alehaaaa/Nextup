@@ -12,6 +12,10 @@ struct Preferences: Codable, Equatable {
     var showXRay = true
     /// ISO 639-2 code of the subtitles to turn on by themselves ("" = off).
     var subtitleLanguage = ""
+    /// ISO 639-2 code of the audio to use when the original language isn't in the file ("" = the file's default).
+    var audioLanguage = ""
+    /// Font, size, colours, outline, box and height of subtitles in the player.
+    var subtitleStyle = SubtitleStyle()
 
     // Sources
     var sourceSort: SourceSort = .best
@@ -71,6 +75,34 @@ struct Preferences: Codable, Equatable {
 
     init() {}
 
+    /// What pCloud sync carries of Home: which rows show, in what order, collections, card style.
+    struct HomeLayout: Codable, Equatable {
+        var showHero, showTop10, showAddonCatalogs: Bool
+        var homeRowOrder: [String]
+        var homeRowVisibility: [String: Bool]
+        var mergeContinueWatching, mergeWatchlists, landscapeCards, hideCardTitles: Bool
+        var quickAccess: [String]
+        var collections: [HomeCollection]
+    }
+
+    var homeLayout: HomeLayout {
+        get {
+            HomeLayout(showHero: showHero, showTop10: showTop10, showAddonCatalogs: showAddonCatalogs,
+                       homeRowOrder: homeRowOrder, homeRowVisibility: homeRowVisibility,
+                       mergeContinueWatching: mergeContinueWatching, mergeWatchlists: mergeWatchlists,
+                       landscapeCards: landscapeCards, hideCardTitles: hideCardTitles,
+                       quickAccess: quickAccess.map(\.rawValue), collections: collections)
+        }
+        set {
+            showHero = newValue.showHero; showTop10 = newValue.showTop10; showAddonCatalogs = newValue.showAddonCatalogs
+            homeRowOrder = newValue.homeRowOrder; homeRowVisibility = newValue.homeRowVisibility
+            mergeContinueWatching = newValue.mergeContinueWatching; mergeWatchlists = newValue.mergeWatchlists
+            landscapeCards = newValue.landscapeCards; hideCardTitles = newValue.hideCardTitles
+            quickAccess = newValue.quickAccess.compactMap(QuickAccess.init(rawValue:))
+            collections = newValue.collections
+        }
+    }
+
     init(from decoder: Decoder) throws {
         // Every field is optional on disk, so new options never reset the saved ones.
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -81,6 +113,8 @@ struct Preferences: Codable, Equatable {
         autoSkipIntro = try c.decodeIfPresent(Bool.self, forKey: .autoSkipIntro) ?? d.autoSkipIntro
         showXRay = try c.decodeIfPresent(Bool.self, forKey: .showXRay) ?? d.showXRay
         subtitleLanguage = try c.decodeIfPresent(String.self, forKey: .subtitleLanguage) ?? d.subtitleLanguage
+        audioLanguage = try c.decodeIfPresent(String.self, forKey: .audioLanguage) ?? d.audioLanguage
+        subtitleStyle = (try? c.decodeIfPresent(SubtitleStyle.self, forKey: .subtitleStyle)) ?? d.subtitleStyle
         sourceSort = try c.decodeIfPresent(SourceSort.self, forKey: .sourceSort) ?? d.sourceSort
         hideLowQualitySources = try c.decodeIfPresent(Bool.self, forKey: .hideLowQualitySources) ?? d.hideLowQualitySources
         maxQuality = try c.decodeIfPresent(Int.self, forKey: .maxQuality) ?? d.maxQuality

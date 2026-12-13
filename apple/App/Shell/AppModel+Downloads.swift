@@ -55,7 +55,7 @@ extension AppModel {
     }
 
     private func firstEpisodeToKeep(_ item: MediaItem) async -> Episode? {
-        if let entry = continueWatching().first(where: { $0.id == item.id }), let s = entry.season, let e = entry.episode {
+        if let entry = resumeEntry(for: item), let s = entry.season, let e = entry.episode {
             if entry.isFinished { return await nextEpisode(after: item, season: s, episode: e) }
             if let current = await episodes(of: item, season: s)?.first(where: { $0.number == e }) { return current }
         }

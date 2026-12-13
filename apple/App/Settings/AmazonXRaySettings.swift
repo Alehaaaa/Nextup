@@ -14,8 +14,7 @@ struct AmazonXRaySettingsView: View {
         Form {
             Section {
                 if signedIn {
-                    Label("Signed in to Amazon", systemImage: "checkmark.seal")
-                        .foregroundStyle(.green)
+                    LabeledContent("Status", value: "Signed in")
                     Button("Sign Out", role: .destructive) {
                         AmazonXRayClient.shared.signOut(model.secrets)
                         signedIn = false
@@ -27,6 +26,7 @@ struct AmazonXRaySettingsView: View {
                 Text("Shows Prime Video's X-Ray — who is in each scene — for titles on your Amazon account, including TV episodes. Your sign-in stays on this device and is never synced or shared. Beta: this uses Amazon's own X-Ray and can break when Amazon changes it.")
             }
         }
+        .formStyle(.grouped)
         .navigationTitle("Amazon X-Ray")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -35,6 +35,8 @@ struct AmazonXRaySettingsView: View {
         .sheet(isPresented: $showSignIn) { signInSheet.frame(width: 480, height: 640) }
         #endif
         .onAppear { signedIn = AmazonXRayClient.shared.isSignedIn(model.secrets) }
+        // Sync can bring an account in while this page is open.
+        .onChange(of: model.accountsRevision) { signedIn = AmazonXRayClient.shared.isSignedIn(model.secrets) }
     }
 
     private var signInSheet: some View {

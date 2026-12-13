@@ -26,20 +26,42 @@ struct TitleDetailView: View {
     @State var loadingTrailer = false
     @State var trailerMessage: String?
     @State var ratings: [Rating] = []
-    @State var findingSource = false
     @State var confirmingDeleteDownload = false
     /// Episode details for downloaded episodes in other seasons, by "S1E2".
     @State var downloadedEpisodeInfo: [String: Episode] = [:]
+    /// The visible height, so the header art fills most of the window and grows with it.
+    @State var viewportHeight: CGFloat = 0
+    @State var viewportWidth: CGFloat = 0
 
-    init(item: MediaItem) {
-        _item = State(initialValue: item)
+    /// Opened from the spotlight and still drawn like it; the rest of the page comes in from here.
+    @State var arriving = false
+    /// The art already on screen, kept when the details name another.
+    @State private var arrivedWith: URL?
+
+    init(item: MediaItem, handoff: HeroHandoff? = nil) {
+        guard let handoff, handoff.item == item else {
+            _item = State(initialValue: item)
+            return
+        }
+        _item = State(initialValue: item.filled(from: handoff.detail.item))
+        _detail = State(initialValue: handoff.detail)
+        _viewportHeight = State(initialValue: handoff.viewport.height)
+        _viewportWidth = State(initialValue: handoff.viewport.width)
+        _arriving = State(initialValue: true)
+        if let ready = handoff.ready {
+            _ratings = State(initialValue: ready.ratings)
+            _season = State(initialValue: ready.season)
+            _episodes = State(initialValue: ready.episodes)
+        }
+        _arrivedWith = State(initialValue: item.backdropURL)
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 header
-                actions.padding(.horizontal, Theme.gutter)
+                    .padding(.bottom, -headerOverlap)
+                Group {
                 if let downloadMessage {
                     Text(downloadMessage).font(.footnote).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
@@ -69,11 +91,23 @@ struct TitleDetailView: View {
                             .contextMenu { TitleContextMenu(item: other) }
                     }
                 }
+                }
+                .opacity(arriving ? 0 : 1)
+                .animation(.easeOut(duration: 0.16), value: arriving)
+                .offset(y: arriving ? 44 : 0)
             }
             .padding(.bottom, 40)
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .ignoresSafeArea(edges: .top)
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) {
+            viewportHeight = $0.height
+            viewportWidth = $0.width
+        }
+        #if os(macOS)
+        // The art runs up under the tabs, as in the TV app.
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        #endif
         .navigationTitle(item.title)
         .inlineTitle()
         #if os(iOS)
@@ -82,11 +116,19 @@ struct TitleDetailView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) { moreMenu }
         }
+        .onAppear {
+            guard arriving else { return }
+            model.heroHandoff = nil
+            withAnimation(HeroHandoff.spring) { arriving = false }
+        }
         .task { await load() }
         // The bookmark also shows titles on Trakt's, Simkl's or MDBList's watchlist.
         .task(id: model.accountsRevision) { await model.refreshRemoteWatchlists() }
         .task(id: downloadedSeasonsKey) { await loadDownloadedEpisodeInfo() }
-        .task(id: ratingsKey) { ratings = await model.ratings(for: item) }
+        .task(id: ratingsKey) {
+            let found = await model.ratings(for: item)
+            if found != ratings { withAnimation(.snappy(duration: 0.25)) { ratings = found } }
+        }
         .overlay {
             if loadingTrailer { ProgressView("Loading trailer…").padding().glassEffect(in: .rect(cornerRadius: Theme.corner)) }
         }
@@ -147,7 +189,7 @@ struct TitleDetailView: View {
                 }
             }
             if resumeEntry != nil {
-                Button(role: .destructive) { model.removeFromContinueWatching(item.id) } label: {
+                Button(role: .destructive) { model.removeFromContinueWatching(item) } label: {
                     Label("Remove from Continue Watching", systemImage: "xmark.circle")
                 }
             }
@@ -158,20 +200,13 @@ struct TitleDetailView: View {
     }
 
     var resumeEntry: WatchProgress? {
-        model.continueWatching().first { $0.id == item.id }
+        model.resumeEntry(for: item)
     }
 
     /// The episode Play starts: this device's Continue Watching, or the one after the furthest
     /// episode in the watched history (Trakt included), whichever is further along.
     var nextUp: (season: Int, episode: Int, resume: Bool)? {
-        guard item.kind == .series else { return nil }
-        var local: (season: Int, episode: Int, resume: Bool)?
-        if let entry = resumeEntry, let s = entry.season, let e = entry.episode {
-            local = entry.isFinished ? (s, e + 1, false) : (s, e, true)
-        }
-        guard let history = model.historyNextEpisode(of: item, seasons: detail?.seasons ?? []) else { return local }
-        guard let local else { return (history.season, history.episode, false) }
-        return (history.season, history.episode) > (local.season, local.episode) ? (history.season, history.episode, false) : local
+        model.nextUp(of: item, seasons: detail?.seasons ?? [])
     }
 
     /// Changes when the title's IMDb id or the rating settings change, to reload the chips.
@@ -216,6 +251,7 @@ struct TitleDetailView: View {
                     let keepIMDb = item.imdbID
                     item = loaded.item
                     if item.imdbID == nil { item.imdbID = keepIMDb }
+                    if let arrivedWith { item.backdropURL = arrivedWith }
                 }
             }
             if item.kind == .series, detail?.seasons.isEmpty ?? true, let imdb = item.imdbID {

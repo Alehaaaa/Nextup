@@ -12,7 +12,7 @@ struct TraktSection: View {
     var body: some View {
         Section {
             if signedIn {
-                Label("Connected to Trakt", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                LabeledContent("Status", value: "Connected")
                 LabeledContent("Watched History") {
                     let history = model.watchedHistory.trakt
                     Text("\(history.movies.count) movies · \(history.shows.count) shows")
@@ -25,7 +25,7 @@ struct TraktSection: View {
                     }
                 }
                 .disabled(refreshing)
-                Button("Sign out", role: .destructive) {
+                Button("Sign Out", role: .destructive) {
                     model.trakt.signOut()
                     model.accountsChanged()
                     signedIn = false
@@ -40,6 +40,8 @@ struct TraktSection: View {
             Text("Scrobbles what you watch, marks everything in your Trakt history as watched, and brings Continue Watching, recommendations, charts and your lists to Home and Discover. Hide Watched leaves watched titles out of charts and recommendations.")
         }
         .onAppear { signedIn = model.trakt.isSignedIn }
+        // Sync can bring an account in while this page is open.
+        .onChange(of: model.accountsRevision) { signedIn = model.trakt.isSignedIn }
         .sheet(isPresented: $showingSignIn, onDismiss: {
             signedIn = model.trakt.isSignedIn
             if signedIn { Task { await model.refreshWatchedHistory(force: true) } }
@@ -129,8 +131,8 @@ struct SimklSection: View {
     var body: some View {
         Section {
             if signedIn {
-                Label("Connected to Simkl", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                Button("Sign out", role: .destructive) {
+                LabeledContent("Status", value: "Connected")
+                Button("Sign Out", role: .destructive) {
                     model.simkl.signOut()
                     model.accountsChanged()
                     signedIn = false
@@ -149,6 +151,8 @@ struct SimklSection: View {
             Text(message ?? "Scrobbles what you watch and adds your Simkl lists to Home and Discover.")
         }
         .onAppear { signedIn = model.simkl.isSignedIn }
+        // Sync can bring an account in while this page is open.
+        .onChange(of: model.accountsRevision) { signedIn = model.simkl.isSignedIn }
         .onDisappear { polling?.cancel() }
     }
 

@@ -11,6 +11,13 @@ struct MPVPlayerScreen: View {
     let session: MPVSession
     let onClose: () -> Void
     @State private var scrubbing: Double?
+    @State private var size: CGSize = .zero
+    /// Until the picture first moves, the title's art and a spinner cover the screen.
+    @State private var started = false
+    @State private var showingSubtitleStyle = false
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -31,8 +38,13 @@ struct MPVPlayerScreen: View {
                 .ignoresSafeArea()
             PlayerGestures(session: session)
                 .ignoresSafeArea()
-            if player.isBuffering && player.failure == nil && !onTV {
+            if player.isBuffering && player.failure == nil && !onTV && started {
                 ProgressView().controlSize(.large).tint(.white)
+            }
+            if !started && player.failure == nil && !onTV {
+                PlaybackLoadingView(item: session.request.item, logoURL: session.info.logoURL,
+                                    subtitle: session.info.episodeLine, message: "Opening the stream…", onCancel: onClose)
+                    .transition(.opacity)
             }
             if let failure = player.failure {
                 ContentUnavailableView {
@@ -56,19 +68,46 @@ struct MPVPlayerScreen: View {
             .opacity(session.controlsVisible ? 1 : 0)
             .allowsHitTesting(session.controlsVisible)
             .animation(.easeInOut(duration: 0.25), value: session.controlsVisible)
+            .animation(.smooth(duration: 0.3), value: xrayPanelShowing)
             SkipAndUpNext(session: session)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .padding(.bottom, session.controlsVisible ? 72 : 0)
                 .animation(.smooth, value: session.controlsVisible)
         }
+        .overlay(alignment: .top) {
+            if let flash = session.flash { PlayerFlash(flash: flash).padding(.top, 72).transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.2), value: session.flash == nil)
         .preferredColorScheme(.dark)
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
+        #if os(iOS)
+        .sheet(isPresented: $showingSubtitleStyle) {
+            NavigationStack { SubtitleStyleView(showsDone: true) }
+                .environment(session.appModel)
+                .presentationDetents([.medium, .large])
+        }
+        #endif
+        .onChange(of: player.isLoaded && !player.isBuffering) { _, playing in
+            if playing { withAnimation(.easeOut(duration: 0.35)) { started = true } }
+        }
+        .onChange(of: session.request.playbackKey) { started = false }
+        .onChange(of: player.failure) { _, failure in
+            // Don't come back to a source that can't be played.
+            let request = session.request
+            if failure != nil { session.appModel.forgetSource(of: request.item, season: request.season, episode: request.episode) }
+        }
         #if os(iOS)
         .statusBarHidden(!session.controlsVisible)
         .persistentSystemOverlays(.hidden)
         #else
         .onContinuousHover { _ in session.showControls() }
-        .onKeyPress(.leftArrow) { session.skip(-10); return .handled }
-        .onKeyPress(.rightArrow) { session.skip(10); return .handled }
+        // A still mouse disappears with the controls, as in QuickTime and TV; moving it brings both back.
+        .onChange(of: session.controlsVisible) { _, visible in
+            if !visible { NSCursor.setHiddenUntilMouseMoves(true) }
+        }
+        .onDisappear { NSCursor.setHiddenUntilMouseMoves(false) }
+        .background { PlayerKeys(session: session, onClose: onClose) }
+        .focusedSceneValue(\.playerSession, session)
         #endif
     }
 
@@ -76,7 +115,14 @@ struct MPVPlayerScreen: View {
         PlayerOverlayContext(request: session.request, position: session.position, duration: session.duration,
                              isPaused: session.isPaused, controlsVisible: session.controlsVisible,
                              subtitleCue: player.subtitleCue,
-                             play: { session.play() }, pause: { session.pause() }, seek: { session.seek(to: $0) })
+                             play: { session.play() }, pause: { session.pause() }, seek: { session.seek(to: $0) },
+                             playEpisode: { episode in Task { await session.play(episode: episode) } })
+    }
+
+    /// Matches XRayOverlay: its tabbed cards show while paused, when there is room for them.
+    private var xrayPanelShowing: Bool {
+        session.isPaused && !session.request.isClip && !PlayerOverlays.registered.isEmpty
+            && size.height >= 600 && size.width > size.height
     }
 
     private var onTV: Bool {
@@ -144,7 +190,13 @@ struct MPVPlayerScreen: View {
                     }
                 }
                 #endif
-                MPVOptionsMenu(session: session)
+                MPVOptionsMenu(session: session) {
+                    #if os(macOS)
+                    openWindow(id: SubtitleStyleWindow.id)
+                    #else
+                    showingSubtitleStyle = true
+                    #endif
+                }
             }
             .padding(.horizontal)
             .padding(.top, 8)
@@ -152,7 +204,12 @@ struct MPVPlayerScreen: View {
             Spacer()
 
             VStack(alignment: .leading, spacing: 8) {
-                PlayerInfoBlock(info: session.info, compact: compact, short: landscapePhone)
+                // Paused, the X-Ray panel (Info, InSight, Up Next) takes this spot with its own cards.
+                if !xrayPanelShowing {
+                    PlayerInfoBlock(info: session.info, compact: compact, short: landscapePhone)
+                        .heroScaled(compact ? 1 : HeroScale.factor(for: size))
+                        .transition(.opacity)
+                }
                 HStack(spacing: 12) {
                     Text(MPVOptionsMenu.clock(scrubbing ?? session.position)).monospacedDigit()
                     Slider(value: Binding(get: { scrubbing ?? session.position },
@@ -174,6 +231,28 @@ struct MPVPlayerScreen: View {
             .padding(.bottom, 8)
         }
         .foregroundStyle(.white)
+    }
+}
+
+/// What a key just did: "Muted", the volume level, the subtitles chosen…
+private struct PlayerFlash: View {
+    let flash: MPVSession.Flash
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: flash.symbol).frame(minWidth: 24)
+            if let text = flash.text { Text(text).lineLimit(1) }
+            if let level = flash.level {
+                ProgressView(value: level).frame(width: 140)
+                Text(level, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+            }
+        }
+        .font(.headline)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .glassEffect(.regular, in: .capsule)
+        .allowsHitTesting(false)
     }
 }
 

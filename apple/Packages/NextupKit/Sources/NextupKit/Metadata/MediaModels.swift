@@ -49,6 +49,39 @@ public struct MediaItem: Identifiable, Hashable, Codable, Sendable {
         guard let season, let episode else { return id }
         return "\(id):\(season):\(episode)"
     }
+
+    /// Every key this title may have been saved under: a title opened from a TMDB row has no IMDb
+    /// id until its page loads, so the same film can be known by either.
+    public func playbackKeys(season: Int?, episode: Int?) -> [String] {
+        var ids = [imdbID.map { "\(kind.rawValue):\($0)" }, tmdbID.map { "\(kind.rawValue):tmdb:\($0)" }].compactMap { $0 }
+        if ids.isEmpty { ids = [id] }
+        guard let season, let episode else { return ids }
+        return ids.map { "\($0):\(season):\(episode)" }
+    }
+
+    /// The same film or show, whichever ids each copy carries. Title and year decide only when
+    /// the two have no kind of id in common to compare.
+    public func isSameTitle(as other: MediaItem) -> Bool {
+        guard kind == other.kind else { return false }
+        if let a = imdbID, let b = other.imdbID { return a == b }
+        if let a = tmdbID, let b = other.tmdbID { return a == b }
+        if id == other.id { return true }
+        guard let year, year == other.year else { return false }
+        return title.compare(other.title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+    }
+
+    /// This item with whatever it lacks (ids, year, artwork, synopsis) taken from another copy.
+    public func filled(from other: MediaItem) -> MediaItem {
+        var item = self
+        item.imdbID = imdbID ?? other.imdbID
+        item.tmdbID = tmdbID ?? other.tmdbID
+        item.year = year ?? other.year
+        item.posterURL = posterURL ?? other.posterURL
+        item.backdropURL = backdropURL ?? other.backdropURL
+        item.rating = rating ?? other.rating
+        if overview.isEmpty { item.overview = other.overview }
+        return item
+    }
 }
 
 public struct Episode: Identifiable, Hashable, Codable, Sendable {
@@ -135,6 +168,8 @@ public struct MediaDetail: Hashable, Codable, Sendable {
     /// Studios for movies, networks for shows.
     public var studios: [String] = []
     public var originalLanguage: String?
+    /// ISO 639-1 code of the original language ("en", "ja"…).
+    public var originalLanguageCode: String?
     public var releaseDate: Date?
     public var voteCount: Int?
     public var episodeCount: Int?

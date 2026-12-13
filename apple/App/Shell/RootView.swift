@@ -32,25 +32,26 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(SyncController.self) private var sync
-    #if os(macOS)
-    @Environment(\.openWindow) private var openWindow
-    #endif
     @Environment(\.openURL) private var openURL
     @State private var selection: AppSection = .home
+    /// The pages open in each tab.
+    @State private var paths: [AppSection: NavigationPath] = [:]
+    /// First launch shows the welcome setup once.
+    @AppStorage("hasSeenWelcome") private var hasSeenWelcome = false
 
     var body: some View {
-        TabView(selection: $selection) {
+        TabView(selection: tab) {
             Tab(AppSection.home.title, systemImage: AppSection.home.symbol, value: AppSection.home) {
-                SectionStack(section: .home)
+                SectionStack(section: .home, path: path(.home))
             }
             Tab(AppSection.discover.title, systemImage: AppSection.discover.symbol, value: AppSection.discover) {
-                SectionStack(section: .discover)
+                SectionStack(section: .discover, path: path(.discover))
             }
             Tab(AppSection.downloads.title, systemImage: AppSection.downloads.symbol, value: AppSection.downloads) {
-                SectionStack(section: .downloads)
+                SectionStack(section: .downloads, path: path(.downloads))
             }
             Tab(value: AppSection.search, role: .search) {
-                SectionStack(section: .search)
+                SectionStack(section: .search, path: path(.search))
             }
         }
         #if os(macOS)
@@ -75,7 +76,32 @@ struct RootView: View {
         #endif
         .environment(\.play, playAction)
         #if os(macOS)
-        .focusedSceneValue(\.sectionSelection, $selection)
+        // The player takes over the main window, as in the TV app, instead of opening its own.
+        .overlay {
+            if let request = model.nowPlaying {
+                InlinePlayer(request: request)
+                    .id(request.id)
+                    .transition(.opacity)
+            }
+        }
+        .toolbar(model.nowPlaying == nil && model.preparingPlayback == nil ? .automatic : .hidden, for: .windowToolbar)
+        .animation(.easeInOut(duration: 0.25), value: model.nowPlaying?.id)
+        #endif
+        .overlay {
+            if let preparing = model.preparingPlayback {
+                PlaybackLoadingView(item: preparing.item, logoURL: preparing.logoURL, subtitle: preparing.subtitle,
+                                    message: preparing.message) { model.cancelPreparingPlayback() }
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: model.preparingPlayback)
+        .sheet(isPresented: Binding(get: { !hasSeenWelcome }, set: { if !$0 { hasSeenWelcome = true } })) {
+            WelcomeView()
+                .environment(model)
+                .environment(sync)
+        }
+        #if os(macOS)
+        .focusedSceneValue(\.sectionSelection, tab)
         #else
         .alert("Can't play this stream",
                isPresented: Binding(get: { model.playbackFailure != nil }, set: { if !$0 { model.playbackFailure = nil } }),
@@ -102,21 +128,34 @@ struct RootView: View {
         #endif
     }
 
+    private func path(_ section: AppSection) -> Binding<NavigationPath> {
+        Binding(get: { paths[section] ?? NavigationPath() }, set: { paths[section] = $0 })
+    }
+
+    /// Choosing the tab that is already open goes back one page, like the Back button.
+    private var tab: Binding<AppSection> {
+        Binding(get: { selection }, set: { chosen in
+            guard chosen == selection else { selection = chosen; return }
+            // On iPhone and iPad the system already does its own version: back to the tab's first page.
+            #if os(macOS)
+            if let path = paths[chosen], !path.isEmpty { paths[chosen]?.removeLast() }
+            #endif
+        })
+    }
+
     private var playAction: PlayAction {
-        #if os(macOS)
-        PlayAction(model: model, openWindow: openWindow)
-        #else
         PlayAction(model: model)
-        #endif
     }
 }
 
 /// A navigation stack per section, with the shared title destination.
 struct SectionStack: View {
+    @Environment(AppModel.self) private var model
     let section: AppSection
+    @Binding var path: NavigationPath
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 switch section {
                 case .home: HomeView()
@@ -127,8 +166,9 @@ struct SectionStack: View {
                 }
             }
             .navigationDestination(for: MediaItem.self) { item in
-                TitleDetailView(item: item)
+                TitleDetailView(item: item, handoff: model.heroHandoff)
             }
+            .navigationDestination(for: AppPage.self) { AppPageView(page: $0) }
             .navigationDestination(for: BrowseSource.self) { source in
                 switch source {
                 case .watchlist: WatchlistView()
@@ -137,7 +177,20 @@ struct SectionStack: View {
                 }
             }
         }
+        .environment(\.pageDepth, path.count)
+        .environment(\.openInPlace) { item in
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { path.append(item) }
+        }
     }
+}
+
+extension EnvironmentValues {
+    /// How many pages are open over this tab's first one.
+    @Entry var pageDepth = 0
+    /// Opens a title's page in place, without the system's push: the page animates itself.
+    @Entry var openInPlace: (MediaItem) -> Void = { _ in }
 }
 
 /// The glass gear in the top corner. Settings is a sheet on iPhone/iPad and the Settings window on the Mac.
@@ -147,7 +200,7 @@ struct SettingsToolbarItem: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             #if os(macOS)
-            SettingsLink { Image(systemName: "gearshape") }
+            OpenSettingsButton { Image(systemName: "gearshape") }
                 .help("Settings")
             #else
             Button { model.showingSettings = true } label: { Image(systemName: "gearshape") }
@@ -161,13 +214,10 @@ struct SettingsToolbarItem: ToolbarContent {
 @MainActor
 struct PlayAction {
     let model: AppModel
-    #if os(macOS)
-    let openWindow: OpenWindowAction
-    #endif
 
     func callAsFunction(_ request: PlaybackRequest) {
         #if os(macOS)
-        openWindow(value: request)
+        model.nowPlaying = request
         #else
         NativePlayer.present(request, model: model)
         #endif

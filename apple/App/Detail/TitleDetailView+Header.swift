@@ -2,67 +2,77 @@ import SwiftUI
 import NextupKit
 
 extension TitleDetailView {
-    var headerHeight: CGFloat { isCompact ? 560 : 520 }
+    /// How far the artwork carries on behind the first section before it fades out.
+    var headerOverlap: CGFloat { isCompact && !arriving ? 140 : HeroPage.overlap }
 
-    /// Full-bleed artwork under the glass toolbar; title, facts and synopsis centered over it.
+    /// Most of the window, so the art leads and only the top of the next section peeks in.
+    var headerHeight: CGFloat {
+        let fallback: CGFloat = isCompact ? 560 : 600
+        guard viewportHeight > 0 else { return fallback }
+        if arriving { return HeroPage.height(forViewport: viewportHeight) }
+        return max(isCompact ? 480 : 460, (viewportHeight * (isCompact ? 0.72 : 0.8)).rounded())
+    }
+
+    /// The TV app's product page: full-bleed art, and in the lower left the title card with its
+    /// facts, synopsis and buttons. The art runs on under the next section, which draws on top.
     var header: some View {
-        ZStack(alignment: .bottom) {
-            ArtworkImage(url: item.backdropURL ?? item.posterURL)
+        let scale = HeroScale.factor(for: CGSize(width: viewportWidth, height: viewportHeight))
+        return ZStack(alignment: .bottomLeading) {
+            HeroArt(url: item.backdropURL ?? item.posterURL)
                 .frame(maxWidth: .infinity)
-                .frame(height: headerHeight)
+                .frame(height: headerHeight + headerOverlap)
                 .clipped()
-                // Artwork to the screen edges in landscape, not mirrored blur beside it.
-                .ignoresSafeArea(edges: .horizontal)
+                .backgroundExtensionEffect()
+            LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .leading, endPoint: .center)
             LinearGradient(stops: [
                 .init(color: .clear, location: 0.3),
-                .init(color: Theme.background.opacity(0.7), location: 0.72),
+                .init(color: Theme.background.opacity(0.5), location: 0.62),
+                .init(color: Theme.background.opacity(0.88), location: 0.85),
                 .init(color: Theme.background, location: 1),
             ], startPoint: .top, endPoint: .bottom)
-            .ignoresSafeArea(edges: .horizontal)
-            VStack(spacing: 10) {
-                TitleLogo(title: item.title, logoURL: detail?.logoURL, compact: isCompact)
-                if let tagline = detail?.tagline, !tagline.isEmpty {
-                    Text(tagline)
-                        .font(.subheadline.italic())
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                if !facts.isEmpty || detail?.certification != nil {
-                    HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 10 * scale) {
+                HeroLogo(url: detail?.logoURL, title: item.title)
+                // One over the other, so the line changes in place.
+                ZStack(alignment: .leading) {
+                if arriving {
+                    HeroFacts(item: item, info: HeroInfo(detail: detail)).transition(.opacity)
+                } else {
+                    HStack(spacing: 6 * scale) {
+                        Text(facts).lineLimit(1)
                         if let rating = detail?.certification {
-                            Text(rating)
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(.secondary, lineWidth: 1))
+                            CertificationBadge(text: rating)
                         }
-                        Text(facts).font(.subheadline.weight(.medium))
                     }
+                    .heroFont(.subheadline, .medium)
+                    .transition(.opacity)
                 }
-                if !ratings.isEmpty { RatingsRow(ratings: ratings) }
-                if let genres = detail?.genres, !genres.isEmpty {
-                    Text(genres.prefix(3).joined(separator: " · "))
-                        .font(.footnote).foregroundStyle(.secondary)
                 }
+                if !ratings.isEmpty, !arriving { RatingsRow(ratings: ratings).transition(.opacity) }
                 if !item.overview.isEmpty {
                     Text(item.overview)
-                        .font(.subheadline)
+                        .heroFont(.subheadline)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
                         .lineLimit(overviewExpanded ? nil : 3)
-                        .frame(maxWidth: 720)
+                        .heroFrame(maxWidth: 560, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .onTapGesture { withAnimation(.smooth) { overviewExpanded.toggle() } }
                         .accessibilityHint("Shows the whole synopsis")
                 }
+                actions
+                    .padding(.top, 6 * scale)
             }
-            .padding(.horizontal, Theme.gutter)
-            .padding(.bottom, 12)
+            .heroScaled(scale)
+            .padding(.leading, Theme.gutter + (isCompact && !arriving ? 0 : 12))
+            .padding(.trailing, Theme.gutter)
+            .padding(.bottom, (arriving ? 56 : 36) + headerOverlap)
         }
+        .frame(height: headerHeight + headerOverlap)
         .frame(maxWidth: .infinity)
     }
 
     var facts: String {
-        var parts: [String] = []
+        var parts: [String] = [item.kind == .movie ? "Movie" : "TV Show"]
+        parts += (detail?.genres ?? []).prefix(2)
         if let year = item.year { parts.append(String(year)) }
         if item.kind == .series, let seasons = detail?.seasons.count, seasons > 0 {
             parts.append(seasons == 1 ? "1 Season" : "\(seasons) Seasons")

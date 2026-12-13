@@ -16,6 +16,9 @@ public struct SyncState: Codable, Equatable, Sendable {
     public var secrets: [String: String]
     /// Continue Watching; merged entry by entry, newest wins.
     public var progress: [WatchProgress]
+    /// The app's Home setup (rows on and off, their order, collections, card style), as the app
+    /// encodes it. Optional so files written before it existed still read.
+    public var homeLayout: Data?
 
     public init(settingsChangedAt: Date, addons: [InstalledAddon], favorites: [MediaItem], watchlist: [MediaItem],
                 secrets: [String: String], progress: [WatchProgress]) {
@@ -30,12 +33,7 @@ public struct SyncState: Codable, Equatable, Sendable {
     /// Settings: the side changed most recently wins as a whole. Progress: per title, newest wins.
     public func merged(with remote: SyncState) -> SyncState {
         var result = remote.settingsChangedAt > settingsChangedAt ? remote : self
-        var byID: [String: WatchProgress] = [:]
-        for entry in progress + remote.progress {
-            if let existing = byID[entry.id], existing.updatedAt >= entry.updatedAt { continue }
-            byID[entry.id] = entry
-        }
-        result.progress = Array(byID.values.sorted { $0.updatedAt > $1.updatedAt }.prefix(WatchProgressStore.cap))
+        result.progress = Array(WatchProgress.onePerTitle(progress + remote.progress).prefix(WatchProgressStore.cap))
         return result
     }
 }

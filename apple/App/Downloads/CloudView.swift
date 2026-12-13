@@ -29,9 +29,7 @@ struct CloudView: View {
                 Section { Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
             }
             ForEach(shown) { item in
-                NavigationLink {
-                    if let cloud { CloudItemView(cloud: cloud, item: item) }
-                } label: {
+                NavigationLink(value: service.map { AppPage.cloudItem($0, item) }) {
                     CloudItemRow(item: item)
                 }
                 .disabled(!item.isReady)
@@ -123,7 +121,7 @@ private struct CloudItemRow: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             if !item.isReady && item.progress > 0 {
-                ProgressView(value: item.progress)
+                ProgressView(value: item.progress).progressViewStyle(.thin)
             }
         }
         .padding(.vertical, 2)

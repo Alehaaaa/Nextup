@@ -6,29 +6,44 @@ import NextupKit
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var heroes: [MediaItem] = []
-    @State private var heroLogos: [String: URL] = [:]
+    @State private var heroInfo: [String: HeroInfo] = [:]
     @State private var refresh = 0
+    #if os(macOS)
+    @State private var editing = false
+    #endif
+    /// The visible height, so the spotlight fills most of the window and grows with it.
+    @State private var viewport = CGSize.zero
+    /// A spotlight title's page is opening over this one, or has just closed: everything but the
+    /// art and the title card is out of the way.
+    @State private var openingHero = false
+    @State private var stage = HeroStage()
+    @Environment(\.pageDepth) private var pageDepth
+    @Environment(\.openInPlace) private var openInPlace
 
     var body: some View {
         let rows = model.homeRows
         let showHero = !heroes.isEmpty && model.preferences.showHero
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            HomeStack {
                 if showHero {
-                    HeroCarousel(items: heroes, logos: heroLogos)
-                        .padding(.bottom, 30)
+                    HeroCarousel(items: heroes, info: heroInfo, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
+                                 opening: openingHero, stage: stage, open: openDetails, shown: prepareDetails)
+                        // The art runs on under the first row, which draws on top of it.
+                        .padding(.bottom, 16 - HeroPage.overlap)
                 }
                 ForEach(rows) { row in
                     HomeRowView(row: row, refresh: refresh)
                 }
+                .opacity(openingHero ? 0 : 1)
+                .animation(.easeOut(duration: 0.16), value: openingHero)
+                .offset(y: openingHero ? 28 : 0)
                 if !model.hasTMDB && model.browsableCatalogs.isEmpty {
                     GetStartedCard()
+                        .frame(maxWidth: .infinity)
                         .padding(.horizontal, Theme.gutter)
                         .padding(.top, showHero ? 0 : 24)
                 }
-                NavigationLink { HomeEditorView() } label: {
-                    Label("Edit Home", systemImage: "slider.horizontal.3")
-                }
+                editButton
                 .buttonStyle(.glass)
                 .frame(maxWidth: .infinity)
             }
@@ -36,13 +51,25 @@ struct HomeView: View {
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .ignoresSafeArea(edges: showHero ? .top : [])
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { viewport = $0 }
+        .onChange(of: pageDepth) { _, depth in
+            guard depth == 0, openingHero else { return }
+            withAnimation(HeroHandoff.spring) {
+                openingHero = false
+                stage.returning = false
+            }
+        }
+        #if os(macOS)
+        // The art runs up under the tabs, as in the TV app.
+        .toolbarBackgroundVisibility(showHero ? .hidden : .automatic, for: .windowToolbar)
+        #endif
         .navigationTitle("Home")
         .rootTitle(hidden: true)
         .toolbar {
             // The shortcuts pinned in Settings → Home → Quick Access (Clips unless changed), then Settings.
             ToolbarItemGroup(placement: .primaryAction) {
                 ForEach(model.preferences.quickAccess) { shortcut in
-                    NavigationLink { shortcut.destination } label: {
+                    NavigationLink(value: AppPage.feature(shortcut)) {
                         Label(shortcut.title, systemImage: shortcut.symbol)
                     }
                 }
@@ -58,9 +85,59 @@ struct HomeView: View {
             async let lists: Void = model.refreshMDBListLists()
             async let traktLists: Void = model.refreshTraktLists()
             await loadHero()
+            // Trakt may know of titles watched elsewhere since.
+            let known = model.watchedHistory.traktActivity
+            await model.refreshWatchedHistory()
+            if model.watchedHistory.traktActivity != known { await loadHero() }
             await lists
             await traktLists
         }
+    }
+
+    /// The page takes over in the very next frame, with the same art and title card in the same
+    /// place, and springs into its own layout while the rest comes in.
+    private func openDetails(_ item: MediaItem) {
+        guard !openingHero else { return }
+        guard let detail = heroInfo[item.id]?.detail else {
+            openInPlace(item)
+            return
+        }
+        model.heroHandoff = HeroHandoff(item: item, detail: detail, viewport: viewport, ready: stage.ready[item.id])
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            openingHero = true
+            stage.returning = true
+        }
+        openInPlace(item)
+    }
+
+    /// Looks up what the page adds to the title in view, so it is all there on the click.
+    private func prepareDetails(_ item: MediaItem) async {
+        guard stage.ready[item.id] == nil, let detail = heroInfo[item.id]?.detail else { return }
+        let full = item.filled(from: detail.item)
+        async let ratings = model.ratings(for: full)
+        var found = HeroHandoff.Ready()
+        if full.kind == .series {
+            let regular = detail.seasons.map(\.number)
+            let next = model.nextUp(of: full, seasons: detail.seasons)?.season
+            found.season = next.flatMap { regular.contains($0) ? $0 : nil } ?? regular.first ?? 1
+            found.episodes = await model.episodes(of: full, season: found.season) ?? []
+        }
+        found.ratings = await ratings
+        if !Task.isCancelled { stage.ready[item.id] = found }
+    }
+
+    @ViewBuilder
+    private var editButton: some View {
+        #if os(macOS)
+        Button("Edit Home", systemImage: "slider.horizontal.3") { editing = true }
+            .sheet(isPresented: $editing) { HomeEditorSheet().environment(model) }
+        #else
+        NavigationLink(value: AppPage.homeEditor) {
+            Label("Edit Home", systemImage: "slider.horizontal.3")
+        }
+        #endif
     }
 
     /// Featured titles: this week's trending with artwork when TMDB is set up (leaving out today's
@@ -69,154 +146,355 @@ struct HomeView: View {
         let tmdb = model.tmdb
         var items: [MediaItem] = []
         if tmdb.isConfigured {
-            async let week = tmdb.trendingThisWeek()
+            async let first = tmdb.trendingThisWeek()
+            async let second = tmdb.trendingThisWeek(page: 2)
+            async let third = tmdb.trendingThisWeek(page: 3)
             async let today = tmdb.trendingToday()
             let topTen = Set(((try? await today) ?? []).prefix(10).map(\.id))
-            items = ((try? await week) ?? []).filter { !topTen.contains($0.id) }
+            let week = ((try? await first) ?? []) + ((try? await second) ?? []) + ((try? await third) ?? [])
+            items = AppModel.uniqued(week).filter { !topTen.contains($0.id) }
         } else if let first = model.browsableCatalogs.first {
             items = ((try? await model.addonClient.catalog(from: first.addon, catalog: first.catalog,
                                                           genre: first.catalog.requiredGenre)) ?? []).map(\.mediaItem)
         }
-        heroes = Array(items.filter { $0.backdropURL != nil }.prefix(6))
+        // Nothing already watched: the next title down takes its place.
+        var chosen: [MediaItem] = []
+        for item in items where item.backdropURL != nil {
+            if await model.isCaughtUp(item) { continue }
+            chosen.append(item)
+            if chosen.count == 10 { break }
+        }
+        guard !Task.isCancelled else { return }
+        if chosen.map(\.id) != heroes.map(\.id) { heroes = chosen }
         guard tmdb.isConfigured else { return }
-        var logos: [String: URL] = [:]
-        await withTaskGroup(of: (String, URL?).self) { group in
+        // Logo, genres and rating for each page's title card.
+        var info: [String: HeroInfo] = [:]
+        await withTaskGroup(of: (String, HeroInfo?).self) { group in
             for hero in heroes {
                 guard let id = hero.tmdbID else { continue }
-                group.addTask { (hero.id, try? await tmdb.logo(kind: hero.kind, tmdbID: id)) }
+                group.addTask {
+                    guard let detail = try? await tmdb.detail(kind: hero.kind, tmdbID: id) else { return (hero.id, nil) }
+                    return (hero.id, HeroInfo(detail: detail))
+                }
             }
-            for await (id, url) in group { if let url { logos[id] = url } }
+            for await (id, value) in group { if let value { info[id] = value } }
         }
-        heroLogos = logos
+        heroInfo = info
+        // All the art in memory, so no swipe waits for a picture.
+        for url in heroes.flatMap({ [$0.backdropURL, info[$0.id]?.logoURL] }).compactMap({ $0 }) {
+            Task { _ = await HeroImageStore.shared.load(url) }
+        }
     }
 }
 
-/// Full-bleed hero that pages through a few featured titles. The artwork extends under the
-/// glass toolbar and sidebar, and the controls sit on Liquid Glass.
+/// What the title card shows besides the item itself, looked up once per hero.
+struct HeroInfo: Hashable {
+    var detail: MediaDetail?
+    var logoURL: URL? { detail?.logoURL }
+    var genres: [String] { Array((detail?.genres ?? []).prefix(2)) }
+    var certification: String? { detail?.certification }
+}
+
+/// What the spotlight's pages share with Home without Home having to be drawn again.
+@MainActor @Observable
+final class HeroStage {
+    /// Back from a page: the title card starts where the page left it.
+    var returning = false
+    @ObservationIgnored var ready: [String: HeroHandoff.Ready] = [:]
+}
+
+/// What the spotlight hands to the page it opens: the title as drawn, and the window's size.
+struct HeroHandoff {
+    var item: MediaItem
+    var detail: MediaDetail
+    var viewport: CGSize
+    var ready: Ready?
+
+    /// Looked up while the title was in view.
+    struct Ready {
+        var ratings: [Rating] = []
+        var season = 1
+        var episodes: [Episode] = []
+    }
+
+    /// Quick, with a touch of bounce, both ways.
+    static let spring = Animation.spring(duration: 0.3, bounce: 0.18)
+}
+
+/// Full-bleed spotlight in the style of the TV app: the artwork fills the width, the title card
+/// sits in the lower left, and the next row peeks in underneath.
 private struct HeroCarousel: View {
     let items: [MediaItem]
-    let logos: [String: URL]
-    @State private var page: String?
+    let info: [String: HeroInfo]
+    let height: CGFloat
+    let width: CGFloat
+    let opening: Bool
+    let stage: HeroStage
+    let open: (MediaItem) -> Void
+    let shown: (MediaItem) async -> Void
+    @Environment(AppModel.self) private var model
+    /// Counts on past the last title and back before the first, so the titles go round for ever.
+    @State private var page = Self.start
+    #if os(macOS)
+    private static let start = 0
+    #else
+    /// The scroll view needs real pages: enough of them, starting in the middle.
+    private static let start = 500
+    @State private var scrolled: Int? = Self.start
+    #endif
+
+    /// Changes with the title in view, and once its details are in.
+    private var shownKey: String {
+        guard !items.isEmpty else { return "" }
+        let id = items[position(page)].id
+        return "\(id)|\(info[id]?.detail != nil)"
+    }
 
     var body: some View {
+        pager
+            .frame(height: height + HeroPage.overlap)
+            .task(id: shownKey) {
+                try? await Task.sleep(for: .milliseconds(250))
+                if !Task.isCancelled, !items.isEmpty { await shown(items[position(page)]) }
+            }
+            .overlay(alignment: .bottom) {
+                // Small page dots on a glass capsule, as in the TV app.
+                HStack(spacing: 6) {
+                    ForEach(items.indices, id: \.self) { index in
+                        let current = index == position(page)
+                        Capsule()
+                            .fill(current ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                            .frame(width: current ? 12 : 5, height: 5)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .glassEffect(.regular, in: .capsule)
+                .animation(.snappy, value: page)
+                .padding(.bottom, 20 + HeroPage.overlap)
+                .opacity(opening ? 0 : 1)
+                .accessibilityHidden(true)
+            }
+            // Keeps the title's buttons reachable one by one, beside the swipe between titles.
+            .accessibilityElement(children: .contain)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: show(page + 1)
+                case .decrement: show(page - 1)
+                @unknown default: break
+                }
+            }
+    }
+
+    private func show(_ target: Int) {
+        page = target
+        #if !os(macOS)
+        withAnimation(.snappy) { scrolled = target }
+        #endif
+    }
+
+    private func position(_ page: Int) -> Int {
+        guard !items.isEmpty else { return 0 }
+        return ((page % items.count) + items.count) % items.count
+    }
+
+    private func heroPage(_ number: Int) -> some View {
+        let item = items[position(number)]
+        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), height: height, width: width, stage: stage) { open(item) }
+    }
+
+    @ViewBuilder
+    private var pager: some View {
+        #if os(macOS)
+        SnapPager(axis: .horizontal, index: $page, swipeHeight: height,
+                  isActive: model.nowPlaying == nil && model.preparingPlayback == nil && !opening, reach: 2,
+                  content: [AnyHashable(items), AnyHashable(info), AnyHashable(height), AnyHashable(width)]) { heroPage($0) }
+        #else
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 0) {
-                ForEach(items) { item in
-                    HeroPage(item: item, logoURL: logos[item.id])
-                        .containerRelativeFrame(.horizontal)
-                        .id(item.id)
+                ForEach(0..<Self.start * 2, id: \.self) { number in
+                    heroPage(number).containerRelativeFrame(.horizontal)
                 }
             }
             .scrollTargetLayout()
         }
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $page)
+        // Exactly one page a swipe, however hard.
+        .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+        .scrollPosition(id: $scrolled)
+        .onChange(of: scrolled) { _, now in if let now { page = now } }
         // Edge to edge in landscape too: pages are sized to the full width, not the width
         // between the notch and the home indicator, so the next page never peeks in.
         .ignoresSafeArea(edges: .horizontal)
-        .frame(height: HeroPage.height)
-        .overlay(alignment: .bottom) {
-            // Page dots, like the system page control.
-            HStack(spacing: 7) {
-                ForEach(items) { item in
-                    Circle()
-                        .fill(item.id == (page ?? items.first?.id) ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-                        .frame(width: 7, height: 7)
-                }
-            }
-            .padding(.bottom, 10)
-            .accessibilityHidden(true)
-        }
+        #endif
     }
 }
 
-private struct HeroPage: View {
+struct HeroPage: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.play) private var play
     let item: MediaItem
-    var logoURL: URL?
+    let info: HeroInfo
+    let height: CGFloat
+    let width: CGFloat
+    let stage: HeroStage
+    let open: () -> Void
     @Environment(\.verticalSizeClass) private var verticalSize
+    @State private var sourceTarget: SourceTarget?
+    @State private var pendingPlayback: PlaybackRequest?
+    @State private var startingPlay = false
 
-    static var height: CGFloat {
+    /// How far the artwork carries on behind the first row before it fades out.
+    static var overlap: CGFloat {
         #if os(macOS)
-        return 560
+        return 260
         #else
-        // Tall enough that the artwork's top clears the status bar and the glass toolbar and the
-        // subject sits in the open, as when the page is pulled down.
-        return UIDevice.current.userInterfaceIdiom == .pad ? 720 : 700
+        return 200
         #endif
     }
 
+    /// Most of the visible height, so only the top of the first row shows below the title card;
+    /// it grows and shrinks with the window.
+    static func height(forViewport viewport: CGFloat) -> CGFloat {
+        #if os(macOS)
+        let fallback: CGFloat = 560
+        #else
+        let fallback: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 720 : 640
+        #endif
+        guard viewport > 0 else { return fallback }
+        return max(460, (viewport * 0.8).rounded())
+    }
+
     var body: some View {
-        ZStack(alignment: .bottom) {
-                ArtworkImage(url: item.backdropURL)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: Self.height)
-                    .clipped()
-                    .backgroundExtensionEffect()
-                LinearGradient(stops: [
-                    .init(color: .clear, location: 0.4),
-                    .init(color: Theme.background.opacity(0.65), location: 0.78),
-                    .init(color: Theme.background, location: 1),
-                ], startPoint: .top, endPoint: .bottom)
-                // Centered, title-card style, like a TV app's featured slot.
-                VStack(spacing: 12) {
-                    if let logoURL {
-                        AsyncImage(url: logoURL) { image in
-                            image.resizable().scaledToFit()
-                        } placeholder: {
-                            Color.clear
-                        }
-                        .frame(maxWidth: 320, maxHeight: 120)
-                        .accessibilityLabel(item.title)
-                    } else {
-                        Text(item.title)
-                            .font(.largeTitle.bold())
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.6)
-                    }
-                    HeroFacts(item: item)
-                    if !item.overview.isEmpty {
-                        Text(item.overview)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: 720)
-                    }
-                    GlassEffectContainer {
-                        HStack(spacing: 10) {
-                            NavigationLink(value: item) { Label("Details", systemImage: "info.circle") }
-                                .buttonStyle(.glassProminent)
-                            Button { model.toggleWatchlist(item) } label: {
-                                Label("Watchlist", systemImage: model.isOnWatchlist(item) ? "bookmark.fill" : "bookmark")
-                                    .labelStyle(.iconOnly)
-                            }
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.circle)
-                        }
-                    }
-                    .controlSize(.large)
+        let scale = HeroScale.factor(for: CGSize(width: width, height: height / 0.8))
+        ZStack(alignment: .bottomLeading) {
+            HeroArt(url: item.backdropURL)
+                .frame(maxWidth: .infinity)
+                .frame(height: height + Self.overlap)
+                .clipped()
+                #if os(iOS)
+                .backgroundExtensionEffect()
+                #endif
+            // Darken the left, where the title card sits, then fade into the page below (on top,
+            // so the bottom edge matches the page exactly).
+            LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .leading, endPoint: .center)
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0.3),
+                .init(color: Theme.background.opacity(0.5), location: 0.62),
+                .init(color: Theme.background.opacity(0.88), location: 0.85),
+                .init(color: Theme.background, location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+            // A click on the art opens the title too, down to where the first row lies over it.
+            VStack(spacing: 0) {
+                Color.clear.contentShape(.rect).onTapGesture(perform: open)
+                Color.clear.frame(height: Self.overlap).allowsHitTesting(false)
+            }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 10 * scale) {
+                HeroLogo(url: info.logoURL, title: item.title)
+                HeroFacts(item: item, info: info)
+                // Where the page has its ratings.
+                if stage.returning { Color.clear.frame(width: 1, height: 19 * scale) }
+                if !item.overview.isEmpty {
+                    Text(item.overview)
+                        .heroFont(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .heroFrame(maxWidth: 560, alignment: .leading)
                 }
-                // The page runs under the notch in landscape; keep the text clear of it.
-                .padding(.horizontal, verticalSize == .compact ? 72 : Theme.gutter)
-                .padding(.bottom, 36)
+                GlassEffectContainer(spacing: 10 * scale) {
+                    HStack(spacing: 10 * scale) {
+                        Button { playItem() } label: {
+                            Label("Play", systemImage: "play.fill")
+                                .heroFont(.headline)
+                                .heroPlayLabel()
+                        }
+                        .buttonStyle(.glassProminent)
+                        .tint(.white)
+                        .foregroundStyle(.black)
+                        .buttonBorderShape(.capsule)
+                        // Plain Liquid Glass circles, untinted, like the TV app's.
+                        Button { model.toggleWatchlist(item) } label: {
+                            HeroIcon(systemName: model.isOnWatchlist(item) ? "checkmark" : "plus")
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .accessibilityLabel(model.isOnWatchlist(item) ? "Remove from Watchlist" : "Add to Watchlist")
+                        Button(action: open) {
+                            HeroIcon(systemName: "info")
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .accessibilityLabel("Details")
+                    }
+                }
+                .controlSize(.large)
+                .padding(.top, 6 * scale)
+            }
+            .heroScaled(scale)
+            // The page runs under the notch in landscape; keep the text clear of it.
+            .padding(.leading, verticalSize == .compact ? 72 : Theme.gutter + 12)
+            .padding(.trailing, Theme.gutter)
+            .padding(.bottom, (stage.returning ? 36 : 56) + Self.overlap)
         }
+        .sheet(item: $sourceTarget, onDismiss: startPendingPlayback) { target in
+            SourcesView(target: target) { pendingPlayback = $0 }
+                .environment(model)
+        }
+    }
+
+    /// The same as Play on the title's page: the Play setting, and for a show the next episode.
+    private func playItem() {
+        guard !startingPlay else { return }
+        startingPlay = true
+        Task {
+            defer { startingPlay = false }
+            // Spotlight titles come from a list: their page's details add the IMDb id and seasons.
+            var full = item, seasons: [SeasonSummary] = [], logo = info.logoURL
+            if let id = item.tmdbID, model.tmdb.isConfigured,
+               let detail = try? await model.tmdb.detail(kind: item.kind, tmdbID: id) {
+                full = item.filled(from: detail.item)
+                seasons = detail.seasons
+                logo = logo ?? detail.logoURL
+            }
+            var target = SourceTarget(item: full)
+            if full.kind == .series {
+                let next = model.nextUp(of: full, seasons: seasons)
+                target.season = next?.season ?? 1
+                target.episode = next?.episode ?? 1
+                if next?.resume == true { target.episodeTitle = model.resumeEntry(for: full)?.episodeTitle }
+            }
+            model.startPlayback(target, logoURL: logo, play: play) { target, _ in sourceTarget = target }
+        }
+    }
+
+    private func startPendingPlayback() {
+        guard let request = pendingPlayback else { return }
+        pendingPlayback = nil
+        play?.callAsFunction(request)
     }
 }
 
-private struct HeroFacts: View {
+/// "Movie · Drama · Thriller · 2026 · ★ 8.0 · PG-13", as one line under the title.
+struct HeroFacts: View {
     let item: MediaItem
+    let info: HeroInfo
+    @Environment(\.heroScale) private var scale
 
     var body: some View {
-        HStack(spacing: 8) {
-            if let year = item.year { Text(String(year)) }
-            if item.year != nil, item.rating != nil { Text("·").foregroundStyle(.secondary) }
-            if let rating = item.rating { Label(String(format: "%.1f", rating), systemImage: "star.fill").labelStyle(.titleAndIcon) }
-            Text("·").foregroundStyle(.secondary)
-            Text(item.kind == .movie ? "Movie" : "Series")
+        HStack(spacing: 6 * scale) {
+            Text(([item.kind == .movie ? "Movie" : "TV Show"] + info.genres + (item.year.map { [String($0)] } ?? []))
+                .joined(separator: " · "))
+            if let rating = item.rating {
+                Text("·")
+                Label(String(format: "%.1f", rating), systemImage: "star.fill").labelStyle(.titleAndIcon)
+            }
+            if let certification = info.certification {
+                CertificationBadge(text: certification)
+            }
         }
-        .font(.subheadline.weight(.medium))
+        .heroFont(.subheadline, .medium)
+        .lineLimit(1)
     }
 }
 
@@ -230,7 +508,7 @@ private struct GetStartedCard: View {
             Text(error ?? "Add a TMDB token for Home rows and search, install addons for catalogs and streams, and connect a debrid service to play.")
         } actions: {
             #if os(macOS)
-            SettingsLink { Text("Open Settings") }
+            OpenSettingsButton { Text("Open Settings") }
             #else
             SettingsButton()
             #endif
@@ -246,3 +524,17 @@ private struct SettingsButton: View {
     }
 }
 #endif
+
+/// The page's column. On the Mac a LazyVStack whose first children are empty rows lays out
+/// nothing at all (Home came up blank), so it uses a plain VStack there; Home has few rows.
+private struct HomeStack<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 0) { content }
+        #else
+        LazyVStack(alignment: .leading, spacing: 0) { content }
+        #endif
+    }
+}

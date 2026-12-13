@@ -45,8 +45,8 @@ extension AppModel {
                                    episodeTitle: episode.title, sourceLabel: "Downloaded")
         }
         let target = SourceTarget(item: item, season: episode.season, episode: episode.number, episodeTitle: episode.title)
-        let resolved = try await autoResolve(target)
-        return PlaybackRequest(url: resolved.url, item: item, season: episode.season, episode: episode.number,
-                               episodeTitle: episode.title, sourceLabel: nil)
+        let source = try await playableSource(for: target)
+        return PlaybackRequest(url: source.resolved.url, item: item, season: episode.season, episode: episode.number,
+                               episodeTitle: episode.title, sourceLabel: source.label)
     }
 }

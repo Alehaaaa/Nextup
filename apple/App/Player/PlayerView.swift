@@ -15,6 +15,8 @@ struct PlayerOverlayContext {
     let play: () -> Void
     let pause: () -> Void
     let seek: (Double) -> Void
+    /// Switches to another episode of the show being watched.
+    var playEpisode: (Episode) -> Void = { _ in }
 }
 
 /// Extra layers over the video, above the picture and below the controls. Features register once at
@@ -100,26 +102,30 @@ enum NativePlayer {
 #endif
 
 #if os(macOS)
-/// The player in its own window.
-struct PlayerView: View {
+/// The player inside the main window, over everything else; closing it goes back to the page.
+struct InlinePlayer: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismissWindow) private var dismissWindow
     let request: PlaybackRequest
     @State private var session: MPVSession?
 
     var body: some View {
         Group {
             if let session {
-                MPVPlayerScreen(session: session) { dismissWindow() }
+                MPVPlayerScreen(session: session) { close() }
             } else {
                 Color.black
             }
         }
-        .navigationTitle(session?.request.displayTitle ?? request.displayTitle)
+        .ignoresSafeArea()
         .onAppear {
             if session == nil { session = MPVSession(request: request, model: model) }
         }
         .onDisappear { session?.close() }
+    }
+
+    private func close() {
+        session?.close()
+        model.nowPlaying = nil
     }
 }
 #endif

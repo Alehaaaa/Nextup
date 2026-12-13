@@ -58,6 +58,12 @@ final class SyncController {
         do {
             let merged = try await NativeSync.sync(local: model.syncState(), client: client, folder: account.folder)
             if merged != model.syncState() { model.apply(merged) }
+            // After the native merge, so what the other devices saved is in place first; then push
+            // anything the Flutter app's sync added.
+            if await fillFromFlutter(client: client) {
+                let again = try await NativeSync.sync(local: model.syncState(), client: client, folder: account.folder)
+                if again != model.syncState() { model.apply(again) }
+            }
             lastSync = Date()
             lastError = nil
         } catch {
@@ -70,16 +76,43 @@ final class SyncController {
     func importFromFlutter() async throws -> String {
         let client = try client()
         let found = try await FlutterSync.read(client: client, folder: account.folder)
+        let added = await merge(found, onlyMissing: false)
+        await syncNow()
+
+        var sentence = added.isEmpty ? "Everything from the Flutter app was already here."
+                                     : "Imported " + ListFormatter.localizedString(byJoining: added) + "."
+        if !found.notSupported.isEmpty {
+            sentence += " Not in the native app yet: " + ListFormatter.localizedString(byJoining: found.notSupported) + "."
+        }
+        return sentence
+    }
+
+    /// Fills in what this device is missing from the Flutter app's sync in the same folder, once per
+    /// launch, so connecting pCloud brings debrid keys and addons over without a separate step.
+    /// Nothing set here is replaced.
+    @ObservationIgnored private var checkedFlutter = false
+
+    private func fillFromFlutter(client: WebDAVClient) async -> Bool {
+        guard !checkedFlutter else { return false }
+        checkedFlutter = true
+        guard let found = try? await FlutterSync.read(client: client, folder: account.folder) else { return false }
+        let added = await merge(found, onlyMissing: true)
+        if !added.isEmpty { Log.info("Sync: filled in from the Flutter app: \(added.joined(separator: ", "))", "sync") }
+        return !added.isEmpty
+    }
+
+    private func merge(_ found: FlutterSync.Import, onlyMissing: Bool) async -> [String] {
         var added: [String] = []
-        if let key = found.realDebridKey, model.secret(SecretKey.realDebridToken) != key {
-            model.setSecret(key, for: SecretKey.realDebridToken); added.append("Real-Debrid")
+        func fill(_ value: String?, _ key: String, _ name: String) {
+            guard let value else { return }
+            let current = model.secret(key)
+            guard current != value, !onlyMissing || current.isEmpty else { return }
+            model.setSecret(value, for: key)
+            added.append(name)
         }
-        if let key = found.torboxKey, model.secret(SecretKey.torboxToken) != key {
-            model.setSecret(key, for: SecretKey.torboxToken); added.append("TorBox")
-        }
-        if let key = found.allDebridKey, model.secret(SecretKey.allDebridToken) != key {
-            model.setSecret(key, for: SecretKey.allDebridToken); added.append("AllDebrid")
-        }
+        fill(found.realDebridKey, SecretKey.realDebridToken, "Real-Debrid")
+        fill(found.torboxKey, SecretKey.torboxToken, "TorBox")
+        fill(found.allDebridKey, SecretKey.allDebridToken, "AllDebrid")
         if let session = found.trakt, model.trakt.session == nil {
             model.trakt.session = session
             model.accountsChanged()
@@ -93,13 +126,6 @@ final class SyncController {
             if (try? await model.install(addonURL: url)) != nil { addons += 1 }
         }
         if addons > 0 { added.append(addons == 1 ? "1 addon" : "\(addons) addons") }
-        await syncNow()
-
-        var sentence = added.isEmpty ? "Everything from the Flutter app was already here."
-                                     : "Imported " + ListFormatter.localizedString(byJoining: added) + "."
-        if !found.notSupported.isEmpty {
-            sentence += " Not in the native app yet: " + ListFormatter.localizedString(byJoining: found.notSupported) + "."
-        }
-        return sentence
+        return added
     }
 }

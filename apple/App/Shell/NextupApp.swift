@@ -96,28 +96,38 @@ struct NextupApp: App {
         }
         #if os(macOS)
         .defaultSize(width: 1280, height: 800)
-        .commands { NextupCommands() }
+        .commands {
+            NextupCommands()
+            PlaybackCommands()
+            CommandGroup(replacing: .appSettings) { OpenSettingsCommand() }
+        }
         #endif
 
         #if os(macOS)
-        // Each stream opens in its own window on the Mac, like a native player.
-        WindowGroup("Player", for: PlaybackRequest.self) { $request in
-            if let request {
-                PlayerView(request: request)
-                    .environment(model)
-                    .preferredColorScheme(.dark)
-            }
-        }
-        .defaultSize(width: 1280, height: 720)
 
-        Settings {
-            NavigationStack { SettingsView() }
+        // Subtitle styling beside the player, with a live preview; changes show on the video at once.
+        Window("Subtitle Style", id: SubtitleStyleWindow.id) {
+            NavigationStack { SubtitleStyleView() }
+                .environment(model)
+                .preferredColorScheme(.dark)
+                .frame(minWidth: 440, idealWidth: 480, minHeight: 560, idealHeight: 720)
+        }
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 480, height: 720)
+
+        // A regular window rather than a Settings scene: the Settings scene's centred preference
+        // toolbar put the back button of inner pages on a row of its own.
+        Window("Settings", id: SettingsWindow.id) {
+            MacSettingsView()
                 .environment(model)
                 .environment(sync)
-                .frame(minWidth: 560, minHeight: 520)
                 .preferredColorScheme(.dark)
-                .tint(Theme.accent)
+                // System accent and plain buttons, like the system's own settings.
+
         }
+        .windowToolbarStyle(.unified)
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 860, height: 640)
         #endif
     }
 }

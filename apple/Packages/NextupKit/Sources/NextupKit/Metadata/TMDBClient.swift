@@ -161,6 +161,7 @@ public struct TMDBClient: Sendable {
         detail.status = raw.status
         detail.genreRefs = (raw.genres ?? []).compactMap { $0.ref(imagePath: nil) }
         detail.originalLanguage = raw.original_language.flatMap { Locale.current.localizedString(forLanguageCode: $0) }
+        detail.originalLanguageCode = raw.original_language
         detail.releaseDate = (raw.release_date ?? raw.first_air_date).flatMap(Self.dateFormatter.date(from:))
         detail.voteCount = raw.vote_count
         detail.budget = raw.budget.flatMap { $0 > 0 ? $0 : nil }

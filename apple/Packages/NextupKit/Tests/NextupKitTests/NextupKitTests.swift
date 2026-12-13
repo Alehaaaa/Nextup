@@ -87,6 +87,36 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(store.all().map(\.item.title), ["Show"])
         XCTAssertNil(store.position(for: movie.id))
     }
+
+    func testOneEntryPerTitleWhicheverIDsItHas() {
+        let store = WatchProgressStore(store: DefaultsStore(defaults: UserDefaults(suiteName: "nextup-tests-\(UUID().uuidString)")!))
+        let tmdbOnly = MediaItem(kind: .movie, tmdbID: 7, title: "Film", year: 2026)
+        let imdbOnly = MediaItem(kind: .movie, imdbID: "tt7", title: "film", year: 2026)
+        let both = MediaItem(kind: .movie, tmdbID: 7, imdbID: "tt7", title: "Film", year: 2026)
+        let remake = MediaItem(kind: .movie, tmdbID: 8, title: "Film", year: 2026)
+
+        store.record(WatchProgress(item: tmdbOnly, position: 10, duration: 100))
+        store.record(WatchProgress(item: both, position: 20, duration: 100))
+        XCTAssertEqual(store.all().count, 1)
+        for item in [tmdbOnly, imdbOnly, both] { XCTAssertEqual(store.position(for: item, season: nil, episode: nil), 20) }
+        store.record(WatchProgress(item: remake, position: 5, duration: 100))
+        XCTAssertEqual(store.all().count, 2, "a different TMDB id is a different film")
+
+        // Duplicates already saved, or arriving from another device, collapse to the newest.
+        func at(_ item: MediaItem, _ time: Double) -> WatchProgress {
+            WatchProgress(item: item, position: time, duration: 100, updatedAt: Date(timeIntervalSince1970: time))
+        }
+        let noYear = MediaItem(kind: .movie, imdbID: "tt7", title: "Film")
+        let one = WatchProgress.onePerTitle([at(both, 10), at(noYear, 20), at(tmdbOnly, 30)])
+        XCTAssertEqual(one.count, 1)
+        XCTAssertEqual(one.first?.position, 30)
+        XCTAssertEqual(one.first?.item.imdbID, "tt7")
+
+        store.remove(imdbOnly)
+        XCTAssertEqual(store.all().map(\.item.tmdbID), [8])
+        store.record(WatchProgress(item: both, position: 95, duration: 100))
+        XCTAssertNil(store.position(for: tmdbOnly, season: nil, episode: nil))
+    }
 }
 
 final class SkipSegmentTests: XCTestCase {

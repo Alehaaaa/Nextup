@@ -5,16 +5,10 @@ struct HomeSettingsView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
         Form {
+            HomeAppearanceSection()
             Section {
-                Toggle("Featured Carousel", isOn: $model.preferences.showHero)
-                Toggle("Landscape Artwork", isOn: $model.preferences.landscapeCards)
-                Toggle("Hide Titles and Ratings", isOn: $model.preferences.hideCardTitles)
-                Toggle("One Continue Watching Row", isOn: $model.preferences.mergeContinueWatching)
-            }
-            Section {
-                NavigationLink("Home Rows") { HomeEditorView() }
+                NavigationLink("Home Rows") { HomeEditorView(showsAppearance: false) }
                 NavigationLink("Collections") { CollectionsSettingsView() }
             } footer: {
                 Text("Choose which rows Home shows and drag them into order. Edit Home at the bottom of Home does the same.")

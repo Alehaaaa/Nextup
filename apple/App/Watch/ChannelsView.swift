@@ -94,7 +94,7 @@ struct StremioTVView: View {
                 } label: {
                     Label("Options", systemImage: "ellipsis")
                 }
-                .menuActionDismissBehavior(.disabled)
+                .keepMenuOpen()
             }
         }
         .task {

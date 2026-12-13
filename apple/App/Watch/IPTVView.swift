@@ -71,12 +71,12 @@ struct IPTVView: View {
                         }
                         Section {
                             Button { adding = true } label: { Label("Add Playlist", systemImage: "plus") }
-                            NavigationLink { IPTVPlaylistsView() } label: { Label("Manage Playlists", systemImage: "list.bullet") }
+                            NavigationLink(value: AppPage.playlists) { Label("Manage Playlists", systemImage: "list.bullet") }
                         }
                     } label: {
                         Label("Filter", systemImage: group.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                     }
-                    .menuActionDismissBehavior(.disabled)
+                    .keepMenuOpen()
                 }
             }
         }

@@ -24,8 +24,14 @@ final class AppModel {
     let historyStore = WatchedHistoryStore()
     /// When Trakt's activity was last checked, so foregrounding the app often doesn't refetch.
     @ObservationIgnored var historyCheckedAt: Date?
+    /// Watched and unwatched marks on their way to Trakt, one after the other.
+    @ObservationIgnored var historyWrites: Task<Void, Never>?
     @ObservationIgnored var historyRefresh: Task<Void, Never>?
     /// Trakt's Up Next and hidden shows, worked out once per history change.
+    /// The spotlight title being opened, so its page starts from what is already on screen.
+    @ObservationIgnored var heroHandoff: HeroHandoff?
+    /// What follows each finished episode in Continue Watching, by the finished one's key.
+    var nextEpisodes: [String: NextEpisode] = [:]
     @ObservationIgnored var upNextCache: (activity: String, entries: [TraktPausedEntry])?
     /// Which watched titles the "Because You Watched" rows start from; changes every launch and refresh.
     @ObservationIgnored var becauseRotation = Int.random(in: 0..<997)
@@ -39,6 +45,8 @@ final class AppModel {
         didSet {
             defaults.save(preferences, key: Keys.preferences)
             downloads.allowsCellular = preferences.downloadOverCellular
+            // Home's setup travels with sync, so a change to it is a settings change.
+            if preferences.homeLayout != oldValue.homeLayout { settingsChanged() }
         }
     }
     /// Saved on this device; shown as Home rows and in Discover.
@@ -49,6 +57,20 @@ final class AppModel {
     @ObservationIgnored var remoteWatchlistsLoaded: (at: Date, accounts: Int)?
     /// iPhone/iPad open Settings as a sheet from the gear button; the Mac uses its Settings window.
     var showingSettings = false
+    /// The stream playing inside the main window on the Mac.
+    var nowPlaying: PlaybackRequest? {
+        // The player covers the loading screen with its own; never leave this one on top of it.
+        didSet { if nowPlaying != nil { preparingTask = nil; preparingPlayback = nil } }
+    }
+    /// A source being found for Play: shown full screen until the player opens.
+    var preparingPlayback: PlaybackPreparation?
+    @ObservationIgnored var preparingTask: Task<Void, Never>?
+
+    func cancelPreparingPlayback() {
+        preparingTask?.cancel()
+        preparingTask = nil
+        preparingPlayback = nil
+    }
     /// Newer builds in the SideStore source; checked on launch and from Settings → About.
     let updates = UpdateChecker()
 
@@ -112,9 +134,13 @@ final class AppModel {
     func syncState() -> SyncState {
         var values: [String: String] = [:]
         for key in SecretKey.synced { if let value = secrets.string(for: key), !value.isEmpty { values[key] = value } }
-        return SyncState(settingsChangedAt: Date(timeIntervalSinceReferenceDate: defaults.defaults.double(forKey: Keys.settingsChangedAt)),
-                         addons: addons, favorites: favorites, watchlist: watchlist,
-                         secrets: values, progress: progress.all())
+        var state = SyncState(settingsChangedAt: Date(timeIntervalSinceReferenceDate: defaults.defaults.double(forKey: Keys.settingsChangedAt)),
+                              addons: addons, favorites: favorites, watchlist: watchlist,
+                              secrets: values, progress: progress.all())
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        state.homeLayout = try? encoder.encode(preferences.homeLayout)
+        return state
     }
 
     func apply(_ state: SyncState) {
@@ -123,6 +149,11 @@ final class AppModel {
         if addons != state.addons { addons = state.addons }
         if favorites != state.favorites { favorites = state.favorites }
         if watchlist != state.watchlist { watchlist = state.watchlist }
+        // Older sync files have no Home setup: keep this device's.
+        if let data = state.homeLayout, let layout = try? JSONDecoder().decode(Preferences.HomeLayout.self, from: data),
+           layout != preferences.homeLayout {
+            preferences.homeLayout = layout
+        }
         for key in SecretKey.synced where secrets.string(for: key) != state.secrets[key] {
             // Trakt rotates refresh tokens: never replace a session with an older one.
             if key == SecretKey.traktSession, let local = trakt.session,
@@ -250,8 +281,14 @@ final class AppModel {
         }
     }
 
-    func removeFromContinueWatching(_ id: String) {
-        progress.remove(id)
+    /// Where this title was left on this device, whichever id it was played by.
+    func resumeEntry(for item: MediaItem) -> WatchProgress? {
+        let entries = continueWatching()
+        return entries.firstIndex(of: item).map { entries[$0] }
+    }
+
+    func removeFromContinueWatching(_ item: MediaItem) {
+        progress.remove(item)
         progressRevision += 1
     }
 }

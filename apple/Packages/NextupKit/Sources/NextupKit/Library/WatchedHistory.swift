@@ -33,6 +33,8 @@ public struct WatchedHistory: Codable, Sendable, Equatable {
     public var local = Snapshot()
     /// Trakt's last watched/hidden activity when `trakt` was fetched.
     public var traktActivity: String?
+    /// Episodes marked unwatched by hand, so a later episode in progress doesn't count them as seen.
+    var unwatched: Set<String>?
 
     public init(trakt: Snapshot = Snapshot(), local: Snapshot = Snapshot(), traktActivity: String? = nil) {
         self.trakt = trakt
@@ -58,6 +60,26 @@ public struct WatchedHistory: Codable, Sendable, Equatable {
         let keys = Set(Self.keys(item))
         guard !keys.isEmpty else { return false }
         return (trakt.movies + local.movies).contains { !keys.isDisjoint(with: Self.keys($0.item)) }
+    }
+
+    private static func unwatchedKeys(_ item: MediaItem, _ episodes: [(Int, Int)]) -> [String] {
+        keys(item).flatMap { key in episodes.map { "\(key)|\(episodeKey(season: $0.0, episode: $0.1))" } }
+    }
+
+    public func isMarkedUnwatched(_ item: MediaItem, season: Int, episode: Int) -> Bool {
+        guard let unwatched, !unwatched.isEmpty else { return false }
+        return !unwatched.isDisjoint(with: Self.unwatchedKeys(item, [(season, episode)]))
+    }
+
+    /// Watched since `date`: a movie, or this episode of a show. A position saved before that is
+    /// left over; one saved after it is the title being watched again.
+    public func isWatched(_ item: MediaItem, season: Int?, episode: Int?, since date: Date) -> Bool {
+        guard let season, let episode else {
+            let keys = Set(Self.keys(item))
+            return (trakt.movies + local.movies).contains { !keys.isDisjoint(with: Self.keys($0.item)) && ($0.lastWatchedAt ?? .distantPast) >= date }
+        }
+        let key = Self.episodeKey(season: season, episode: episode)
+        return shows(matching: item).contains { $0.episodes.contains(key) && ($0.lastWatchedAt ?? .distantPast) >= date }
     }
 
     public func watchedEpisodes(of item: MediaItem) -> Set<String> {
@@ -131,6 +153,8 @@ public struct WatchedHistory: Codable, Sendable, Equatable {
     public mutating func set(_ watched: Bool, item: MediaItem, episodes: [(season: Int, episode: Int)] = [],
                              alsoTrakt: Bool, at date: Date = Date()) {
         let pairs = episodes.map { ($0.season, $0.episode) }
+        let marks = Self.unwatchedKeys(item, pairs)
+        unwatched = watched ? (unwatched ?? []).subtracting(marks) : (unwatched ?? []).union(marks)
         if watched {
             Self.set(true, item: item, episodes: pairs, in: &local, at: date)
             if alsoTrakt { Self.set(true, item: item, episodes: pairs, in: &trakt, at: date) }

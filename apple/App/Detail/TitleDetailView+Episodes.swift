@@ -91,12 +91,12 @@ extension TitleDetailView {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 14) {
+                    LazyHStack(alignment: .top, spacing: 20) {
                         ForEach(episodes) { episode in
                             Button { openSources(for: episode) } label: {
                                 EpisodeCard(episode: episode, progress: progress(for: episode), watched: isWatched(episode),
                                             hidesSpoilers: model.hidesSpoilers(item, season: episode.season, episode: episode.number),
-                                            width: isCompact ? 260 : 340, download: downloadRecord(for: episode))
+                                            width: isCompact ? 260 : 300, download: downloadRecord(for: episode))
                             }
                             .buttonStyle(.plain)
                             .contextMenu { episodeMenu(episode) }
@@ -118,19 +118,8 @@ extension TitleDetailView {
             seasonPicker
             Spacer()
             if !episodes.isEmpty {
-                let numbers = episodes.map(\.number)
                 let allWatched = episodes.allSatisfy(isWatched)
-                Menu {
-                    if allWatched {
-                        Button { model.setWatched(false, item: item, season: season, episodes: numbers) } label: {
-                            Label("Mark Season as Unwatched", systemImage: "eye.slash")
-                        }
-                    } else {
-                        Button { model.setWatched(true, item: item, season: season, episodes: numbers) } label: {
-                            Label("Mark Season as Watched", systemImage: "checkmark.circle")
-                        }
-                    }
-                } label: {
+                Menu { seasonMenuItems(season) } label: {
                     Image(systemName: allWatched ? "checkmark.circle.fill" : "checkmark.circle")
                 }
                 .menuIndicator(.hidden)
@@ -140,17 +129,81 @@ extension TitleDetailView {
         }
     }
 
+    /// The TV app's season row: every season as a capsule, the chosen one filled.
     @ViewBuilder
     var seasonPicker: some View {
         if seasonNumbers.count > 1 {
-            Picker("Season", selection: $season) {
-                ForEach(seasonNumbers, id: \.self) { Text("Season \($0)").tag($0) }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(seasonNumbers, id: \.self) { number in
+                        let selected = number == season
+                        Button { withAnimation(.smooth) { season = number } } label: {
+                            Text(number == 0 ? "Specials" : "Season \(number)")
+                                .font(.headline)
+                                .padding(.horizontal, selected ? 4 : 12)
+                                .padding(.vertical, selected ? 0 : 6)
+                        }
+                        .modifier(SeasonPillStyle(selected: selected))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .contextMenu { seasonMenuItems(number) }
+                    }
+                }
+                .padding(.vertical, 2)
             }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .fixedSize()
+            .scrollClipDisabled()
         } else {
-            Text("Season \(season)").font(.headline)
+            Text(season == 0 ? "Specials" : "Season \(season)").font(.title3.bold())
+                .contextMenu { seasonMenuItems(season) }
+        }
+    }
+
+    /// A season's menu: right-click or hold its button, or the check mark at the end of the row.
+    @ViewBuilder
+    func seasonMenuItems(_ number: Int) -> some View {
+        let name = number == 0 ? "Specials" : "Season"
+        let shown = number == season ? episodes : []
+        let seen = shown.isEmpty ? model.watchedCount(of: item, season: number) : shown.count(where: isWatched)
+        let total = shown.isEmpty ? (detail?.seasons.first { $0.number == number }?.episodeCount ?? 0) : shown.count
+        Button { playSeason(number) } label: { Label("Play \(name) from the Start", systemImage: "play") }
+        Section {
+            if total == 0 || seen < total {
+                Button { markSeasons(true, [number]) } label: { Label("Mark \(name) as Watched", systemImage: "checkmark.circle") }
+            }
+            if seen > 0 {
+                Button { markSeasons(false, [number]) } label: { Label("Mark \(name) as Unwatched", systemImage: "eye.slash") }
+            }
+            let upToHere = seasonNumbers.filter { $0 > 0 && $0 <= number }
+            if upToHere.count > 1 {
+                Button { markSeasons(true, upToHere) } label: {
+                    Label("Mark Watched Up to Season \(number)", systemImage: "checkmark.circle.badge.plus")
+                }
+            }
+        }
+        Button { downloadSeason(number) } label: { Label("Download \(name)", systemImage: "arrow.down.circle") }
+    }
+
+    private func markSeasons(_ watched: Bool, _ seasons: [Int]) {
+        Task {
+            if await !model.setSeasonsWatched(watched, item: item, seasons: seasons) {
+                downloadMessage = "The episode list couldn't be loaded, so not everything was marked. Try again."
+            }
+        }
+    }
+
+    private func playSeason(_ number: Int) {
+        Task {
+            guard let first = await model.episodes(of: item, season: number)?.min(by: { $0.number < $1.number }) else { return }
+            openSources(for: first)
+        }
+    }
+
+    private func downloadSeason(_ number: Int) {
+        let item = self.item
+        Task {
+            let list = (await model.episodes(of: item, season: number) ?? []).filter { ($0.airDate ?? .distantPast) <= Date() }
+            downloadMessage = "Finding sources for \(list.count) episodes…"
+            let started = await model.downloadEpisodes(item: item, episodes: list)
+            downloadMessage = started == 0 ? "No episodes could be queued." : "Downloading \(started) of \(list.count) episodes."
         }
     }
 
@@ -211,8 +264,7 @@ extension TitleDetailView {
     }
 
     func progress(for episode: Episode) -> Double? {
-        let key = item.playbackKey(season: episode.season, episode: episode.number)
-        guard let position = model.progress.position(for: key), let runtime = episode.runtimeMinutes, runtime > 0 else { return nil }
+        guard let position = model.progress.position(for: item, season: episode.season, episode: episode.number), let runtime = episode.runtimeMinutes, runtime > 0 else { return nil }
         return min(1, position / Double(runtime * 60))
     }
 
@@ -222,8 +274,22 @@ extension TitleDetailView {
             return
         }
         guard let id = item.tmdbID else { return }
-        loadingEpisodes = true
+        // Episodes already shown stay while they are checked again.
+        loadingEpisodes = episodes.first?.season != season
         defer { loadingEpisodes = false }
         episodes = (try? await model.tmdb.season(tmdbID: id, number: season)) ?? []
+    }
+}
+
+/// The chosen season is a white glass capsule; the others are plain, dimmed labels.
+private struct SeasonPillStyle: ViewModifier {
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+        if selected {
+            content.heroPlayStyle().controlSize(.large)
+        } else {
+            content.buttonStyle(.plain).foregroundStyle(.secondary)
+        }
     }
 }

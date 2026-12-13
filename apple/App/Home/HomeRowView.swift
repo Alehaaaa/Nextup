@@ -13,6 +13,7 @@ struct HomeRowView: View {
     /// reloaded) keeps its titles instead of blinking out while it fetches again.
     @State private var state = HomeRowState()
     @State private var isLoading = false
+    @State private var nextRefresh = 0
 
     /// What to draw: this view's state once loaded, else the cached copy. Reading the cache here,
     /// not only in `.task`, means the first frame after the row scrolls back in already has its
@@ -26,23 +27,22 @@ struct HomeRowView: View {
     /// This device's progress and Trakt's (paused anywhere, or the next episode of a show watched
     /// elsewhere) by date, one card per title: whichever saw the title last wins.
     private var mergedContinueWatching: [MergedResume] {
-        var byID: [String: (MergedResume, Date)] = [:]
-        for entry in model.continueWatching() {
-            byID[entry.item.id] = (MergedResume(item: entry.item, progress: entry.fraction, caption: Self.caption(for: entry), localID: entry.id),
-                                   entry.updatedAt)
+        var merged: [(card: MergedResume, date: Date)] = model.continueCards().map { card in
+            (MergedResume(item: card.item, progress: card.progress, caption: card.caption, localItem: card.item), card.date)
         }
         for entry in paused {
             let date = entry.date ?? .distantPast
-            if let existing = byID[entry.item.id] {
-                guard date > existing.1 else { continue }
+            if let index = merged.firstIndex(where: { $0.card.item.isSameTitle(as: entry.item) }) {
+                guard date > merged[index].date else { continue }
                 // Keep the local card's artwork and its Remove action.
-                byID[entry.item.id] = (MergedResume(item: existing.0.item, progress: entry.progress, caption: entry.caption,
-                                                    localID: existing.0.localID), date)
+                merged[index].card.progress = entry.progress
+                merged[index].card.caption = entry.caption
+                merged[index].date = date
             } else {
-                byID[entry.item.id] = (MergedResume(item: entry.item, progress: entry.progress, caption: entry.caption, localID: nil), date)
+                merged.append((MergedResume(item: entry.item, progress: entry.progress, caption: entry.caption, localItem: nil), date))
             }
         }
-        return byID.values.sorted { $0.1 > $1.1 }.map { $0.0 }
+        return merged.sorted { $0.date > $1.date }.map(\.card)
     }
 
     var body: some View {
@@ -59,7 +59,7 @@ struct HomeRowView: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
-                            if let local = entry.localID {
+                            if let local = entry.localItem {
                                 TitleContextMenu(item: entry.item) { model.removeFromContinueWatching(local) }
                             } else {
                                 TitleContextMenu(item: entry.item)
@@ -68,14 +68,14 @@ struct HomeRowView: View {
                     }
                 }
             case .continueWatching(let kind):
-                let entries = model.continueWatching().filter { kind == nil || $0.item.kind == kind }
+                let entries = model.continueCards().filter { kind == nil || $0.item.kind == kind }
                 if !entries.isEmpty {
                     rail(entries) { entry in
                         NavigationLink(value: entry.item) {
-                            WideCard(item: entry.item, progress: entry.fraction, caption: Self.caption(for: entry))
+                            WideCard(item: entry.item, progress: entry.progress, caption: entry.caption)
                         }
                         .buttonStyle(.plain)
-                        .contextMenu { TitleContextMenu(item: entry.item) { model.removeFromContinueWatching(entry.id) } }
+                        .contextMenu { TitleContextMenu(item: entry.item) { model.removeFromContinueWatching(entry.item) } }
                     }
                 }
             case .traktPaused:
@@ -150,15 +150,18 @@ struct HomeRowView: View {
             case .collection(let id):
                 if let collection = model.preferences.collections.first(where: { $0.id == id }), !collection.folders.isEmpty {
                     rail(collection.folders) { folder in
-                        NavigationLink {
-                            CollectionFolderView(folder: folder)
-                        } label: {
+                        NavigationLink(value: AppPage.collectionFolder(folder)) {
                             FolderCard(folder: folder)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
+        }
+        .task(id: nextKey) {
+            guard case .continueWatching = row.kind else { return }
+            await model.loadNextEpisodes(again: refresh != nextRefresh)
+            nextRefresh = refresh
         }
         .task(id: loadKey) {
             if state.loadedKey == nil, let cached = model.homeRowCache[row.id] { state = cached }
@@ -206,14 +209,13 @@ struct HomeRowView: View {
         }
     }
 
-    static func caption(for entry: WatchProgress) -> String {
-        if let season = entry.season, let episode = entry.episode {
-            return Episode.formatLine(season: season, episode: episode, title: entry.episodeTitle)
-        }
-        return Format.remaining(position: entry.position, duration: entry.duration)
-    }
-
     // MARK: Loading
+
+    /// Changes when an episode is finished, so the card moves on to the next one.
+    private var nextKey: String {
+        guard case .continueWatching = row.kind else { return "" }
+        return "\(refresh)-" + model.pendingNextEpisodes.joined(separator: "|")
+    }
 
     private var loadKey: String { "\(refresh)-\(model.accountsRevision)" }
 
@@ -325,6 +327,6 @@ struct MergedResume: Identifiable, Hashable {
     var item: MediaItem
     var progress: Double
     var caption: String
-    var localID: String?
+    var localItem: MediaItem?
     var id: String { item.id }
 }

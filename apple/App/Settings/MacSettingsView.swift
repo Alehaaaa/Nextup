@@ -1,0 +1,139 @@
+#if os(macOS)
+import SwiftUI
+import NextupKit
+
+/// The Mac Settings window, laid out like System Settings: a sidebar of panes, each a grouped
+/// form. Pages inside a pane (a Trakt account, the source filters) push within the pane, with the
+/// back button in the window's toolbar. iPhone and iPad keep the single SettingsView list.
+struct MacSettingsView: View {
+    @State private var pane: SettingsPane? = .connections
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $pane) {
+                Section {
+                    ForEach([SettingsPane.connections, .sync]) { row($0) }
+                }
+                Section("App") {
+                    ForEach([SettingsPane.playback, .sources, .downloads, .home, .ratings]) { row($0) }
+                }
+                Section("Content") {
+                    ForEach([SettingsPane.addons, .providers]) { row($0) }
+                }
+                Section {
+                    row(.general)
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            NavigationStack {
+                (pane ?? .connections).page
+                    // The same title bar on every page: the pane's own title in the toolbar row, as
+                    // pages pushed inside it show theirs beside the back button.
+                    .toolbarTitleDisplayMode(.inlineLarge)
+            }
+            // Every page, and every page pushed inside one, is a grouped form like System Settings.
+            .formStyle(.grouped)
+            .id(pane)
+        }
+        .frame(minWidth: 780, idealWidth: 860, minHeight: 560, idealHeight: 640)
+    }
+
+    private func row(_ pane: SettingsPane) -> some View {
+        Label {
+            Text(pane.title)
+        } icon: {
+            // Plain monochrome symbols, like Finder's and Music's sidebars.
+            Image(systemName: pane.symbol)
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(.secondary)
+        }
+        .tag(pane)
+    }
+}
+
+enum SettingsPane: String, Identifiable, Hashable {
+    case connections, sync, playback, sources, downloads, home, ratings, addons, providers, general
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .connections: return "Connections"
+        case .sync: return "Sync"
+        case .playback: return "Playback"
+        case .sources: return "Sources & Filters"
+        case .downloads: return "Downloads"
+        case .home: return "Home"
+        case .ratings: return "Ratings"
+        case .addons: return "Addons"
+        case .providers: return "Providers"
+        case .general: return "General"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .connections: return "link"
+        case .sync: return "arrow.triangle.2.circlepath"
+        case .playback: return "play.rectangle"
+        case .sources: return "line.3.horizontal.decrease"
+        case .downloads: return "arrow.down.circle"
+        case .home: return "house"
+        case .ratings: return "star"
+        case .addons: return "puzzlepiece.extension"
+        case .providers: return "magnifyingglass"
+        case .general: return "gearshape"
+        }
+    }
+
+    @MainActor @ViewBuilder
+    var page: some View {
+        switch self {
+        case .connections: ConnectionsSettingsView()
+        case .sync: SyncSettingsView()
+        case .playback: PlaybackSettingsView()
+        case .sources: SourceSettingsView()
+        case .downloads: DownloadSettingsView()
+        case .home: HomeSettingsView()
+        case .ratings: RatingsSettingsView()
+        case .addons: Form { AddonsSection() }.formStyle(.grouped).navigationTitle("Addons")
+        case .providers: ProvidersSettingsView()
+        case .general:
+            Form {
+                CacheSection()
+                AboutSection()
+            }
+            .formStyle(.grouped)
+            .navigationTitle("General")
+        }
+    }
+}
+#endif
+
+#if os(macOS)
+enum SettingsWindow {
+    static let id = "settings"
+}
+
+/// Opens the Settings window (⌘,), in place of SettingsLink now that Settings is a regular window.
+struct OpenSettingsButton<Label: View>: View {
+    @Environment(\.openWindow) private var openWindow
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        Button { openWindow(id: SettingsWindow.id) } label: { label }
+    }
+}
+
+struct OpenSettingsCommand: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Settings…") { openWindow(id: SettingsWindow.id) }
+            .keyboardShortcut(",", modifiers: .command)
+    }
+}
+#endif

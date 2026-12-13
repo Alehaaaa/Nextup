@@ -6,6 +6,7 @@ import NextupKit
 /// all drawn the same size.
 struct RatingsRow: View {
     let ratings: [Rating]
+    @Environment(\.heroScale) private var scale
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -15,11 +16,11 @@ struct RatingsRow: View {
     }
 
     private var chips: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 16 * scale) {
             ForEach(ratings) { rating in
-                HStack(spacing: 6) {
-                    RatingIcon(rating: rating)
-                    Text(rating.display).font(.subheadline.weight(.bold)).monospacedDigit()
+                HStack(spacing: 6 * scale) {
+                    RatingIcon(rating: rating, size: 18 * scale)
+                    Text(rating.display).monospacedDigit().heroFont(.subheadline, .bold)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(rating.source.title): \(rating.display)")

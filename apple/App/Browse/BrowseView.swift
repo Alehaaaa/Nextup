@@ -300,7 +300,10 @@ struct BrowseView: View {
                                                             genre: addonGenre ?? found.catalog.requiredGenre, skip: served)
             return BrowsePage(items: metas.map(\.mediaItem), hasMore: found.catalog.supportsSkip && !metas.isEmpty)
         case .continueWatching:
-            return BrowsePage(items: model.continueWatching().map(\.item), hasMore: false)
+            await model.loadNextEpisodes()
+            let cards = model.continueCards()
+            captions = Dictionary(cards.map { ($0.item.id, $0.caption) }, uniquingKeysWith: { first, _ in first })
+            return BrowsePage(items: cards.map(\.item), hasMore: false)
         case .watchlist:
             return BrowsePage(items: model.watchlist, hasMore: false)
         case .allWatchlists:

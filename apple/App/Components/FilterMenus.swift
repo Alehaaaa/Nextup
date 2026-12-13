@@ -58,7 +58,7 @@ struct FilterMenu<Content: View>: View {
         Menu(content: content) {
             Label("Filter", systemImage: isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
-        .menuActionDismissBehavior(.disabled)
+        .keepMenuOpen()
         .help("Filter")
     }
 }

@@ -31,13 +31,40 @@ final class MPVSession {
     private(set) var segmentChapters: [MPVPlayer.Chapter] = []
     var chapters: [MPVPlayer.Chapter] { player.chapters.isEmpty ? segmentChapters : player.chapters }
 
+    /// What a key just did (volume, subtitles, speed…), shown for a moment at the top.
+    struct Flash: Equatable {
+        var symbol: String
+        var text: String?
+        var level: Double?
+    }
+    private(set) var flash: Flash?
+    @ObservationIgnored private var flashTask: Task<Void, Never>?
+
+    func flash(_ symbol: String, _ text: String?, level: Double? = nil) {
+        flash = Flash(symbol: symbol, text: text, level: level)
+        flashTask?.cancel()
+        flashTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            self?.flash = nil
+        }
+    }
+
+    #if os(macOS)
+    /// Set by `PlayerKeys`, for the keyboard and the Playback menu.
+    @ObservationIgnored weak var window: NSWindow?
+    @ObservationIgnored var onClose: (() -> Void)?
+    #endif
+
     #if os(iOS)
     let pictureInPicture: PictureInPicture
     let airPlay: AirPlayHandoff
     #endif
 
     @ObservationIgnored private let model: AppModel
+    var appModel: AppModel { model }
     @ObservationIgnored private var tickTimer: Timer?
+    @ObservationIgnored private var nowPlaying: NowPlaying?
     @ObservationIgnored private var hideTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
     @ObservationIgnored private var segments = SkipSegments.empty
@@ -47,6 +74,20 @@ final class MPVSession {
     @ObservationIgnored private var lastSaved: Double = 0
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var appliedSubtitleStyle: SubtitleStyle?
+
+    /// The subtitle look, shared with Settings: changes show on the playing video straight away.
+    var subtitleStyle: SubtitleStyle {
+        get { model.preferences.subtitleStyle }
+        set { model.preferences.subtitleStyle = newValue; applySubtitleStyle() }
+    }
+
+    func applySubtitleStyle() {
+        let style = model.preferences.subtitleStyle
+        guard style != appliedSubtitleStyle else { return }
+        appliedSubtitleStyle = style
+        player.apply(style)
+    }
 
     /// Without credits data, Up Next appears this long before the end.
     static let upNextLeadTime: Double = 35
@@ -60,15 +101,25 @@ final class MPVSession {
         try? AVAudioSession.sharedInstance().setActive(true)
         pictureInPicture = PictureInPicture(player: player)
         airPlay = AirPlayHandoff(player: player, url: request.url)
-        player.onPauseChange = { [weak pictureInPicture] _ in pictureInPicture?.invalidate() }
         observeApp()
         #endif
         player.onEnd = { [weak self] in self?.itemEnded() }
         tickTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        applySubtitleStyle()
         start(request)
         showControls()
+        let nowPlaying = NowPlaying(session: self)
+        self.nowPlaying = nowPlaying
+        #if os(iOS)
+        player.onPauseChange = { [weak pictureInPicture, weak nowPlaying] _ in
+            pictureInPicture?.invalidate()
+            nowPlaying?.update()
+        }
+        #else
+        player.onPauseChange = { [weak nowPlaying] _ in nowPlaying?.update() }
+        #endif
     }
 
     private func start(_ request: PlaybackRequest) {
@@ -87,7 +138,7 @@ final class MPVSession {
         #if os(iOS)
         airPlay.url = request.url
         #endif
-        let resume = request.isClip ? 0 : model.progress.position(for: request.playbackKey) ?? 0
+        let resume = request.isClip ? 0 : model.progress.position(for: request.item, season: request.season, episode: request.episode) ?? 0
         Log.info("Play \(request.displayTitle) · source \(request.sourceLabel ?? "-") · \(Log.redact(request.url))", "player")
         player.load(request.url, startAt: resume > 15 ? resume : 0, audio: request.audioURL)
         if !request.isClip { Task { await loadSubtitles() } }
@@ -96,7 +147,16 @@ final class MPVSession {
         Task { [weak self] in
             let loaded = await PlayerInfo.load(request, tmdb: tmdb)
             guard let self, self.request.playbackKey == request.playbackKey else { return }
+            let ratings = self.info.ratings
             self.info = loaded
+            self.info.ratings = ratings
+            await self.chooseAudio(original: loaded.originalLanguage, for: request)
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            let ratings = await self.model.ratings(for: request.item)
+            guard self.request.playbackKey == request.playbackKey else { return }
+            self.info.ratings = ratings
         }
     }
 
@@ -130,6 +190,7 @@ final class MPVSession {
 
     func seek(to seconds: Double) {
         if let tv { tv.seek(to: seconds) } else { player.seek(to: seconds) }
+        nowPlaying?.update()
     }
 
     func skip(_ seconds: Double) {
@@ -154,6 +215,9 @@ final class MPVSession {
     // MARK: Ticks: progress, Trakt, Skip Intro, Up Next
 
     private func tick() {
+        // Picks up changes made in the Subtitle Style window while this plays.
+        applySubtitleStyle()
+        nowPlaying?.update()
         guard player.isLoaded, !isAdvancing else { return }
         // Trailers and clips play like anything else but leave no trace.
         if request.isClip {
@@ -252,16 +316,31 @@ final class MPVSession {
     }
 
     func playNext() async {
-        guard let next = nextEpisode, !isAdvancing else { return }
+        guard let next = nextEpisode else { return }
+        await play(episode: next)
+    }
+
+    /// The N key, pressed at any point: the episode counts as watched only from its credits on.
+    func skipToNext() async {
+        guard let next = nextEpisode else { return }
+        await play(episode: next, finished: upNextVisible || (duration > 0 && position / duration >= 0.9))
+    }
+
+    /// Moves to any episode of this show (X-Ray's Up Next), saving where this one was left.
+    /// `finished` is false when leaving early: this one then keeps its place instead of counting as watched.
+    func play(episode next: Episode, finished: Bool = true) async {
+        guard !isAdvancing, request.item.kind == .series else { return }
         isAdvancing = true
         hideUpNext()
         defer { isAdvancing = false }
         let finishing = request
-        if duration > 0 {
+        if finished, next == nextEpisode, duration > 0 {
             model.record(WatchProgress(item: finishing.item, season: finishing.season, episode: finishing.episode,
                                        episodeTitle: finishing.episodeTitle, position: duration, duration: duration))
+        } else {
+            save(force: true)
         }
-        if started { scrobble(.stop, progress: 100) }
+        if started { scrobble(.stop, progress: finished ? 100 : nil) }
         do {
             start(try await model.playbackRequest(for: finishing.item, episode: next))
         } catch {
@@ -295,6 +374,7 @@ final class MPVSession {
         save(force: true)
         if started { scrobble(.stop) }
         tickTimer?.invalidate()
+        nowPlaying?.stop()
         hideTask?.cancel()
         countdownTask?.cancel()
         appObservers.forEach(NotificationCenter.default.removeObserver)
@@ -305,6 +385,23 @@ final class MPVSession {
         #endif
         Log.info("Closed at \(Int(position)) of \(Int(duration)) s", "player")
         player.shutdown()
+    }
+
+    // MARK: Audio
+
+    /// Picks the audio in the title's original language rather than trusting the file's default
+    /// flag (some releases mark a dub as default); failing that, the audio language from Settings.
+    /// A separate audio file from the source (already selected) is left alone.
+    private func chooseAudio(original: String?, for request: PlaybackRequest) async {
+        guard request.audioURL == nil, !request.isClip else { return }
+        let fallback = model.preferences.audioLanguage
+        let wanted = [original, fallback.isEmpty ? nil : fallback].compactMap { $0 }
+        guard !wanted.isEmpty else { return }
+        for _ in 0..<40 where !player.isLoaded { try? await Task.sleep(nanoseconds: 250_000_000) }
+        guard self.request.playbackKey == request.playbackKey, player.isLoaded else { return }
+        if let picked = player.selectAudio(languages: wanted) {
+            Log.info("Audio: \(picked) (original \(original ?? "-"), default \(fallback.isEmpty ? "-" : fallback))", "player")
+        }
     }
 
     // MARK: Subtitles

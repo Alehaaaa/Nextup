@@ -21,6 +21,8 @@ final class MPVPlayer {
         var kind: Kind
         var title: String
         var selected: Bool
+        /// The track's language tag as the file has it ("eng", "en", "spa"…).
+        var language: String? = nil
     }
 
     struct Chapter: Identifiable, Hashable {
@@ -39,6 +41,9 @@ final class MPVPlayer {
     private(set) var tracks: [Track] = []
     private(set) var chapters: [Chapter] = []
     private(set) var speed: Double = 1
+    /// 0 to 100, on top of the system volume; remembered on this device.
+    private(set) var volume: Double = 100
+    private(set) var isMuted = false
     /// The subtitle line on screen (file time), from whichever track is selected. X-Ray syncs with it.
     private(set) var subtitleCue: SubtitleCue?
     /// Zoom to fill: the picture covers the screen and its edges are cropped, as in Apple's player.
@@ -81,6 +86,17 @@ final class MPVPlayer {
         set("vo", "gpu-next")
         set("gpu-api", "vulkan")
         set("hwdec", "videotoolbox")
+        #if os(macOS)
+        // AVFoundation output first: mpv's CoreAudio output crashed (hotplug_cb → mp_msg on a freed
+        // log) when the audio device changed mid-start, e.g. AirPods moving to the iPhone.
+        set("ao", "avfoundation,coreaudio")
+        // The app handles the media keys itself (see NowPlaying).
+        set("input-media-keys", "no")
+        #endif
+        #if os(macOS)
+        if let saved = UserDefaults.standard.object(forKey: Self.volumeKey) as? Double { volume = min(100, max(0, saved)) }
+        set("volume", String(volume))
+        #endif
         set("video-rotate", "no")
         set("keep-open", "yes")
         set("cache", "yes")
@@ -92,7 +108,6 @@ final class MPVPlayer {
         // landscape, a little smaller than mpv's default.
         set("sub-scale-with-window", "no")
         set("sub-use-margins", "no")
-        set("sub-font-size", "40")
         set("user-agent", "Nextup/1.0")
         _ = mpv_request_log_messages(mpv, "warn")
         if mpv_initialize(mpv) < 0 {
@@ -186,16 +201,61 @@ final class MPVPlayer {
         speed = value
     }
 
+    private static let volumeKey = "nextup.player.volume"
+
+    func setVolume(_ value: Double) {
+        volume = min(100, max(0, value))
+        set("volume", String(volume))
+        UserDefaults.standard.set(volume, forKey: Self.volumeKey)
+    }
+
+    func setMuted(_ muted: Bool) {
+        isMuted = muted
+        setFlag("mute", muted)
+    }
+
+    /// One frame on or back, pausing there.
+    func stepFrame(forward: Bool) { command(forward ? "frame-step" : "frame-back-step") }
+
     func select(_ track: Track?, kind: Track.Kind) {
         let property = kind == .audio ? "aid" : "sid"
         if let track { set(property, String(track.id)) } else { set(property, "no") }
         readTracks()
     }
 
+    /// Selects the first audio track in the first of `languages` (any ISO 639 form) the file has.
+    /// Returns the chosen track's name, or nil when none matches (the file's own choice stays).
+    @discardableResult
+    func selectAudio(languages: [String]) -> String? {
+        let audio = tracks.filter { $0.kind == .audio }
+        guard audio.count > 1 else { return nil }
+        for language in languages.map(Self.normalized) {
+            if let track = audio.first(where: { $0.language.map(Self.normalized) == language }) {
+                if !track.selected { select(track, kind: .audio) }
+                return track.title
+            }
+        }
+        return nil
+    }
+
+    /// "eng", "en" and "en-US" all become "en".
+    static func normalized(_ code: String) -> String {
+        let base = String(code.lowercased().split(separator: "-").first ?? "")
+        let alpha2 = Locale.LanguageCode(base).identifier(.alpha2)
+        // Bibliographic codes Locale doesn't map.
+        let extra = ["fre": "fr", "ger": "de", "dut": "nl", "chi": "zh", "cze": "cs", "gre": "el", "per": "fa", "rum": "ro", "slo": "sk", "pob": "pt"]
+        return alpha2 ?? extra[base] ?? base
+    }
+
     /// Adds a downloaded subtitle file (mpv fetches the URL itself) and shows it.
     func addSubtitle(_ url: URL, title: String, language: String) {
         command("sub-add", url.absoluteString, "select", title, language)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.readTracks() }
+    }
+
+    /// Applies a subtitle look; mpv redraws the line on screen at once.
+    func apply(_ style: SubtitleStyle) {
+        for (name, value) in style.mpvOptions { set(name, value) }
     }
 
     /// Positive values show subtitles later.
@@ -376,7 +436,8 @@ final class MPVPlayer {
             let codec = string("track-list/\(index)/codec")?.uppercased()
             let name = [language, title, codec].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             found.append(Track(id: id, kind: kind, title: name.isEmpty ? "Track \(id)" : name,
-                               selected: flag("track-list/\(index)/selected") ?? false))
+                               selected: flag("track-list/\(index)/selected") ?? false,
+                               language: string("track-list/\(index)/lang")))
         }
         tracks = found
     }

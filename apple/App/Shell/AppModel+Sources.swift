@@ -123,20 +123,30 @@ extension AppModel {
     /// Picks a source without asking: best quality first, trying a few until one opens.
     /// Used by automatic downloads, Up Next and Play Best Source. Downloads also respect the
     /// download quality cap.
-    func autoResolve(_ target: SourceTarget, attempts: Int = 4) async throws -> ResolvedStream {
+    func autoResolve(_ target: SourceTarget, attempts: Int = 4, remember: Bool = false) async throws -> ResolvedStream {
         // Addons answer in a second or two and usually have cached debrid links; providers are
         // only waited for when the addons have nothing that opens.
         var tried = Set<String>()
         for includeProviders in [false, true] {
+            Log.info("Best source: looking\(includeProviders ? " with providers" : " in addons")", "sources")
             let lookup = await streams(for: target, includeProviders: includeProviders)
             let cap = target.intent == .download ? preferences.downloadMaxQuality : 0
             let ranked = preferences.arrange(lookup.streams, sort: .best)
                 .filter { $0.url != nil || ($0.infoHash != nil && activeDebrid != nil) }
                 .filter { cap == 0 || $0.traits.quality.rawValue <= cap }
                 .filter { !tried.contains($0.id) }
+            Log.info("Best source: \(lookup.streams.count) found, \(ranked.count) to try", "sources")
             for stream in ranked.prefix(attempts) {
+                try Task.checkCancellation()
                 tried.insert(stream.id)
-                if let resolved = try? await resolve(stream, for: target) { return resolved }
+                do {
+                    let resolved = try await resolve(stream, for: target)
+                    Log.info("Best source: opened \(resolved.filename ?? "-")", "sources")
+                    if remember { rememberSource(stream, for: target) }
+                    return resolved
+                } catch {
+                    Log.info("Best source: one didn't open: \(Log.describe(error))", "sources")
+                }
             }
         }
         throw ResolveError.nothingPlayable

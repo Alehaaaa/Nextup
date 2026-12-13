@@ -29,7 +29,15 @@ public enum SecretKey {
 
 public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
     private let service: String
-    private let lock = NSLock()
+    /// Every instance shares this: views ask whether a service is connected each time they draw,
+    /// and a Keychain read can take tens of milliseconds. Nothing but this class writes these items.
+    private static let shared = SharedValues()
+    private final class SharedValues: @unchecked Sendable {
+        let lock = NSLock()
+        /// A nil inside means the Keychain has no such item.
+        var values: [String: String?] = [:]
+    }
+    private var lock: NSLock { Self.shared.lock }
     #if !canImport(Security)
     private var memory: [String: String] = [:]
     #endif
@@ -41,6 +49,8 @@ public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
     public func string(for key: String) -> String? {
         lock.lock(); defer { lock.unlock() }
         #if canImport(Security)
+        let name = "\(service)|\(key)"
+        if let known = Self.shared.values[name] { return known }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -49,9 +59,13 @@ public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        // Any other failure, such as a locked Keychain, is asked again next time.
+        if status == errSecItemNotFound { Self.shared.values[name] = .some(nil) }
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
+        let value = String(data: data, encoding: .utf8)
+        Self.shared.values[name] = .some(value)
+        return value
         #else
         return memory[key]
         #endif
@@ -65,6 +79,7 @@ public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
         ]
+        Self.shared.values["\(service)|\(key)"] = nil
         SecItemDelete(base as CFDictionary)
         guard let value, !value.isEmpty, let data = value.data(using: .utf8) else { return }
         var add = base

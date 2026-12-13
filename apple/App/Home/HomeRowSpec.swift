@@ -48,6 +48,22 @@ struct HomeRowSpec: Identifiable, Hashable {
     var group: String
     var look: HomeRowLook = .standard
 
+    var symbol: String {
+        switch kind {
+        case .continueWatching, .traktPaused: return "play.circle"
+        case .top10: return "list.number"
+        case .watchlist, .traktWatchlist, .allWatchlists: return "bookmark"
+        case .favorites: return "heart"
+        case .traktCalendar: return "calendar"
+        case .addon: return "puzzlepiece.extension"
+        case .tmdb: return "film.stack"
+        case .collection: return "square.stack"
+        case .tracker: return look == .ranked ? "chart.line.uptrend.xyaxis" : "list.bullet"
+        case .because: return "sparkles"
+        case .recentlyWatched: return "clock.arrow.circlepath"
+        }
+    }
+
     var seeAll: BrowseSource? {
         switch kind {
         case .continueWatching: return .continueWatching
@@ -212,9 +228,12 @@ extension AppModel {
         preferences.homeRowVisibility[row.id] = on == row.defaultOn ? nil : on
     }
 
-    func moveHomeRows(_ visible: [HomeRowSpec], from source: IndexSet, to destination: Int) {
-        var ids = visible.map(\.id)
-        ids.move(fromOffsets: source, toOffset: destination)
+    /// Puts the rows on Home in the order of `onHome`. Hidden rows keep their places between them,
+    /// so one switched back on returns to where it was.
+    func reorderHomeRows(_ onHome: [String]) {
+        var next = onHome.makeIterator()
+        let moved = Set(onHome)
+        let ids = arrangedHomeRows.map { moved.contains($0.id) ? next.next() ?? $0.id : $0.id }
         preferences.homeRowOrder = HomeArrangement.save(ids, previous: preferences.homeRowOrder)
     }
 }

@@ -17,9 +17,9 @@ struct ArtworkImage: View {
                     case .success(let image):
                         image.resizable().aspectRatio(contentMode: contentMode)
                     case .failure:
-                        Rectangle().fill(.quaternary).overlay(Image(systemName: "film").foregroundStyle(.secondary))
+                        Color.primary.opacity(0.1).overlay(Image(systemName: "film").foregroundStyle(.secondary))
                     default:
-                        Rectangle().fill(.quaternary)
+                        Color.primary.opacity(0.1)
                     }
                 }
             }
@@ -58,7 +58,7 @@ struct PosterCard: View {
             ArtworkImage(url: item.posterURL)
                 .frame(width: width, height: width / Theme.posterAspect)
                 .overlay(alignment: .bottom) {
-                    if let progress, progress > 0 { ProgressView(value: progress).padding(10) }
+                    if let progress, progress > 0 { CardProgressBar(value: progress) }
                 }
                 .overlay {
                     if let downloadFraction { DownloadSweep(fraction: downloadFraction, status: downloadStatus) }
@@ -89,27 +89,37 @@ struct WideCard: View {
 
     var body: some View {
         let width = self.width ?? Theme.railWideWidth
-        return ArtworkImage(url: item.backdropURL ?? item.posterURL)
-            .frame(width: width, height: width / Theme.wideAspect)
-            .overlay {
-                if showsTitle || (progress ?? 0) > 0 {
-                    LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
-                }
-            }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if showsTitle {
-                        Text(item.title).font(.subheadline.weight(.bold)).lineLimit(1)
-                        if let caption, !caption.isEmpty { Text(caption).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(1) }
+        let started = (progress ?? 0) > 0
+        // The TV app's card: the art alone, with a thin white bar along its foot once started,
+        // and the title and time left underneath.
+        return VStack(alignment: .leading, spacing: 6) {
+            ArtworkImage(url: item.backdropURL ?? item.posterURL)
+                .frame(width: width, height: width / Theme.wideAspect)
+                .overlay {
+                    if started {
+                        LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .init(x: 0.5, y: 0.65), endPoint: .bottom)
                     }
-                    if let progress, progress > 0 { ProgressView(value: progress).padding(.top, 2) }
                 }
-                .padding(12)
+                .overlay(alignment: .bottom) {
+                    if let progress, started {
+                        CardProgressBar(value: progress)
+                    }
+                }
+                .overlay(alignment: .topTrailing) { WatchedBadge(watched: model?.isMovieWatched(item) ?? false) }
+                .modifier(CardShape())
+            if showsTitle {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    if let caption, !caption.isEmpty {
+                        Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 2)
             }
-            .overlay(alignment: .topTrailing) { WatchedBadge(watched: model?.isMovieWatched(item) ?? false) }
-            .modifier(CardShape())
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .combine)
+        }
+        .frame(width: width, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -121,7 +131,7 @@ struct WatchedBadge: View {
         if watched {
             Image(systemName: "checkmark.circle.fill")
                 .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, Theme.accent)
+                .foregroundStyle(.white, .black.opacity(0.5))
                 .font(.title3)
                 .padding(8)
                 .accessibilityLabel("Watched")

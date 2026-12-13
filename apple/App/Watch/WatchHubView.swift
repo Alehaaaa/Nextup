@@ -8,13 +8,13 @@ struct WatchHubView: View {
     var body: some View {
         List {
             Section {
-                feed("Clips", "Short scenes, featurettes and trailers", "play.rectangle.on.rectangle", .purple) { ReelsView() }
-                feed("Live TV", liveSubtitle, "tv", .blue) { IPTVView() }
-                feed("YouTube", "Search and watch videos", "play.rectangle", .red) { YouTubeView() }
+                feed("Clips", "Short scenes, featurettes and trailers", "play.rectangle.on.rectangle", .purple, .clips)
+                feed("Live TV", liveSubtitle, "tv", .blue, .liveTV)
+                feed("YouTube", "Search and watch videos", "play.rectangle", .red, .youTube)
             }
             Section {
-                feed("Stremio TV", "Your addon catalogs as channels, always on", "dot.radiowaves.left.and.right", .green) { StremioTVView() }
-                feed("Nextup TV", "Channels made from keywords, playing at random", "sparkles.tv", .orange) { KeywordTVView() }
+                feed("Stremio TV", "Your addon catalogs as channels, always on", "dot.radiowaves.left.and.right", .green, .stremioTV)
+                feed("Nextup TV", "Channels made from keywords, playing at random", "sparkles.tv", .orange, .nextupTV)
             } footer: {
                 Text("Channels pick what plays for you. Stremio TV changes title every \(model.preferences.channelSlotMinutes) minutes.")
             }
@@ -27,11 +27,8 @@ struct WatchHubView: View {
         return count == 0 ? "Add an M3U or Xtream playlist" : "\(count) playlist\(count == 1 ? "" : "s")"
     }
 
-    private func feed<Destination: View>(_ title: String, _ subtitle: String, _ icon: String, _ tint: Color,
-                                         @ViewBuilder destination: @escaping () -> Destination) -> some View {
-        NavigationLink {
-            destination()
-        } label: {
+    private func feed(_ title: String, _ subtitle: String, _ icon: String, _ tint: Color, _ feature: QuickAccess) -> some View {
+        NavigationLink(value: AppPage.feature(feature)) {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline)

@@ -58,4 +58,28 @@ final class TraktHistoryTests: XCTestCase {
         XCTAssertEqual(TraktChart.trending.path(.movie), "/movies/trending")
         XCTAssertFalse(TraktChart.boxoffice.supports(.series))
     }
+
+    func testLeftoverPositionsCountAsWatched() {
+        let saved = Date(timeIntervalSince1970: 1_000), later = Date(timeIntervalSince1970: 2_000)
+        let show = MediaItem(kind: .series, tmdbID: 1, title: "Show"), movie = MediaItem(kind: .movie, tmdbID: 2, title: "Movie")
+        var history = WatchedHistory()
+        history.set(true, item: show, episodes: [(season: 1, episode: 1)], alsoTrakt: false, at: later)
+        history.set(true, item: movie, alsoTrakt: true, at: later)
+        XCTAssertTrue(history.isWatched(show, season: 1, episode: 1, since: saved))
+        XCTAssertFalse(history.isWatched(show, season: 1, episode: 2, since: saved))
+        XCTAssertTrue(history.isWatched(movie, season: nil, episode: nil, since: saved))
+        // Started again after it was watched: still in progress.
+        let again = Date(timeIntervalSince1970: 3_000)
+        XCTAssertFalse(history.isWatched(show, season: 1, episode: 1, since: again))
+        XCTAssertFalse(history.isWatched(movie, season: nil, episode: nil, since: again))
+    }
+
+    func testUnwatchedByHandIsRemembered() {
+        let show = MediaItem(kind: .series, tmdbID: 1, title: "Show")
+        var history = WatchedHistory()
+        history.set(false, item: show, episodes: [(season: 1, episode: 1)], alsoTrakt: true)
+        XCTAssertTrue(history.isMarkedUnwatched(show, season: 1, episode: 1))
+        history.set(true, item: show, episodes: [(season: 1, episode: 1)], alsoTrakt: true)
+        XCTAssertFalse(history.isMarkedUnwatched(show, season: 1, episode: 1))
+    }
 }

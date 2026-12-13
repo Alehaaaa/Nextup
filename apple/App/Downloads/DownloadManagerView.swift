@@ -106,7 +106,7 @@ private struct ActiveDownloadRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(record.item.title).font(.headline).lineLimit(1)
                 if record.season != nil { DownloadEpisodeTitle(record: record).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
-                ProgressView(value: record.fraction)
+                ProgressView(value: record.fraction).progressViewStyle(.thin)
                 Text(status).font(.caption).foregroundStyle(.secondary)
             }
             Button {

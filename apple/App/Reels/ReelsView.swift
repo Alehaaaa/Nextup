@@ -11,6 +11,9 @@ struct ReelsView: View {
     /// The page the scroll view is on, which moves during a swipe.
     @State private var visible: String?
     @State private var scrolling = false
+    #if os(macOS)
+    @State private var index = 0
+    #endif
 
     var body: some View {
         // Pages are sized to the whole screen, safe areas included, and the scroll view adds no
@@ -20,6 +23,26 @@ struct ReelsView: View {
             let insets = proxy.safeAreaInsets
             let page = CGSize(width: proxy.size.width + insets.leading + insets.trailing,
                               height: proxy.size.height + insets.top + insets.bottom)
+            #if os(macOS)
+            SnapPager(axis: .vertical, index: $index, count: feed.reels.count,
+                      isActive: model.nowPlaying == nil && model.preparingPlayback == nil,
+                      content: [AnyHashable(feed.reels.map(\.id)), AnyHashable(current), AnyHashable(insets.top), AnyHashable(insets.bottom)]) { number in
+                // The feed can be emptied while a page is on its way out.
+                if feed.reels.indices.contains(number) {
+                    let reel = feed.reels[number]
+                    ReelPage(feed: feed, reel: reel, isCurrent: current == reel.id, insets: insets)
+                        .id(reel.id)
+                }
+            }
+            .frame(width: page.width, height: page.height)
+            .ignoresSafeArea()
+            // The next clip starts once its page has settled, so the swipe itself stays smooth.
+            .task(id: index) {
+                if index >= feed.reels.count - 4 { Task { await feed.loadMore(tmdb: model.tmdb) } }
+                try? await Task.sleep(for: .milliseconds(300))
+                if !Task.isCancelled, feed.reels.indices.contains(index) { current = feed.reels[index].id }
+            }
+            #else
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(feed.reels) { reel in
@@ -34,7 +57,7 @@ struct ReelsView: View {
                 .scrollTargetLayout()
             }
             .contentMargins(0, for: .scrollContent)
-            .scrollTargetBehavior(.paging)
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
             .scrollPosition(id: $visible)
             // The page on screen only changes once the swipe has settled: starting players and
             // lookups mid-swipe used to stall the snap halfway between two clips.
@@ -47,6 +70,7 @@ struct ReelsView: View {
             }
             .scrollIndicators(.hidden)
             .ignoresSafeArea()
+            #endif
         }
         .background(.black)
         .overlay {

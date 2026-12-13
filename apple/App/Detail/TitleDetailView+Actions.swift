@@ -3,34 +3,38 @@ import NextupKit
 
 /// Play, Watchlist and Download beside each other, and what each of them starts.
 extension TitleDetailView {
-    /// System glass buttons: a prominent Resume, then Random / Favorite / Watchlist
-    /// (round icon buttons on iPhone, labelled buttons on iPad and Mac).
+    /// The TV app's row: a white Play (or Resume S1E3) capsule, then untinted glass circles for
+    /// Watchlist, Download and the trailer. Favorites, Random and the rest live in the ⋯ menu.
     var actions: some View {
-        GlassEffectContainer {
-            HStack(spacing: 10) {
+        let spacing = 10 * HeroScale.factor(for: CGSize(width: viewportWidth, height: viewportHeight))
+        return GlassEffectContainer(spacing: spacing) {
+            HStack(spacing: spacing) {
                 Button { playPrimary() } label: {
                     Label {
-                        Text(primaryLabel.title) + Text(primaryLabel.code.map { "  \($0)" } ?? "").foregroundStyle(.secondary)
+                        Text(primaryLabel.title) + Text(primaryLabel.code.map { " \($0)" } ?? "")
                     } icon: {
                         Image(systemName: "play.fill")
                     }
+                    .heroFont(.headline)
                     .lineLimit(1)
-                    .frame(maxWidth: isCompact ? .infinity : nil)
+                    .heroPlayLabel()
                 }
-                .buttonStyle(.glassProminent)
-                .layoutPriority(1)
+                .heroPlayStyle()
+                .controlSize(.large)
                 .disabled(item.imdbID == nil)
 
-                // Only Watchlist and Download sit beside Play; Random, Favorite and the trailer
-                // live in the ⋯ menu so the main button keeps its room.
-                actionButton("Watchlist", symbol: model.isOnWatchlist(item) ? "bookmark.fill" : "bookmark") {
+                actionButton(model.isOnWatchlist(item) ? "Remove from Watchlist" : "Add to Watchlist",
+                             symbol: model.isOnWatchlist(item) ? "checkmark" : "plus") {
                     model.toggleWatchlist(item)
                 }
                 downloadButton
+                if detail?.trailerYouTubeKey != nil, !arriving {
+                    actionButton("Watch Trailer", symbol: "film") { playTrailer() }
+                        .disabled(loadingTrailer)
+                        .transition(.opacity)
+                }
             }
-            .controlSize(isCompact ? .extraLarge : .regular)
         }
-        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     var movieDownload: DownloadRecord? { model.downloads.record(for: item.id) }
@@ -46,7 +50,7 @@ extension TitleDetailView {
             switch movieDownload?.state {
             case .finished?:
                 // Tap to remove the file, after confirming.
-                actionButton("Downloaded", symbol: "checkmark.circle.fill") { confirmingDeleteDownload = true }
+                actionButton("Downloaded", symbol: "arrow.down.circle.fill") { confirmingDeleteDownload = true }
                     .confirmationDialog("Delete the downloaded copy of \(item.title)?", isPresented: $confirmingDeleteDownload,
                                         titleVisibility: .visible) {
                         Button("Delete Download", role: .destructive) { model.downloads.delete(item.id) }
@@ -56,7 +60,7 @@ extension TitleDetailView {
                              ?? "You can download it again later.")
                     }
             case nil:
-                actionButton("Download", symbol: "arrow.down.circle") { download(SourceTarget(item: item, intent: .download)) }
+                actionButton("Download", symbol: arriving ? "info" : "arrow.down.circle") { download(SourceTarget(item: item, intent: .download)) }
             case let state?:
                 // A ring fills around the icon as the file arrives; tap pauses or resumes.
                 let record = movieDownload!
@@ -74,31 +78,22 @@ extension TitleDetailView {
                 }
             }
         } else {
-            actionButton(seriesDownloadTitle, symbol: "arrow.down.circle") { downloadSeries() }
+            actionButton(seriesDownloadTitle, symbol: arriving ? "info" : "arrow.down.circle") { downloadSeries() }
                 .disabled(episodes.isEmpty)
         }
     }
 
     /// The download button while something downloads: the icon becomes a filling ring.
-    @ViewBuilder
     func dialButton(fraction: Double, running: Bool, action: @escaping () -> Void) -> some View {
         let percent = "\(Int((fraction * 100).rounded(.down)))%"
-        let label = Label {
-            Text(running ? "Downloading \(percent)" : "Paused \(percent)").monospacedDigit()
-        } icon: {
+        return Button(action: action) {
             DownloadDial(fraction: fraction, paused: !running)
+                .heroFont(.headline)
+                .heroFrame(width: 40, height: 40)
+                .contentShape(.circle)
         }
-        Group {
-            if isCompact {
-                Button(action: action) { label }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-            } else {
-                Button(action: action) { label }
-                    .buttonStyle(.glass)
-            }
-        }
+        .heroCircleStyle()
+        .help(running ? "Downloading \(percent)" : "Paused \(percent)")
         .accessibilityLabel(running ? "Pause download, \(percent)" : "Resume download, \(percent)")
     }
 
@@ -165,17 +160,11 @@ extension TitleDetailView {
         }
     }
 
-    @ViewBuilder
     func actionButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        if isCompact {
-            Button(action: action) { Label(title, systemImage: symbol) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-        } else {
-            Button(action: action) { Label(title, systemImage: symbol) }
-                .buttonStyle(.glass)
-        }
+        Button(action: action) { HeroIcon(systemName: symbol) }
+            .heroCircleStyle()
+            .help(title)
+            .accessibilityLabel(title)
     }
 
     func playRandom() {
@@ -184,6 +173,7 @@ extension TitleDetailView {
     }
 
     var primaryLabel: (title: String, code: String?) {
+        if arriving { return ("Play", nil) }
         if let next = nextUp {
             return (next.resume ? "Resume" : "Next", Episode.formatCode(season: next.season, episode: next.episode))
         }
@@ -205,37 +195,12 @@ extension TitleDetailView {
         return SourceTarget(item: item, season: first?.season ?? 1, episode: first?.number ?? 1, episodeTitle: first?.title)
     }
 
-    /// Downloaded files play straight away, offline; everything else goes through the sources
-    /// sheet, or straight to the best source when Play is set to pick one.
+    /// Play follows the Play setting (see `AppModel.startPlayback`); anything else opens the sources sheet.
     func open(_ target: SourceTarget) {
-        let key = item.playbackKey(season: target.season, episode: target.episode)
-        if target.intent == .play, let local = model.downloads.localURL(for: key) {
-            play?.callAsFunction(PlaybackRequest(url: local, item: item, season: target.season, episode: target.episode,
-                                                 episodeTitle: target.episodeTitle, sourceLabel: "Downloaded"))
-        } else if target.intent == .play, model.preferences.playMode == .automatic {
-            playBest(target)
-        } else {
+        guard target.intent == .play else { sourceTarget = target; return }
+        model.startPlayback(target, logoURL: detail?.logoURL, play: play) { target, failed in
+            if failed { downloadMessage = "No source opened by itself. Pick one below." }
             sourceTarget = target
-        }
-    }
-
-    /// Play set to Play Best Source: the first source that passes the filters and opens. When none
-    /// does, the sources sheet opens so the user can pick.
-    func playBest(_ target: SourceTarget) {
-        guard !findingSource else { return }
-        findingSource = true
-        downloadMessage = "Finding the best source…"
-        Task {
-            defer { findingSource = false }
-            do {
-                let resolved = try await model.autoResolve(target)
-                downloadMessage = nil
-                play?.callAsFunction(PlaybackRequest(url: resolved.url, item: item, season: target.season, episode: target.episode,
-                                                     episodeTitle: target.episodeTitle, sourceLabel: resolved.filename))
-            } catch {
-                downloadMessage = "No source opened by itself. Pick one below."
-                sourceTarget = target
-            }
         }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 #if canImport(Darwin)
 import Darwin
 #endif
@@ -55,7 +56,12 @@ public enum Log {
 
     private static func write(_ line: String) {
         writer.append("\(timestamp()) \(line)\n")
+        // Also to the unified log (Console, `log show --predicate 'subsystem == "nextup"'`), which
+        // can be read on a Mac without opening the app's sandboxed container. URLs are redacted already.
+        system.notice("\(line, privacy: .public)")
     }
+
+    private static let system = Logger(subsystem: "nextup", category: "app")
 
     private static func timestamp() -> String {
         let f = DateFormatter()

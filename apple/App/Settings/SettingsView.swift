@@ -100,7 +100,7 @@ struct SettingsView: View {
 
 // MARK: Cache
 
-private struct CacheSection: View {
+struct CacheSection: View {
     @Environment(AppModel.self) private var model
     @State private var size: Int64?
     @State private var clearing = false
@@ -128,7 +128,7 @@ private struct CacheSection: View {
 
 // MARK: About
 
-private struct AboutSection: View {
+struct AboutSection: View {
     var body: some View {
         Section {
             LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")

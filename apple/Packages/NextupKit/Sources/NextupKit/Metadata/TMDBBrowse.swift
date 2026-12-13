@@ -131,8 +131,8 @@ extension TMDBClient {
     }
 
     /// This week's most watched movies and shows, for the featured carousel.
-    public func trendingThisWeek() async throws -> [MediaItem] {
-        let response: Page<Title> = try await get("/trending/all/week", [:])
+    public func trendingThisWeek(page: Int = 1) async throws -> [MediaItem] {
+        let response: Page<Title> = try await get("/trending/all/week", ["page": String(page)])
         return response.results.compactMap { $0.item(defaultKind: nil) }
     }
 

@@ -4,6 +4,8 @@ import NextupKit
 /// Audio, subtitles (the file's own and downloaded), timing, speed and chapters in one system menu.
 struct MPVOptionsMenu: View {
     let session: MPVSession
+    /// Opens the Subtitle Style window (Mac) or sheet.
+    var customizeSubtitles: () -> Void = {}
 
     var body: some View {
         let player = session.player
@@ -34,6 +36,24 @@ struct MPVOptionsMenu: View {
                         }
                     }
                 }
+            }
+            Menu("Subtitle Style", systemImage: "textformat") {
+                ForEach(SubtitlePreset.allCases) { preset in
+                    Button {
+                        var style = session.subtitleStyle
+                        preset.apply(to: &style)
+                        session.subtitleStyle = style
+                    } label: { row(preset.label, session.subtitleStyle.preset == preset) }
+                }
+                Section {
+                    Button("Larger", systemImage: "textformat.size.larger") {
+                        session.subtitleStyle.sizeIndex = min(SubtitleStyle.sizes.count - 1, session.subtitleStyle.sizeIndex + 1)
+                    }
+                    Button("Smaller", systemImage: "textformat.size.smaller") {
+                        session.subtitleStyle.sizeIndex = max(0, session.subtitleStyle.sizeIndex - 1)
+                    }
+                }
+                Button("Customize…", systemImage: "slider.horizontal.3") { customizeSubtitles() }
             }
             Menu("Subtitle Timing", systemImage: "timer") {
                 ForEach([-1.0, -0.5, -0.1, 0.1, 0.5, 1.0], id: \.self) { step in

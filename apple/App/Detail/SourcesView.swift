@@ -38,6 +38,52 @@ struct SourcesView: View {
     @State private var error: String?
 
     var body: some View {
+        #if os(macOS)
+        // A plain Mac sheet: what it's for at the top with its controls, the list, then Cancel.
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(target.intent == .download ? "Download" : "Choose a Source")
+                        .font(.headline)
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                filterMenu
+                    .menuStyle(.button)
+                    .fixedSize()
+                Picker("Sort", selection: $sort) {
+                    ForEach(SourceSort.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            Divider()
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .controlSize(.large)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .sheet(isPresented: $editingFilters) {
+            SourceFiltersSheet().environment(model)
+        }
+        .task {
+            sort = model.preferences.sourceSort
+            await load()
+        }
+        .frame(minWidth: 640, idealWidth: 720, minHeight: 480, idealHeight: 600)
+        #else
         NavigationStack {
             content
                 .navigationTitle(title)
@@ -55,12 +101,17 @@ struct SourcesView: View {
             sort = model.preferences.sourceSort
             await load()
         }
-        #if os(macOS)
-        .frame(minWidth: 680, minHeight: 560)
-        #else
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         #endif
+    }
+
+    /// "Law & Order · S28E03 · Episode title" under the sheet's heading on the Mac.
+    private var subtitle: String {
+        var parts = [target.item.title]
+        if let s = target.season, let e = target.episode { parts.append(Episode.formatCode(season: s, episode: e)) }
+        if let name = target.episodeTitle, !name.isEmpty { parts.append(name) }
+        return parts.joined(separator: " · ")
     }
 
     private var title: String {
@@ -135,8 +186,15 @@ struct SourcesView: View {
     @ViewBuilder
     private var content: some View {
         if model.addons.isEmpty && model.providers.enabledEngines.isEmpty {
-            ContentUnavailableView("No addons or providers", systemImage: "puzzlepiece.extension",
-                                   description: Text("Install a stream addon in Settings → Addons, or a provider in Settings → Providers, to see sources here."))
+            ContentUnavailableView {
+                Label("No Addons or Providers", systemImage: "puzzlepiece.extension")
+            } description: {
+                Text("Install a stream addon or turn on a provider to see sources here.")
+            } actions: {
+                #if os(macOS)
+                OpenSettingsButton { Text("Open Settings") }
+                #endif
+            }
         } else if let lookup {
             let streams = visible
             if lookup.streams.isEmpty && pendingProviders > 0 {
@@ -259,6 +317,7 @@ struct SourcesView: View {
             case .play:
                 let request = PlaybackRequest(url: resolved.url, item: target.item, season: target.season, episode: target.episode,
                                               episodeTitle: target.episodeTitle, sourceLabel: stream.headline)
+                model.rememberSource(stream, for: target)
                 onPlay(request)
                 dismiss()
             }

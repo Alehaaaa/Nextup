@@ -46,13 +46,13 @@ struct DownloadsView: View {
             ToolbarItem(placement: .primaryAction) { statusMenu }
             if !model.configuredDebrid.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
-                    NavigationLink { CloudView() } label: {
+                    NavigationLink(value: AppPage.cloud) {
                         Label("Cloud", systemImage: "cloud")
                     }
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                NavigationLink { DownloadManagerView() } label: {
+                NavigationLink(value: AppPage.downloadManager) {
                     Label("Download Manager", systemImage: "list.bullet")
                 }
             }

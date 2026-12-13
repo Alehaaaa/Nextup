@@ -87,37 +87,54 @@ struct DebridAccountRow: View {
     @State private var checking = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(service.displayName).font(.headline)
-                Spacer()
-                Link("Get API key", destination: service.apiKeyPageURL).font(.footnote)
-            }
-            SecureField("API key", text: $key)
+        Section {
+            SecureField("API Key", text: $key)
                 .textContentType(.password)
                 .autocorrectionDisabled()
-            HStack {
-                Button(checking ? "Checking…" : "Save & Verify") { Task { await verify() } }
-                    .disabled(key.isEmpty || checking)
-                if !model.secret(service.secretKey).isEmpty {
-                    Button("Remove", role: .destructive) {
-                        key = ""
-                        status = nil
-                        model.setSecret(nil, for: service.secretKey)
+                .onSubmit { Task { await verify() } }
+            if !model.secret(service.secretKey).isEmpty {
+                LabeledContent("Account") {
+                    if checking {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(status ?? "Connected").foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
-                Spacer()
-                if let status { Text(status).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+            }
+        } footer: {
+            Link("Get an API key from \(service.displayName)", destination: service.apiKeyPageURL)
+                .font(.footnote)
+        }
+        Section {
+            Button(checking ? "Checking…" : "Save & Verify") { Task { await verify() } }
+                .disabled(key.isEmpty || checking || key == model.secret(service.secretKey) && status != nil)
+            if !model.secret(service.secretKey).isEmpty {
+                Button("Remove Key", role: .destructive) {
+                    key = ""
+                    status = nil
+                    model.setSecret(nil, for: service.secretKey)
+                }
             }
         }
-        .padding(.vertical, 4)
         .onAppear { key = model.secret(service.secretKey) }
+        // Sync can bring an account in while this page is open.
+        .onChange(of: model.accountsRevision) { key = model.secret(service.secretKey) }
+        // A saved key (typed here or brought in by sync) shows its account straight away.
+        .task(id: model.secret(service.secretKey)) {
+            status = nil
+            if !model.secret(service.secretKey).isEmpty { await checkAccount() }
+        }
     }
 
     private func verify() async {
+        model.setSecret(key, for: service.secretKey)
+        await checkAccount()
+    }
+
+    /// The account behind the saved key: name, and premium until when.
+    private func checkAccount() async {
         checking = true
         defer { checking = false }
-        model.setSecret(key, for: service.secretKey)
         guard let provider = DebridFactory.provider(service, secrets: model.secrets) else { return }
         do {
             let account = try await provider.account()
@@ -152,6 +169,8 @@ struct MetadataSection: View {
                                : "Powers Home, search and title pages. Without it, Nextup uses your catalog addons.")
         }
         .onAppear { token = model.secret(SecretKey.tmdbToken) }
+        // Sync can bring an account in while this page is open.
+        .onChange(of: model.accountsRevision) { token = model.secret(SecretKey.tmdbToken) }
     }
 }
 
@@ -231,6 +250,8 @@ private struct APIKeySection: View {
             Text(status ?? footer)
         }
         .onAppear { key = model.secret(secretKey) }
+        // Sync can bring an account in while this page is open.
+        .onChange(of: model.accountsRevision) { key = model.secret(secretKey) }
     }
 
     private func save() {
