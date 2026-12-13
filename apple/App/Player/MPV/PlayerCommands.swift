@@ -223,9 +223,9 @@ struct PlayerKeys: NSViewRepresentable {
             let center = NotificationCenter.default
             for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didBecomeKeyNotification,
                          NSWindow.didResignKeyNotification] {
-                center.addObserver(self, selector: #selector(updatePresentation), name: name, object: window)
+                center.addObserver(self, selector: #selector(presentationDidChange(_:)), name: name, object: window)
             }
-            center.addObserver(self, selector: #selector(restorePresentation),
+            center.addObserver(self, selector: #selector(presentationWillExitFullScreen(_:)),
                                name: NSWindow.willExitFullScreenNotification, object: window)
             updatePresentation()
             // A search field behind the player must not keep the keyboard.
@@ -235,21 +235,29 @@ struct PlayerKeys: NSViewRepresentable {
             }
         }
 
-        @objc private func updatePresentation() {
+        @objc private func presentationDidChange(_ notification: Notification) {
+            updatePresentation()
+        }
+
+        @objc private func presentationWillExitFullScreen(_ notification: Notification) {
+            restorePresentation()
+        }
+
+        private func updatePresentation() {
             guard let window, window.isKeyWindow, window.styleMask.contains(.fullScreen) else {
                 restorePresentation()
                 return
             }
-            guard normalPresentation == nil else { return }
             let options = NSApp.presentationOptions
-            if options.contains(.autoHideMenuBar) || options.contains(.hideMenuBar) { return }
-            normalPresentation = options
-            var fullscreen = options.union([.fullScreen, .autoHideMenuBar])
-            if !fullscreen.contains(.hideDock) { fullscreen.insert(.autoHideDock) }
-            NSApp.presentationOptions = fullscreen
+            if normalPresentation == nil { normalPresentation = options }
+            // Auto-hide still reveals the system bar at the screen edge. While this fullscreen
+            // player has focus, hide it completely using AppKit's presentation mode.
+            var fullscreen = options.subtracting([.autoHideMenuBar, .autoHideDock, .autoHideToolbar])
+            fullscreen.formUnion([.fullScreen, .hideMenuBar, .hideDock])
+            if options != fullscreen { NSApp.presentationOptions = fullscreen }
         }
 
-        @objc private func restorePresentation() {
+        private func restorePresentation() {
             guard let normalPresentation else { return }
             self.normalPresentation = nil
             NSApp.presentationOptions = normalPresentation
