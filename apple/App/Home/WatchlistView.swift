@@ -130,7 +130,7 @@ struct WatchlistView: View {
             PosterCard(item: item, caption: Format.yearAndRating(item), showsTitle: !model.preferences.hideCardTitles)
         }
         .buttonStyle(.plain)
-        .contextMenu {
+        .titleContextMenu(for: item) {
             TitleContextMenu(item: item)
             if sort == .standard, let index = model.watchlist.firstIndex(where: { $0.id == item.id }) {
                 Section {

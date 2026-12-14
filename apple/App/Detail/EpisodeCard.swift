@@ -29,16 +29,31 @@ struct EpisodeCard: View {
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
                 .spoilerBlur(hidesSpoilers)
-            Text(episode.overview.isEmpty ? " " : episode.overview)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(4, reservesSpace: true)
-                .spoilerBlur(hidesSpoilers)
-            if let date = episode.airDate {
-                Text(isUpcoming ? "Coming " + date.formatted(date: .abbreviated, time: .omitted)
-                                : date.formatted(date: .abbreviated, time: .omitted))
+            if isUpcoming, let date = episode.airDate {
+                Label {
+                    Text("Coming \(date.formatted(date: .abbreviated, time: .omitted))")
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "calendar").accessibilityHidden(true)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                .padding(.top, 3)
+            }
+            if !episode.overview.isEmpty {
+                Text(episode.overview)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4, reservesSpace: !isUpcoming)
+                    .spoilerBlur(hidesSpoilers)
+            }
+            if !isUpcoming, let date = episode.airDate {
+                Text(date.formatted(date: .abbreviated, time: .omitted))
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .padding(.top, 2)
             }
         }

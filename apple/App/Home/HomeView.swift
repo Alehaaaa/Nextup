@@ -419,6 +419,9 @@ struct HeroPage: View {
             // A click on the art opens the title too, down to where the first row lies over it.
             VStack(spacing: 0) {
                 Color.clear.contentShape(.rect).onTapGesture(perform: open)
+                    #if os(iOS)
+                    .titleContextMenu(for: item, detail: info.detail) { TitleContextMenu(item: item) }
+                    #endif
                 Color.clear.frame(height: Self.overlap).allowsHitTesting(false)
             }
             .accessibilityHidden(true)

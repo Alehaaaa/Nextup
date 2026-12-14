@@ -104,7 +104,7 @@ struct DownloadsView: View {
             }
         }
         .buttonStyle(.plain)
-        .contextMenu { menu(for: group) }
+        .titleContextMenu(for: group.item) { menu(for: group) }
     }
 
     @ViewBuilder

@@ -2,6 +2,51 @@ import Foundation
 import ImageIO
 import SwiftUI
 
+/// TMDB's rendition sizes are URL components, not separate artwork identities.
+struct TMDBArtworkRendition {
+    private enum Size {
+        case original
+        case width(Int)
+        case height(Int)
+    }
+
+    let identity: String
+    private let size: Size
+
+    init?(_ url: URL) {
+        let path = url.pathComponents
+        guard url.host == "image.tmdb.org", path.count == 5, path[1] == "t", path[2] == "p",
+              var key = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let rendition = path[3]
+        if rendition == "original" {
+            size = .original
+        } else if let pixels = Int(rendition.dropFirst()), pixels > 0 {
+            switch rendition.first {
+            case "w": size = .width(pixels)
+            case "h": size = .height(pixels)
+            default: return nil
+            }
+        } else {
+            return nil
+        }
+        // Keep any non-size URL components as part of the identity.
+        key.path = "/t/p/\(path[4])"
+        guard let identity = key.string else { return nil }
+        self.identity = identity
+    }
+
+    /// Keep a matched navigation image when detail supplies different artwork or a smaller size.
+    static func canUpgrade(_ current: URL, to candidate: URL) -> Bool {
+        guard let old = Self(current), let new = Self(candidate), old.identity == new.identity else { return false }
+        switch (old.size, new.size) {
+        case (.original, _): return false
+        case (_, .original): return true
+        case let (.width(lhs), .width(rhs)), let (.height(lhs), .height(rhs)): return rhs > lhs
+        default: return false // Different size axes cannot be compared without the image dimensions.
+        }
+    }
+}
+
 /// Shared artwork loader: one request and decoded cache entry per URL. Keep decoding off
 /// the main actor and cap sources that would otherwise allocate full-resolution bitmaps.
 @MainActor
@@ -9,22 +54,31 @@ final class HeroImageStore {
     static let shared = HeroImageStore()
     private let cache = NSCache<NSURL, CGImage>()
     private var running: [URL: Task<CGImage?, Never>] = [:]
-    private var cachedVariants: [String: URL] = [:]
+    private var cachedVariants: [String: Set<URL>] = [:]
 
     private init() { cache.totalCostLimit = 96 << 20 }
 
     func image(_ url: URL?) -> CGImage? { url.flatMap { cache.object(forKey: $0 as NSURL) } }
 
-    /// Same TMDB artwork, another already-loaded size. A preview never starts a download.
-    func preview(_ url: URL?) -> CGImage? {
-        guard let url, let key = artworkKey(url), let variant = cachedVariants[key], variant != url else { return nil }
-        return image(variant)
+    /// Only TMDB's size component may differ; never carry a previous episode's still across a reuse.
+    func representsSameArtwork(_ lhs: URL, as rhs: URL) -> Bool {
+        if lhs == rhs { return true }
+        guard let key = artworkKey(lhs) else { return false }
+        return key == artworkKey(rhs)
     }
 
+    /// The sharpest live decoded variant, not simply the last size that finished loading.
+    /// This is deliberately cache-only, so fast scrolling never starts preview downloads.
+    func preview(_ url: URL) -> CGImage? {
+        guard let key = artworkKey(url), let variants = cachedVariants[key] else { return nil }
+        return variants.lazy.filter { $0 != url }.compactMap { self.image($0) }
+            .max { pixelCount($0) < pixelCount($1) }
+    }
+
+    fileprivate func pixelCount(_ image: CGImage) -> Int { image.width * image.height }
+
     private func artworkKey(_ url: URL) -> String? {
-        let path = url.pathComponents
-        guard url.host == "image.tmdb.org", path.count == 5, path[1] == "t", path[2] == "p" else { return nil }
-        return path[4]
+        TMDBArtworkRendition(url)?.identity
     }
 
     func load(_ url: URL) async -> CGImage? {
@@ -49,8 +103,17 @@ final class HeroImageStore {
         if let image {
             cache.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
             if let key = artworkKey(url) {
-                if cachedVariants.count >= 512 { cachedVariants = cachedVariants.filter { self.image($0.value) != nil } }
-                if cachedVariants.count < 512 { cachedVariants[key] = url }
+                if cachedVariants.count >= 512 {
+                    cachedVariants = cachedVariants.compactMapValues { variants in
+                        let live = variants.filter { self.image($0) != nil }
+                        return live.isEmpty ? nil : live
+                    }
+                }
+                if cachedVariants[key] != nil || cachedVariants.count < 512 {
+                    var variants = cachedVariants[key, default: []].filter { self.image($0) != nil }
+                    if variants.count < 8 { variants.insert(url) }
+                    cachedVariants[key] = variants
+                }
             }
         }
         return image
@@ -66,48 +129,117 @@ struct HeroImage<Placeholder: View>: View {
     var showsCachedPreview = false
     var previewURL: URL? = nil
     @ViewBuilder var placeholder: (Bool) -> Placeholder
-    @State private var displayed: CGImage?
-    @State private var displayedURL: URL?
+    private struct Frame {
+        let url: URL
+        let image: CGImage
+    }
+
+    private struct Preview {
+        let image: CGImage
+        var isFallback = false
+    }
+
+    private struct Handoff {
+        let id = UUID()
+        let url: URL
+        let preview: Preview
+    }
+
+    @State private var displayed: Frame?
+    @State private var handoff: Handoff?
     @State private var failedURL: URL?
 
     var body: some View {
-        let ready = displayedURL == url ? displayed : nil
-        let cached = HeroImageStore.shared.image(url)
-        let active = ready ?? cached
+        let active: CGImage? = url.flatMap { target in
+            if let displayed, displayed.url == target { return displayed.image }
+            // Let the task stage even a warm upgrade if a lower-resolution frame is visible.
+            if let displayed, HeroImageStore.shared.representsSameArtwork(displayed.url, as: target) {
+                return nil
+            }
+            return bestReadyImage(for: target)
+        }
+        let underlying = handoff?.url == url ? handoff?.preview :
+            (active == nil ? url.flatMap { preview(for: $0) } : nil)
         ZStack {
             // Reserve the placeholder's size when there is no image, and when its fade begins.
             if active == nil || showsCachedPreview {
                 placeholder(url == nil || failedURL == url)
             }
-            if active == nil, showsCachedPreview, let url, failedURL != url,
-               let preview = HeroImageStore.shared.preview(url) ?? HeroImageStore.shared.image(previewURL) {
-                picture(preview).blur(radius: 12, opaque: true).opacity(0.65).transition(.opacity)
+            if let underlying {
+                if underlying.isFallback {
+                    picture(underlying.image).blur(radius: 12, opaque: true).opacity(0.65)
+                } else {
+                    picture(underlying.image)
+                }
             }
-            if let image = active {
-                picture(image).transition(.opacity)
+            if let active {
+                picture(active).transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: displayedURL)
         .task(id: url) {
-            guard let url else { displayed = nil; displayedURL = nil; failedURL = nil; return }
-            if let cached = HeroImageStore.shared.image(url) {
-                displayed = cached
-                displayedURL = url
-                failedURL = nil
-                return
-            }
-            displayed = nil
-            displayedURL = nil
-            failedURL = nil
-            let image = await HeroImageStore.shared.load(url)
             guard !Task.isCancelled else { return }
-            if let image {
-                displayed = image
-                displayedURL = url
+            handoff = nil
+            failedURL = nil
+            guard let url else { displayed = nil; return }
+            let store = HeroImageStore.shared
+            let previous = preview(for: url)
+            let ready: CGImage
+            if let cached = bestReadyImage(for: url) {
+                ready = cached
             } else {
-                failedURL = url
+                if let displayed, !store.representsSameArtwork(displayed.url, as: url) {
+                    self.displayed = nil
+                }
+                guard let loaded = await store.load(url) else {
+                    if !Task.isCancelled { failedURL = url }
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                // Other surfaces can warm a sharper variant while this request is in flight.
+                ready = bestReadyImage(for: url) ?? loaded
+            }
+            let frame = Frame(url: url, image: ready)
+            if reduceMotion {
+                displayed = frame
+            } else {
+                let transition = previous.map { Handoff(url: url, preview: $0) }
+                handoff = transition
+                withAnimation(.easeInOut(duration: 0.24), completionCriteria: .logicallyComplete) {
+                    displayed = frame
+                } completion: {
+                    // Hold the original under the entire fade; an old completion must not
+                    // clear the handoff for a newer request after fast scrolling.
+                    if handoff?.id == transition?.id { handoff = nil }
+                }
             }
         }
+    }
+
+    /// An exact cache hit can still be lower-quality than the image already on screen.
+    private func bestReadyImage(for target: URL) -> CGImage? {
+        let store = HeroImageStore.shared
+        guard let exact = store.image(target) else { return nil }
+        if let same = sameArtworkPreview(for: target), store.pixelCount(same) > store.pixelCount(exact) {
+            return same
+        }
+        return exact
+    }
+
+    private func sameArtworkPreview(for target: URL) -> CGImage? {
+        let store = HeroImageStore.shared
+        let previous = displayed.flatMap {
+            store.representsSameArtwork($0.url, as: target) ? $0.image : nil
+        }
+        let variant = showsCachedPreview ? store.preview(target) : nil
+        guard let previous, let variant else { return previous ?? variant }
+        return store.pixelCount(previous) >= store.pixelCount(variant) ? previous : variant
+    }
+
+    private func preview(for target: URL) -> Preview? {
+        if let image = sameArtworkPreview(for: target) { return Preview(image: image) }
+        guard showsCachedPreview, failedURL != target,
+              let fallback = HeroImageStore.shared.image(previewURL) else { return nil }
+        return Preview(image: fallback, isFallback: true)
     }
 
     private func picture(_ image: CGImage) -> some View {

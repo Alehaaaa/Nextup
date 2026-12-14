@@ -116,7 +116,7 @@ private struct CollectionSourceRow: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .contextMenu { TitleContextMenu(item: item) }
+                    .titleContextMenu(for: item) { TitleContextMenu(item: item) }
                 }
             }
         }

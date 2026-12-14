@@ -123,7 +123,7 @@ struct ReelPage: View {
             .padding(.bottom, insets.bottom + 16) // clear of the tab bar
         }
         .clipped()
-        .contextMenu { TitleContextMenu(item: reel.item) }
+        .titleContextMenu(for: reel.item) { TitleContextMenu(item: reel.item) }
         .onChange(of: isCurrent, initial: true) { _, now in now ? start() : stop() }
         .onChange(of: asset) { _, _ in if isCurrent { start() } }
         .onDisappear { stop() }

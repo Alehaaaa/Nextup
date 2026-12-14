@@ -79,7 +79,7 @@ struct SearchView: View {
                                            .compactMap { $0 }.joined(separator: " · "))
                         }
                         .buttonStyle(.plain)
-                        .contextMenu { TitleContextMenu(item: item) }
+                        .titleContextMenu(for: item) { TitleContextMenu(item: item) }
                     }
                 }
                 .padding()
@@ -186,19 +186,19 @@ struct SearchView: View {
                 PosterRail(title: "What Should I Watch", items: RankedItem.ranked(picks)) { pick in
                     NavigationLink(value: pick.item) { Top10Card(item: pick.item, rank: pick.rank) }
                         .buttonStyle(.plain)
-                        .contextMenu { TitleContextMenu(item: pick.item) }
+                        .titleContextMenu(for: pick.item) { TitleContextMenu(item: pick.item) }
                 }
             }
             if !trendingMovies.isEmpty {
                 PosterRail(title: "Trending Movies", items: trendingMovies) { item in
                     NavigationLink(value: item) { PosterCard(item: item) }.buttonStyle(.plain)
-                        .contextMenu { TitleContextMenu(item: item) }
+                        .titleContextMenu(for: item) { TitleContextMenu(item: item) }
                 }
             }
             if !trendingSeries.isEmpty {
                 PosterRail(title: "Trending Shows", items: trendingSeries) { item in
                     NavigationLink(value: item) { PosterCard(item: item) }.buttonStyle(.plain)
-                        .contextMenu { TitleContextMenu(item: item) }
+                        .titleContextMenu(for: item) { TitleContextMenu(item: item) }
                 }
             }
             if !popularPeople.isEmpty {

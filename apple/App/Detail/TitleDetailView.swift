@@ -12,8 +12,10 @@ struct TitleDetailView: View {
     @State var detail: MediaDetail?
     @State var addonEpisodes: [Episode] = []
     @State var season: Int = 1
-    @State var episodes: [Episode] = []
-    @State var loadingEpisodes = false
+    @State var seasonEpisodes: [SeasonEpisodeKey: [Episode]] = [:]
+    @State var failedEpisodeRequest: SeasonEpisodeKey?
+    @State var episodeLoadAttempt = 0
+    @State var didChooseSeason = false
     /// The episode the rail is scrolled to: the next one to watch when the page opens.
     @State var episodeScroll: String?
     /// Episodes whose spoilers were shown with Show Spoilers, by "S1E2", for as long as the page is open.
@@ -39,7 +41,7 @@ struct TitleDetailView: View {
 
     /// Opened from the spotlight and still drawn like it; the rest of the page comes in from here.
     @State var arriving = false
-    /// The art already on screen, kept when the details name another.
+    /// Keep the art we zoomed from unless details supply a sharper version of the same image.
     @State private var arrivedWith: URL?
 
     init(item: MediaItem, handoff: HeroHandoff? = nil,
@@ -59,7 +61,9 @@ struct TitleDetailView: View {
         if let ready = handoff.ready {
             _ratings = State(initialValue: ready.ratings)
             _season = State(initialValue: ready.season)
-            _episodes = State(initialValue: ready.episodes)
+            if let tmdbID = seeded.tmdbID, !handoff.detail.seasons.isEmpty, !ready.episodes.isEmpty {
+                _seasonEpisodes = State(initialValue: [SeasonEpisodeKey(tmdbID: tmdbID, season: ready.season): ready.episodes])
+            }
         }
         _arrivedWith = State(initialValue: matchedArtwork ?? (animateHandoff ? item.backdropURL : nil))
     }
@@ -86,7 +90,7 @@ struct TitleDetailView: View {
                     PosterRail(title: collection.ref.name, items: collection.parts, seeAll: .collection(collection.ref)) { part in
                         NavigationLink(value: part) { PosterCard(item: part, caption: part.year.map(String.init)) }
                             .buttonStyle(.plain)
-                            .contextMenu { TitleContextMenu(item: part) }
+                            .titleContextMenu(for: part) { TitleContextMenu(item: part) }
                     }
                 }
                 if let providers, !providers.isEmpty {
@@ -96,7 +100,7 @@ struct TitleDetailView: View {
                 if let similar = detail?.similar, !similar.isEmpty {
                     PosterRail(title: "More Like This", items: similar) { other in
                         NavigationLink(value: other) { PosterCard(item: other) }.buttonStyle(.plain)
-                            .contextMenu { TitleContextMenu(item: other) }
+                            .titleContextMenu(for: other) { TitleContextMenu(item: other) }
                     }
                 }
                 }
@@ -259,7 +263,10 @@ struct TitleDetailView: View {
                     let keepIMDb = item.imdbID
                     item = loaded.item
                     if item.imdbID == nil { item.imdbID = keepIMDb }
-                    if let arrivedWith { item.backdropURL = arrivedWith }
+                    if let arrivedWith,
+                       item.backdropURL.map({ TMDBArtworkRendition.canUpgrade(arrivedWith, to: $0) }) != true {
+                        item.backdropURL = arrivedWith
+                    }
                 }
             }
             if item.kind == .series, detail?.seasons.isEmpty ?? true, let imdb = item.imdbID {
@@ -269,10 +276,10 @@ struct TitleDetailView: View {
         } catch {
             self.error = error.localizedDescription
         }
-        if item.kind == .series {
-            if let resume = nextUp?.season, seasonNumbers.contains(resume) { season = resume }
-            else if let first = seasonNumbers.first { season = first }
-            await loadEpisodes()
+        guard !Task.isCancelled else { return }
+        if item.kind == .series, !didChooseSeason {
+            if let resume = nextUp?.season, seasonNumbers.contains(resume) { selectEpisodeSeason(resume) }
+            else if let first = seasonNumbers.first { selectEpisodeSeason(first) }
         }
         // Ask the addons now, so Play and the sources sheet open with their answers ready.
         model.prefetchStreams(for: primaryTarget)

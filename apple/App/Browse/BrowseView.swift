@@ -71,7 +71,7 @@ struct BrowseView: View {
                     ForEach(shown) { item in
                         NavigationLink(value: item) { PosterCard(item: item, caption: caption(for: item)) }
                             .buttonStyle(.plain)
-                            .contextMenu { TitleContextMenu(item: item) }
+                            .titleContextMenu(for: item) { TitleContextMenu(item: item) }
                             .onAppear {
                                 if item.id == shown.last?.id { Task { await loadMore() } }
                             }
@@ -456,7 +456,7 @@ private struct PersonHeader: View {
                         PosterCard(item: credit.item, caption: personCreditCaption(credit.item, role: credit.role))
                     }
                     .buttonStyle(.plain)
-                    .contextMenu { TitleContextMenu(item: credit.item) }
+                    .titleContextMenu(for: credit.item) { TitleContextMenu(item: credit.item) }
                 }
                 // Restore the shared rail’s edge-to-edge scrolling within the inset browse page.
                 .padding(.horizontal, -Theme.gutter)

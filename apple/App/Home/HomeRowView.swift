@@ -66,7 +66,7 @@ struct HomeRowView: View {
                         wideLink(entry.item, progress: entry.progress, caption: entry.caption,
                                  episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
                         .buttonStyle(.plain)
-                        .contextMenu {
+                        .titleContextMenu(for: entry.item) {
                             if let local = entry.localItem {
                                 TitleContextMenu(item: entry.item) { model.removeFromContinueWatching(local) }
                             } else {
@@ -82,7 +82,7 @@ struct HomeRowView: View {
                         wideLink(entry.item, progress: entry.progress, caption: entry.caption,
                                  episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
                         .buttonStyle(.plain)
-                        .contextMenu { TitleContextMenu(item: entry.item) { model.removeFromContinueWatching(entry.item) } }
+                        .titleContextMenu(for: entry.item) { TitleContextMenu(item: entry.item) { model.removeFromContinueWatching(entry.item) } }
                     }
                 }
             case .traktPaused:
@@ -91,7 +91,7 @@ struct HomeRowView: View {
                         wideLink(entry.item, progress: entry.progress, caption: entry.caption,
                                  episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
                         .buttonStyle(.plain)
-                        .contextMenu { TitleContextMenu(item: entry.item) }
+                        .titleContextMenu(for: entry.item) { TitleContextMenu(item: entry.item) }
                     }
                 }
             case .traktCalendar:
@@ -99,7 +99,7 @@ struct HomeRowView: View {
                     rail(current.upcoming) { entry in
                         wideLink(entry.item, caption: entry.caption, episodeArtwork: entry.episodeArtwork)
                         .buttonStyle(.plain)
-                        .contextMenu { TitleContextMenu(item: entry.item) }
+                        .titleContextMenu(for: entry.item) { TitleContextMenu(item: entry.item) }
                     }
                 }
             case .top10:
@@ -107,7 +107,7 @@ struct HomeRowView: View {
                     rail(RankedItem.ranked(items.prefix(10))) { entry in
                         NavigationLink(value: entry.item) { Top10Card(item: entry.item, rank: entry.rank) }
                             .buttonStyle(.plain)
-                            .contextMenu { TitleContextMenu(item: entry.item) }
+                            .titleContextMenu(for: entry.item) { TitleContextMenu(item: entry.item) }
                     }
                 }
             case .watchlist(let kind):
@@ -131,13 +131,13 @@ struct HomeRowView: View {
                         rail(RankedItem.ranked(items.prefix(10))) { entry in
                             NavigationLink(value: entry.item) { Top10Card(item: entry.item, rank: entry.rank) }
                                 .buttonStyle(.plain)
-                                .contextMenu { TitleContextMenu(item: entry.item) }
+                                .titleContextMenu(for: entry.item) { TitleContextMenu(item: entry.item) }
                         }
                     case .feature:
                         rail(items, pages: true) { item in
                             NavigationLink(value: item) { FeatureCard(item: item, caption: Format.yearAndRating(item)) }
                                 .buttonStyle(.plain)
-                                .contextMenu { TitleContextMenu(item: item) }
+                                .titleContextMenu(for: item) { TitleContextMenu(item: item) }
                         }
                     }
                 }
@@ -148,7 +148,7 @@ struct HomeRowView: View {
                     rail(items) { item in
                         wideLink(item, caption: current.captions[item.id])
                             .buttonStyle(.plain)
-                            .contextMenu { TitleContextMenu(item: item) }
+                            .titleContextMenu(for: item) { TitleContextMenu(item: item) }
                     }
                 }
             case .collection(let id):
@@ -252,7 +252,7 @@ struct HomeRowView: View {
                 }
             }
             .buttonStyle(.plain)
-            .contextMenu { TitleContextMenu(item: item) }
+            .titleContextMenu(for: item) { TitleContextMenu(item: item) }
         }
     }
 

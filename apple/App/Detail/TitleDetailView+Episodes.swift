@@ -1,6 +1,18 @@
 import SwiftUI
 import NextupKit
 
+struct SeasonEpisodeKey: Hashable {
+    let tmdbID: Int
+    let season: Int
+}
+
+private struct SeasonRailRequest: Hashable {
+    let key: SeasonEpisodeKey?
+    let season: Int
+    let firstAddonEpisode: String?
+    let attempt: Int
+}
+
 /// The show's downloaded episodes and the season rail, with each episode's menu.
 extension TitleDetailView {
     func downloadRecord(for episode: Episode) -> DownloadRecord? {
@@ -85,10 +97,23 @@ extension TitleDetailView {
     /// Season menu, then an episode rail (the same on iPhone, iPad and Mac).
     @ViewBuilder
     var episodesSection: some View {
+        let key = episodeKey(for: season)
+        let request = SeasonRailRequest(key: key, season: season,
+                                        firstAddonEpisode: key == nil ? episodes.first?.id : nil,
+                                        attempt: episodeLoadAttempt)
         VStack(alignment: .leading, spacing: 12) {
             seasonMenu.padding(.horizontal, Theme.gutter)
 
-            if loadingEpisodes {
+            if let key, failedEpisodeRequest == key, seasonEpisodes[key] == nil {
+                Button {
+                    failedEpisodeRequest = nil
+                    episodeLoadAttempt += 1
+                } label: {
+                    Label("Couldn’t load episodes. Retry", systemImage: "arrow.clockwise")
+                        .font(.subheadline)
+                }
+                .padding(.horizontal, Theme.gutter)
+            } else if let key, seasonEpisodes[key] == nil {
                 LoadingCardRail(width: isCompact ? 260 : 300, aspect: Theme.wideAspect,
                                 descriptionLines: 4, spacing: 20)
             } else {
@@ -112,9 +137,10 @@ extension TitleDetailView {
                 .scrollClipDisabled()
                 .scrollTargetBehavior(.viewAligned)
                 .scrollPosition(id: $episodeScroll, anchor: .leading)
+                .id(season)
             }
         }
-        .task(id: season) { await loadEpisodes() }
+        .task(id: request) { await loadEpisodes(request) }
     }
 
     /// The season row; holding (or right-clicking) a season has its Play, Mark and Download options.
@@ -130,7 +156,10 @@ extension TitleDetailView {
                 HStack(spacing: 4) {
                     ForEach(seasonNumbers, id: \.self) { number in
                         let selected = number == season
-                        Button { withAnimation(.smooth) { season = number } } label: {
+                        Button {
+                            didChooseSeason = true
+                            selectEpisodeSeason(number)
+                        } label: {
                             Text(number == 0 ? "Specials" : "Season \(number)")
                                 .font(.headline)
                                 .padding(.horizontal, selected ? 4 : 12)
@@ -144,6 +173,7 @@ extension TitleDetailView {
                 .padding(.vertical, 2)
             }
             .scrollClipDisabled()
+            .animation(.smooth, value: season)
         } else {
             Text(season == 0 ? "Specials" : "Season \(season)").font(.title3.bold())
                 .contextMenu { seasonMenuItems(season) }
@@ -275,29 +305,51 @@ extension TitleDetailView {
         return min(1, position / Double(runtime * 60))
     }
 
-    func loadEpisodes() async {
-        if detail?.seasons.isEmpty ?? true {
-            episodes = addonEpisodes.filter { $0.season == season }
-            scrollToNextUp()
-            return
-        }
-        guard let id = item.tmdbID else { return }
-        // Episodes already shown stay while they are checked again.
-        loadingEpisodes = episodes.first?.season != season
-        defer { loadingEpisodes = false }
-        episodes = (try? await model.tmdb.season(tmdbID: id, number: season)) ?? []
-        scrollToNextUp()
+    func episodeKey(for number: Int) -> SeasonEpisodeKey? {
+        guard detail?.seasons.isEmpty == false, let id = item.tmdbID else { return nil }
+        return SeasonEpisodeKey(tmdbID: id, season: number)
     }
 
-    /// Brings the next episode to watch to the front of the rail when its season is shown;
-    /// any other season starts at its first episode.
-    func scrollToNextUp() {
-        var target = episodes.first?.id
-        if let next = nextUp, next.season == season,
-           let episode = episodes.first(where: { $0.number == next.episode }) {
-            target = episode.id
+    var episodes: [Episode] { episodes(for: season) }
+
+    private func episodes(for number: Int) -> [Episode] {
+        if let key = episodeKey(for: number) { return seasonEpisodes[key] ?? [] }
+        return addonEpisodes.filter { $0.season == number }
+    }
+
+    func selectEpisodeSeason(_ number: Int) {
+        guard number != season else { return }
+        failedEpisodeRequest = nil
+        episodeScroll = scrollTarget(for: number)
+        season = number
+    }
+
+    private func loadEpisodes(_ request: SeasonRailRequest) async {
+        guard !Task.isCancelled, season == request.season, episodeKey(for: season) == request.key else { return }
+        if let key = request.key, seasonEpisodes[key] == nil {
+            do {
+                let found = try await model.tmdb.season(tmdbID: key.tmdbID, number: key.season)
+                // Cancellation is cooperative; a canceled request may still return valid data.
+                guard !Task.isCancelled, season == key.season, episodeKey(for: season) == key else { return }
+                seasonEpisodes[key] = found
+                failedEpisodeRequest = nil
+            } catch {
+                guard !Task.isCancelled, season == key.season, episodeKey(for: season) == key else { return }
+                failedEpisodeRequest = key
+                return
+            }
         }
-        episodeScroll = target
+        episodeScroll = scrollTarget(for: request.season)
+    }
+
+    /// The next episode leads its season's rail; other seasons start at their first episode.
+    private func scrollTarget(for number: Int) -> String? {
+        let list = episodes(for: number)
+        if let next = nextUp, next.season == number,
+           let episode = list.first(where: { $0.number == next.episode }) {
+            return episode.id
+        }
+        return list.first?.id
     }
 }
 
