@@ -9,7 +9,7 @@ extension TitleDetailView {
     var headerHeight: CGFloat {
         let fallback: CGFloat = isCompact ? 560 : 600
         guard viewportHeight > 0 else { return fallback }
-        if arriving { return HeroPage.height(forViewport: viewportHeight) }
+        if arriving { return HeroPage.height(forViewport: headerViewport.height) }
         return max(isCompact ? 480 : 460, (viewportHeight * (isCompact ? 0.72 : 0.8)).rounded())
     }
 
@@ -17,10 +17,22 @@ extension TitleDetailView {
     /// facts, synopsis and buttons. The art runs on under the next section, which draws on top.
     /// On the iPhone the title card is centred under the art, as in the TV app there and in the
     /// Home spotlight it arrives from; wider windows keep it in the lower left.
-    var centersHeader: Bool { isCompact }
+    var centersHeader: Bool {
+        #if os(iOS)
+        isCompact && detailVerticalSize != .compact
+        #else
+        isCompact
+        #endif
+    }
 
     var header: some View {
-        let scale = HeroScale.factor(for: CGSize(width: viewportWidth, height: viewportHeight))
+        let viewport = headerViewport
+        let scale = HeroScale.factor(for: CGSize(width: viewport.width, height: arriving ? headerHeight / 0.8 : viewport.height))
+        #if os(iOS)
+        let leading = detailVerticalSize == .compact ? CGFloat(72) : Theme.gutter + (centersHeader ? 0 : 12)
+        #else
+        let leading = Theme.gutter + (isCompact ? 0 : 12)
+        #endif
         let centered = centersHeader
         return ZStack(alignment: .bottomLeading) {
             HeroArt(url: item.backdropURL ?? item.posterURL)
@@ -69,7 +81,7 @@ extension TitleDetailView {
             }
             .heroScaled(scale)
             .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
-            .padding(.leading, Theme.gutter + (isCompact ? 0 : 12))
+            .padding(.leading, leading)
             .padding(.trailing, Theme.gutter)
             .padding(.bottom, (arriving ? 56 : 36) + headerOverlap)
         }

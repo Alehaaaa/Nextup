@@ -22,7 +22,7 @@ struct HomeView: View {
     @Environment(\.pageDepth) private var pageDepth
     @Environment(\.openInPlace) private var openInPlace
     #if os(iOS)
-    @Environment(\.openArtworkTitle) private var openArtworkTitle
+    @Environment(\.openSpotlightTitle) private var openSpotlightTitle
     #endif
 
     var body: some View {
@@ -107,29 +107,33 @@ struct HomeView: View {
         }
     }
 
-    private func openDetails(_ item: MediaItem, source: TitleArtworkSource?) {
-        #if os(iOS)
-        // The system owns both directions; the route carries the metadata already on screen.
+    private func openDetails(_ item: MediaItem) {
+        guard !openingHero else { return }
         let handoff = heroInfo[item.id]?.detail.map {
             HeroHandoff(item: item, detail: $0, viewport: viewport, ready: stage.ready[item.id])
         }
-        openArtworkTitle(ArtworkTitleRoute(item: item, source: source, handoff: handoff))
+        #if os(iOS)
+        // Spotlight art already fills the screen. Match its first frame instead of
+        // asking NavigationStack to zoom the entire destination out of that backdrop.
+        let inPlace = !reduceMotion && handoff?.hasMeasuredViewport == true
+        if inPlace { prepareSpotlightDeparture() }
+        openSpotlightTitle(SpotlightTitleRoute(item: item, handoff: handoff, inPlace: inPlace))
         #else
-        // Keep the Mac's existing in-place handoff.
-        guard !openingHero else { return }
-        guard let detail = heroInfo[item.id]?.detail else {
-            openInPlace(item)
-            return
+        if let handoff {
+            model.heroHandoff = handoff
+            prepareSpotlightDeparture()
         }
-        model.heroHandoff = HeroHandoff(item: item, detail: detail, viewport: viewport, ready: stage.ready[item.id])
+        openInPlace(item)
+        #endif
+    }
+
+    private func prepareSpotlightDeparture() {
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {
             openingHero = true
             stage.returning = true
         }
-        openInPlace(item)
-        #endif
     }
 
     /// Looks up what the page adds to the title in view, so it is all there on the click.
@@ -232,6 +236,8 @@ struct HeroHandoff {
     var viewport: CGSize
     var ready: Ready?
 
+    var hasMeasuredViewport: Bool { viewport.width > 0 && viewport.height > 0 }
+
     /// Looked up while the title was in view.
     struct Ready {
         var ratings: [Rating] = []
@@ -252,7 +258,7 @@ private struct HeroCarousel: View {
     let width: CGFloat
     let opening: Bool
     let stage: HeroStage
-    let open: (MediaItem, TitleArtworkSource?) -> Void
+    let open: (MediaItem) -> Void
     let shown: (MediaItem) async -> Void
     @Environment(AppModel.self) private var model
     /// Counts on past the last title and back before the first, so the titles go round for ever.
@@ -322,11 +328,8 @@ private struct HeroCarousel: View {
 
     private func heroPage(_ number: Int) -> some View {
         let item = items[position(number)]
-        let source = item.backdropURL.map {
-            TitleArtworkSource(placement: "spotlight:\(number)", titleID: item.id, artwork: $0)
-        }
         return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), height: height, width: width,
-                        stage: stage, artworkSource: source) { open(item, source) }
+                        stage: stage) { open(item) }
     }
 
     @ViewBuilder
@@ -363,7 +366,6 @@ struct HeroPage: View {
     let height: CGFloat
     let width: CGFloat
     let stage: HeroStage
-    let artworkSource: TitleArtworkSource?
     let open: () -> Void
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.isCompactWidth) private var isCompact
@@ -405,7 +407,6 @@ struct HeroPage: View {
                 .clipped()
                 #if os(iOS)
                 .backgroundExtensionEffect()
-                .titleArtworkSource(artworkSource)
                 #endif
             // Darken the left, where the title card sits, then fade into the page below (on top,
             // so the bottom edge matches the page exactly).

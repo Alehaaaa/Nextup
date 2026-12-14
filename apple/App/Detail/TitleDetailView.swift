@@ -29,6 +29,7 @@ struct TitleDetailView: View {
     @State var downloadMessage: String?
     @Environment(\.play) var play
     @Environment(\.isCompactWidth) var isCompact
+    @Environment(\.verticalSizeClass) var detailVerticalSize
     @State var error: String?
     @State var overviewExpanded = false
     @State var collection: CollectionDetail?
@@ -45,6 +46,12 @@ struct TitleDetailView: View {
 
     /// Opened from the spotlight and still drawn like it; the rest of the page comes in from here.
     @State var arriving = false
+    /// The source viewport stays authoritative until the hero switches to detail layout.
+    private var handoffViewport: CGSize?
+    var headerViewport: CGSize {
+        if arriving, let handoffViewport { return handoffViewport }
+        return CGSize(width: viewportWidth, height: viewportHeight)
+    }
     /// Keep the art we zoomed from unless details supply a sharper version of the same image.
     @State private var arrivedWith: URL?
 
@@ -68,6 +75,7 @@ struct TitleDetailView: View {
         _viewportHeight = State(initialValue: handoff.viewport.height)
         _viewportWidth = State(initialValue: handoff.viewport.width)
         _arriving = State(initialValue: animateHandoff)
+        handoffViewport = handoff.hasMeasuredViewport ? handoff.viewport : nil
         if let ready = handoff.ready {
             _ratings = State(initialValue: ready.ratings)
             if focusedEpisode == nil { _season = State(initialValue: ready.season) }

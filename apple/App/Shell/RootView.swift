@@ -178,13 +178,16 @@ struct SectionStack: View {
             }
             #if os(iOS)
             .navigationDestination(for: ArtworkTitleRoute.self) { route in
-                let page = TitleDetailView(item: route.item, handoff: route.handoff,
-                                           animateHandoff: false, matchedArtwork: route.source?.artwork)
+                let page = TitleDetailView(item: route.item, matchedArtwork: route.source?.artwork)
                 if let source = route.source, !reduceMotion {
                     page.navigationTransition(.zoom(sourceID: source, in: titleArtworkNamespace))
                 } else {
                     page
                 }
+            }
+            .navigationDestination(for: SpotlightTitleRoute.self) { route in
+                TitleDetailView(item: route.item, handoff: route.handoff,
+                                animateHandoff: route.inPlace && !reduceMotion, matchedArtwork: route.item.backdropURL)
             }
             #endif
             .navigationDestination(for: EpisodeTitleRoute.self) { route in
@@ -202,7 +205,15 @@ struct SectionStack: View {
         .environment(\.pageDepth, path.count)
         #if os(iOS)
         .environment(\.titleArtworkNamespace, reduceMotion ? nil : titleArtworkNamespace)
-        .environment(\.openArtworkTitle) { path.append($0) }
+        .environment(\.openSpotlightTitle) { route in
+            guard route.inPlace, !reduceMotion else {
+                path.append(route)
+                return
+            }
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { path.append(route) }
+        }
         #endif
         .environment(\.openInPlace) { item in
             var still = Transaction()
@@ -219,7 +230,7 @@ extension EnvironmentValues {
     @Entry var openInPlace: (MediaItem) -> Void = { _ in }
     #if os(iOS)
     @Entry var titleArtworkNamespace: Namespace.ID? = nil
-    @Entry var openArtworkTitle: (ArtworkTitleRoute) -> Void = { _ in }
+    @Entry var openSpotlightTitle: (SpotlightTitleRoute) -> Void = { _ in }
     #endif
 }
 
@@ -235,15 +246,21 @@ struct TitleArtworkSource: Hashable {
 struct ArtworkTitleRoute: Hashable {
     let item: MediaItem
     let source: TitleArtworkSource?
-    var handoff: HeroHandoff? = nil
+}
+
+/// A separate route keeps Spotlight's preloaded frame out of the card zoom path.
+struct SpotlightTitleRoute: Hashable {
+    let item: MediaItem
+    let handoff: HeroHandoff?
+    let inPlace: Bool
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.item == rhs.item && lhs.source == rhs.source
+        lhs.item == rhs.item && lhs.inPlace == rhs.inPlace
     }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(item)
-        hasher.combine(source)
+        hasher.combine(inPlace)
     }
 }
 #endif
