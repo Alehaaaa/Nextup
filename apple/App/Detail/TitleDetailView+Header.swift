@@ -15,9 +15,9 @@ extension TitleDetailView {
 
     /// The TV app's product page: full-bleed art, and in the lower left the title card with its
     /// facts, synopsis and buttons. The art runs on under the next section, which draws on top.
-    /// On the iPhone the title card is centred under the art, as in the TV app there; the
-    /// spotlight hand-off and wider windows keep it in the lower left.
-    var centersHeader: Bool { isCompact && !arriving }
+    /// On the iPhone the title card is centred under the art, as in the TV app there and in the
+    /// Home spotlight it arrives from; wider windows keep it in the lower left.
+    var centersHeader: Bool { isCompact }
 
     var header: some View {
         let scale = HeroScale.factor(for: CGSize(width: viewportWidth, height: viewportHeight))
@@ -69,7 +69,7 @@ extension TitleDetailView {
             }
             .heroScaled(scale)
             .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
-            .padding(.leading, Theme.gutter + (isCompact && !arriving ? 0 : 12))
+            .padding(.leading, Theme.gutter + (isCompact ? 0 : 12))
             .padding(.trailing, Theme.gutter)
             .padding(.bottom, (arriving ? 56 : 36) + headerOverlap)
         }

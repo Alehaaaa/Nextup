@@ -339,6 +339,7 @@ struct HeroPage: View {
     let stage: HeroStage
     let open: () -> Void
     @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.isCompactWidth) private var isCompact
     @State private var sourceTarget: SourceTarget?
     @State private var pendingPlayback: PlaybackRequest?
     @State private var startingPlay = false
@@ -364,8 +365,12 @@ struct HeroPage: View {
         return max(460, (viewport * 0.8).rounded())
     }
 
+    /// On an upright iPhone the title card is centred under the art, as on the title's page.
+    private var centered: Bool { isCompact && verticalSize != .compact }
+
     var body: some View {
         let scale = HeroScale.factor(for: CGSize(width: width, height: height / 0.8))
+        let centered = centered
         ZStack(alignment: .bottomLeading) {
             HeroArt(url: item.backdropURL)
                 .frame(maxWidth: .infinity)
@@ -389,8 +394,8 @@ struct HeroPage: View {
                 Color.clear.frame(height: Self.overlap).allowsHitTesting(false)
             }
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 10 * scale) {
-                HeroLogo(url: info.logoURL, title: item.title)
+            VStack(alignment: centered ? .center : .leading, spacing: 10 * scale) {
+                HeroLogo(url: info.logoURL, title: item.title, centered: centered)
                 HeroFacts(item: item, info: info)
                 // Where the page has its ratings.
                 if stage.returning { Color.clear.frame(width: 1, height: 19 * scale) }
@@ -399,8 +404,9 @@ struct HeroPage: View {
                         .heroFont(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
+                        .multilineTextAlignment(centered ? .center : .leading)
                         .fixedSize(horizontal: false, vertical: true)
-                        .heroFrame(maxWidth: 560, alignment: .leading)
+                        .heroFrame(maxWidth: 560, alignment: centered ? .center : .leading)
                 }
                 GlassEffectContainer(spacing: 10 * scale) {
                     HStack(spacing: 10 * scale) {
@@ -432,8 +438,9 @@ struct HeroPage: View {
                 .padding(.top, 6 * scale)
             }
             .heroScaled(scale)
+            .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
             // The page runs under the notch in landscape; keep the text clear of it.
-            .padding(.leading, verticalSize == .compact ? 72 : Theme.gutter + 12)
+            .padding(.leading, verticalSize == .compact ? 72 : Theme.gutter + (centered ? 0 : 12))
             .padding(.trailing, Theme.gutter)
             .padding(.bottom, (stage.returning ? 36 : 56) + Self.overlap)
         }
