@@ -5,6 +5,40 @@ final class TraktHistoryTests: XCTestCase {
     private let show = MediaItem(kind: .series, tmdbID: 1399, imdbID: "tt0944947", title: "Game of Thrones")
     private let movie = MediaItem(kind: .movie, tmdbID: 70160, imdbID: "tt1392170", title: "The Hunger Games")
 
+    func testRemainingCountsOnlyAiredRegularEpisodes() throws {
+        let coverage = try XCTUnwrap(SeriesWatchCoverage(seasonCounts: [0: 20, 1: 3, 2: 7, 3: 5],
+                                                        lastAiredSeason: 2, lastAiredEpisode: 2,
+                                                        hasEnded: false))
+        XCTAssertEqual(coverage.state(watched: ["1:1", "1:3", "2:2", "0:2", "2:7", "3:1"]), .remaining(2))
+        XCTAssertNil(coverage.state(watched: ["0:2", "2:4", "3:1"]))
+        XCTAssertNil(coverage.state(watched: ["1:1", "1:2", "1:3", "2:1", "2:2"]))
+    }
+
+    func testSeriesFinishesOnlyWithCompleteAiredCoverage() throws {
+        let done: Set<String> = ["1:1", "1:2", "2:1"]
+        let ended = try XCTUnwrap(SeriesWatchCoverage(seasonCounts: [1: 2, 2: 1],
+                                                      lastAiredSeason: 2, lastAiredEpisode: 1,
+                                                      hasEnded: true))
+        XCTAssertEqual(ended.state(watched: done), .finished)
+        XCTAssertEqual(ended.state(watched: ["1:1", "2:1"]), .remaining(1))
+        let pending = try XCTUnwrap(SeriesWatchCoverage(seasonCounts: [1: 2, 2: 3],
+                                                        lastAiredSeason: 2, lastAiredEpisode: 1,
+                                                        hasEnded: true))
+        XCTAssertNil(pending.state(watched: done))
+        XCTAssertNil(SeriesWatchCoverage(seasonCounts: [2: 1], lastAiredSeason: 2, lastAiredEpisode: 1, hasEnded: true))
+        XCTAssertNil(SeriesWatchCoverage(seasonCounts: [1: 1], lastAiredSeason: 1, lastAiredEpisode: 2, hasEnded: false))
+    }
+
+    func testSeriesCardHistoryIndexDeduplicatesAndTracksUnwatch() {
+        var history = WatchedHistory()
+        history.trakt.shows = [.init(item: show, episodes: ["1:1", "1:2"], lastWatchedAt: nil)]
+        history.local.shows = [.init(item: show, episodes: ["1:2", "2:1"], lastWatchedAt: nil)]
+        let keys = WatchedHistory.keys(show)
+        for key in keys { XCTAssertEqual(history.watchedSeriesIndex()[key], ["1:1", "1:2", "2:1"]) }
+        history.set(false, item: show, episodes: [(1, 2)], alsoTrakt: true)
+        for key in keys { XCTAssertEqual(history.watchedSeriesIndex()[key], ["1:1", "2:1"]) }
+    }
+
     func testMatchesByEitherID() {
         var history = WatchedHistory()
         history.trakt.movies = [.init(item: movie, lastWatchedAt: nil)]

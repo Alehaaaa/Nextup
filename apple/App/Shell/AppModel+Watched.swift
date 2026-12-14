@@ -7,6 +7,44 @@ extension AppModel {
         item.kind == .movie && watchedHistory.isMovieWatched(item)
     }
 
+    func watchedCardEpisodes(for item: MediaItem) -> Set<String> {
+        guard item.kind == .series else { return [] }
+        return WatchedHistory.keys(item).reduce(into: Set<String>()) { matches, key in
+            if let episodes = watchedSeriesByID[key] { matches.formUnion(episodes) }
+        }
+    }
+
+    /// All card surfaces coalesce a show's requests. Only shows in the user's history
+    /// qualify, and at most three metadata lookups may hit the provider at once.
+    func loadSeriesCardCoverage(_ id: Int) async {
+        guard hasTMDB else { return }
+        while !Task.isCancelled {
+            if let cached = seriesCardCoverage[id],
+               Date().timeIntervalSince(cached.at) < (cached.value == nil ? 120 : 1800) { return }
+            if let existing = seriesCoverageRequests[id] { await existing.value; return }
+            if seriesCoverageRequests.count >= 3, let running = seriesCoverageRequests.values.first {
+                await running.value
+                continue
+            }
+            let client = tmdb
+            let request = Task { [weak self] in
+                let value = try? await client.seriesWatchCoverage(tmdbID: id)
+                guard let self else { return }
+                if seriesCardCoverage.count >= 120, seriesCardCoverage[id] == nil,
+                   let oldest = seriesCardCoverage.indices.min(by: {
+                       self.seriesCardCoverage[$0].value.at < self.seriesCardCoverage[$1].value.at
+                   }) {
+                    seriesCardCoverage.remove(at: oldest)
+                }
+                seriesCardCoverage[id] = (Date(), value)
+                seriesCoverageRequests[id] = nil
+            }
+            seriesCoverageRequests[id] = request
+            await request.value
+            return
+        }
+    }
+
     /// Downloads Trakt's watched history again when it changed on any Trakt app. Checks at most
     /// once a minute unless forced; signed out, Trakt's copy is dropped.
     func refreshWatchedHistory(force: Bool = false) async {

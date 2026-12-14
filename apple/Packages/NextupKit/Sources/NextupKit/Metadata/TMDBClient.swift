@@ -102,6 +102,37 @@ public struct TMDBClient: Sendable {
 
     // MARK: Detail
 
+    /// Lightweight main-series metadata, without the credits, art or recommendations payload.
+    public func seriesWatchCoverage(tmdbID: Int) async throws -> SeriesWatchCoverage? {
+        let raw: SeriesCoverageResponse = try await get("/tv/\(tmdbID)", [:], cacheFor: 30 * 60)
+        guard let last = raw.last_episode_to_air,
+              let season = last.season_number, let episode = last.episode_number,
+              let date = last.air_date.flatMap({ Self.dateFormatter.date(from: $0) }),
+              date <= Date() else { return nil }
+        var counts: [Int: Int] = [:]
+        for entry in raw.seasons ?? [] where entry.season_number > 0 {
+            guard let count = entry.episode_count else { continue }
+            counts[entry.season_number] = count
+        }
+        return SeriesWatchCoverage(seasonCounts: counts, lastAiredSeason: season, lastAiredEpisode: episode,
+                                   hasEnded: raw.status == "Ended" || raw.status == "Canceled")
+    }
+
+    private struct SeriesCoverageResponse: Decodable {
+        struct Season: Decodable {
+            let season_number: Int
+            let episode_count: Int?
+        }
+        struct LastEpisode: Decodable {
+            let season_number: Int?
+            let episode_number: Int?
+            let air_date: String?
+        }
+        let status: String?
+        let seasons: [Season]?
+        let last_episode_to_air: LastEpisode?
+    }
+
     public func detail(kind: MediaKind, tmdbID: Int) async throws -> MediaDetail {
         let raw: Detail = try await get(
             "/\(kind.tmdbPath)/\(tmdbID)",

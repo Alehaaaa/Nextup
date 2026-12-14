@@ -86,6 +86,17 @@ public struct WatchedHistory: Codable, Sendable, Equatable {
         Set(shows(matching: item).flatMap(\.episodes))
     }
 
+    /// Indexed once when history changes, not scanned for each lazy grid tile.
+    public func watchedSeriesIndex() -> [String: Set<String>] {
+        var index: [String: Set<String>] = [:]
+        for show in trakt.shows + local.shows where !show.episodes.isEmpty {
+            for key in Self.keys(show.item) {
+                index[key, default: []].formUnion(show.episodes)
+            }
+        }
+        return index
+    }
+
     public func isEpisodeWatched(_ item: MediaItem, season: Int, episode: Int) -> Bool {
         watchedEpisodes(of: item).contains(Self.episodeKey(season: season, episode: episode))
     }
@@ -192,5 +203,45 @@ public final class WatchedHistoryStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         cached = value
         if let data = try? JSONEncoder().encode(value) { try? data.write(to: url, options: .atomic) }
+    }
+}
+
+/// Aired regular episodes, bounded by the provider's last aired episode rather than the
+/// announced season size. With incomplete coverage the caller keeps ordinary tile metadata.
+public struct SeriesWatchCoverage: Sendable, Equatable {
+    public enum State: Sendable, Equatable {
+        case remaining(Int)
+        case finished
+    }
+
+    private let counts: [Int: Int]
+    private let hasEnded: Bool
+
+    public init?(seasonCounts: [Int: Int], lastAiredSeason: Int, lastAiredEpisode: Int, hasEnded: Bool) {
+        guard (1...200).contains(lastAiredSeason), (1...10_000).contains(lastAiredEpisode),
+              let latestSize = seasonCounts[lastAiredSeason], (lastAiredEpisode...10_000).contains(latestSize) else { return nil }
+        var counts = [lastAiredSeason: lastAiredEpisode]
+        for season in 1..<lastAiredSeason {
+            guard let count = seasonCounts[season], (1...10_000).contains(count) else { return nil }
+            counts[season] = count
+        }
+        self.counts = counts
+        // An ended status alone doesn't prove that all announced regular episodes have aired.
+        self.hasEnded = hasEnded && lastAiredEpisode == latestSize
+            && !seasonCounts.contains { $0.key > lastAiredSeason && $0.value > 0 }
+    }
+
+    public func state(watched: Set<String>) -> State? {
+        let seen = watched.reduce(0) { total, key in
+            let numbers = key.split(separator: ":", omittingEmptySubsequences: false)
+            guard numbers.count == 2, let season = Int(numbers[0]), let episode = Int(numbers[1]),
+                  let count = counts[season], (1...count).contains(episode),
+                  key == WatchedHistory.episodeKey(season: season, episode: episode) else { return total }
+            return total + 1
+        }
+        guard seen > 0 else { return nil }
+        let remaining = counts.values.reduce(0, +) - seen
+        if remaining > 0 { return .remaining(remaining) }
+        return hasEnded ? .finished : nil
     }
 }

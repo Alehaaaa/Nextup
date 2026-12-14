@@ -40,6 +40,60 @@ private struct CardShape: ViewModifier {
     }
 }
 
+/// Shares the same watched treatment across artwork sizes. Completion darkens the
+/// image only; subtitles, download overlays and playback progress stay legible.
+private struct CardWatchState {
+    var dimmed = false
+    var remaining: Int? = nil
+    var coverageID: Int? = nil
+    var finishedSeries = false
+
+    @MainActor
+    init(item: MediaItem, model: AppModel?, titleLevel: Bool) {
+        guard titleLevel, let model else { return }
+        if item.kind == .movie {
+            dimmed = model.isMovieWatched(item)
+            return
+        }
+        guard let id = item.tmdbID else { return }
+        let seen = model.watchedCardEpisodes(for: item)
+        guard !seen.isEmpty else { return }
+        coverageID = id
+        switch model.seriesCardCoverage[id]?.value?.state(watched: seen) {
+        case .remaining(let count): remaining = count
+        case .finished:
+            dimmed = true
+            finishedSeries = true
+        case nil: break
+        }
+    }
+
+    var subtitle: LocalizedStringKey? {
+        guard let remaining else { return nil }
+        return remaining == 1 ? "1 episode left" : "\(remaining) episodes left"
+    }
+
+    func accessibilityState(subtitleVisible: Bool) -> Text {
+        if dimmed { return finishedSeries ? Text("Finished series") : Text("Watched") }
+        if !subtitleVisible, let subtitle { return Text(subtitle) }
+        return Text(verbatim: "")
+    }
+}
+
+private extension View {
+    func watchedArtwork(_ state: CardWatchState) -> some View {
+        overlay {
+            if state.dimmed { Color.black.opacity(0.29).allowsHitTesting(false).accessibilityHidden(true) }
+        }
+    }
+
+    func seriesCardCoverage(_ state: CardWatchState, model: AppModel?) -> some View {
+        task(id: state.coverageID) {
+            if let id = state.coverageID { await model?.loadSeriesCardCoverage(id) }
+        }
+    }
+}
+
 /// Portrait poster with the title under it.
 struct PosterCard: View {
     @Environment(AppModel.self) private var model: AppModel?
@@ -54,27 +108,34 @@ struct PosterCard: View {
 
     var body: some View {
         let width = self.width ?? Theme.railPosterWidth
+        let watch = CardWatchState(item: item, model: model, titleLevel: (progress ?? 0) <= 0)
         return VStack(alignment: .leading, spacing: 8) {
             ArtworkImage(url: item.posterURL)
                 .frame(width: width, height: width / Theme.posterAspect)
+                .watchedArtwork(watch)
                 .overlay(alignment: .bottom) {
                     if let progress, progress > 0 { CardProgressBar(value: progress) }
                 }
                 .overlay {
                     if let downloadFraction { DownloadSweep(fraction: downloadFraction, status: downloadStatus) }
                 }
-                .overlay(alignment: .topTrailing) { WatchedBadge(watched: model?.isMovieWatched(item) ?? false) }
                 .modifier(CardShape())
             if showsTitle {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).font(.subheadline).lineLimit(1)
-                    if let caption, !caption.isEmpty { Text(caption).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                    if let subtitle = watch.subtitle {
+                        Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    } else if let caption, !caption.isEmpty {
+                        Text(caption).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
             }
         }
         .frame(width: width)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityValue(watch.accessibilityState(subtitleVisible: showsTitle))
+        .seriesCardCoverage(watch, model: model)
     }
 }
 
@@ -94,6 +155,8 @@ struct WideCard: View {
     var body: some View {
         let width = self.width ?? Theme.railWideWidth
         let started = (progress ?? 0) > 0
+        // Episode-specific cards keep their release, resume or next-episode caption.
+        let watch = CardWatchState(item: item, model: model, titleLevel: !started && episodeArtwork == nil)
         // The TV app's card: the art alone, with a thin white bar along its foot once started,
         // and the title and time left underneath.
         return VStack(alignment: .leading, spacing: 6) {
@@ -105,6 +168,7 @@ struct WideCard: View {
                 }
             }
                 .frame(width: width, height: width / Theme.wideAspect)
+                .watchedArtwork(watch)
                 .overlay {
                     if started {
                         LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .init(x: 0.5, y: 0.65), endPoint: .bottom)
@@ -115,13 +179,14 @@ struct WideCard: View {
                         CardProgressBar(value: progress)
                     }
                 }
-                .overlay(alignment: .topTrailing) { WatchedBadge(watched: model?.isMovieWatched(item) ?? false) }
                 .modifier(CardShape())
                 .titleArtworkSource(artworkSource)
             if showsTitle {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    if let caption, !caption.isEmpty {
+                    if let subtitle = watch.subtitle {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    } else if let caption, !caption.isEmpty {
                         Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -131,22 +196,8 @@ struct WideCard: View {
         .frame(width: width, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// A system checkmark in the corner of a watched movie's artwork.
-struct WatchedBadge: View {
-    let watched: Bool
-
-    var body: some View {
-        if watched {
-            Image(systemName: "checkmark.circle.fill")
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, .black.opacity(0.5))
-                .font(.title3)
-                .padding(8)
-                .accessibilityLabel("Watched")
-        }
+        .accessibilityValue(watch.accessibilityState(subtitleVisible: showsTitle))
+        .seriesCardCoverage(watch, model: model)
     }
 }
 
@@ -159,17 +210,21 @@ struct FeatureCard: View {
 
     var body: some View {
         let width = Theme.railWideWidth * 1.35
+        let watch = CardWatchState(item: item, model: model, titleLevel: true)
         return VStack(alignment: .leading, spacing: 8) {
             ArtworkImage(url: item.backdropURL ?? item.posterURL)
                 .frame(width: width, height: width / Theme.wideAspect)
-                .overlay(alignment: .topTrailing) { WatchedBadge(watched: model?.isMovieWatched(item) ?? false) }
+                .watchedArtwork(watch)
                 .modifier(CardShape())
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(item.title).font(.headline).lineLimit(1)
-                    if let caption, !caption.isEmpty {
+                    if watch.subtitle == nil, let caption, !caption.isEmpty {
                         Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
+                }
+                if let subtitle = watch.subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if !item.overview.isEmpty {
                     Text(item.overview).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
@@ -180,16 +235,20 @@ struct FeatureCard: View {
         .frame(width: width, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityValue(watch.accessibilityState(subtitleVisible: true))
+        .seriesCardCoverage(watch, model: model)
     }
 }
 
 /// Ranked poster for Top 10 rows: a large outlined number tucked behind the poster.
 struct Top10Card: View {
+    @Environment(AppModel.self) private var model: AppModel?
     let item: MediaItem
     let rank: Int
 
     var body: some View {
         let width = Theme.railPosterWidth
+        let watch = CardWatchState(item: item, model: model, titleLevel: true)
         return HStack(alignment: .bottom, spacing: -width * 0.18) {
             Text("\(rank)")
                 .font(.system(size: width * 0.95, weight: .heavy, design: .rounded))
@@ -197,10 +256,13 @@ struct Top10Card: View {
                 .offset(y: width * 0.12)
             ArtworkImage(url: item.posterURL)
                 .frame(width: width, height: width / Theme.posterAspect)
+                .watchedArtwork(watch)
                 .modifier(CardShape())
         }
         .contentShape(Rectangle())
         .accessibilityLabel("Number \(rank), \(item.title)")
+        .accessibilityValue(watch.accessibilityState(subtitleVisible: false))
+        .seriesCardCoverage(watch, model: model)
     }
 }
 

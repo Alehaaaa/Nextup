@@ -20,7 +20,15 @@ final class AppModel {
     /// Popular public Trakt lists, for Discover.
     var traktPopularLists: [TraktList] = []
     /// Everything watched: Trakt's full history plus this device's. Saved to a file on change.
-    var watchedHistory: WatchedHistory { didSet { historyStore.update { [watchedHistory] in $0 = watchedHistory } } }
+    var watchedHistory: WatchedHistory {
+        didSet {
+            watchedSeriesByID = watchedHistory.watchedSeriesIndex()
+            historyStore.update { [watchedHistory] in $0 = watchedHistory }
+        }
+    }
+    private(set) var watchedSeriesByID: [String: Set<String>]
+    var seriesCardCoverage: [Int: (at: Date, value: SeriesWatchCoverage?)] = [:]
+    @ObservationIgnored var seriesCoverageRequests: [Int: Task<Void, Never>] = [:]
     let historyStore = WatchedHistoryStore()
     /// When Trakt's activity was last checked, so foregrounding the app often doesn't refetch.
     @ObservationIgnored var historyCheckedAt: Date?
@@ -100,7 +108,9 @@ final class AppModel {
         self.simkl = SimklClient(secrets: secrets)
         self.mdblist = MDBListClient(secrets: secrets)
         self.downloads = DownloadManager(defaults: defaults)
-        self.watchedHistory = WatchedHistoryStore().history
+        let history = WatchedHistoryStore().history
+        self.watchedHistory = history
+        self.watchedSeriesByID = history.watchedSeriesIndex()
         self.addons = defaults.load([InstalledAddon].self, key: Keys.addons) ?? []
         self.favorites = defaults.load([MediaItem].self, key: Keys.favorites) ?? []
         self.watchlist = defaults.load([MediaItem].self, key: Keys.watchlist) ?? []
