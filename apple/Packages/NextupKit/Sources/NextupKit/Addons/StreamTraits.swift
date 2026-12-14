@@ -20,9 +20,9 @@ public struct StreamTraits: Hashable, Sendable {
     public var cache: Cache = .unknown
     /// Flags found in the text (🇬🇧, 🇪🇸…) or language words ("Multi", "Dual Audio").
     public var languages: [String] = []
-    /// Explicit Portuguese audio/subtitle labels. A flag by itself is not a track claim.
-    public var hasPortugueseAudio = false
-    public var hasPortugueseSubtitles = false
+    /// Language tags explicitly identified by the addon as audio or subtitle hints.
+    public var audioLanguages: [String] = []
+    public var subtitleLanguages: [String] = []
     /// Release group, when the filename ends with "-GROUP".
     public var group: String?
 
@@ -94,10 +94,11 @@ public struct StreamTraits: Hashable, Sendable {
         }
         if has(#"\bmulti\b"#) { found.append("Multi") }
         if has(#"dual[ ._-]?audio"#) { found.append("Dual Audio") }
-        let portuguese = Self.portugueseTrackHints(in: text)
-        hasPortugueseAudio = portuguese.audio
-        hasPortugueseSubtitles = portuguese.subtitles
-        if hasPortugueseAudio || hasPortugueseSubtitles {
+        let tracks = SourceTrackLanguages.parse(text)
+        audioLanguages = tracks.audio
+        subtitleLanguages = tracks.subtitles
+        // These flags are redundant only when the source explicitly labeled Portuguese.
+        if (audioLanguages + subtitleLanguages).contains(where: { $0 == "pt" || $0.hasPrefix("pt-") }) {
             found.removeAll { $0 == "🇧🇷" || $0 == "🇵🇹" }
         }
         languages = found
@@ -119,22 +120,6 @@ public struct StreamTraits: Hashable, Sendable {
         return out
     }
 
-    static func portugueseTrackHints(in text: String) -> (audio: Bool, subtitles: Bool) {
-        let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "pt_BR"))
-        func has(_ pattern: String) -> Bool { folded.range(of: pattern, options: .regularExpression) != nil }
-
-        // Dublado/dublagem and legendado are Portuguese labels used even when the flag is missing.
-        let language = #"(?:\b(?:portugu[eê]s(?:e)?|pt[ ._-]?(?:br|pt))\b|🇧🇷|🇵🇹)"#
-        let audioWord = #"\b(?:audio|dub(?:bed)?)\b"#
-        let subsWord = #"\b(?:subs?|subtitles?|legendas?)\b"#
-        let gap = #"[ ._:/()\[\]-]{0,8}"#
-        let audio = has(#"\b(?:dublad[oa]s?|dublagem)\b"#)
-            || has(language + gap + audioWord) || has(audioWord + gap + language)
-        let subs = has(#"\blegendad[oa]s?\b"#)
-            || has(language + gap + subsWord) || has(subsWord + gap + language)
-        return (audio, subs)
-    }
-
     static func firstInt(after markers: [String], in text: String) -> Int? {
         for marker in markers {
             guard let range = text.range(of: marker, options: .caseInsensitive) else { continue }
@@ -142,6 +127,118 @@ public struct StreamTraits: Hashable, Sendable {
             if let value = Int(digits) { return value }
         }
         return nil
+    }
+}
+
+/// Interprets addon labels, not the actual embedded media tracks. Unqualified flags
+/// and "Dual Audio"/"Multi" never imply a known language for either track type.
+private enum SourceTrackLanguages {
+    private static let english = Locale(identifier: "en_US_POSIX")
+    private static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: english)
+    }
+
+    private static let aliases: [String: String] = {
+        var names: [String: String] = [:]
+        for language in Locale.LanguageCode.isoLanguageCodes {
+            let code = language.identifier.lowercased()
+            guard code.count == 2 else { continue }
+            names[code] = code
+            for locale in [english, Locale(identifier: code)] {
+                if let name = locale.localizedString(forLanguageCode: code) {
+                    names[fold(name)] = code
+                }
+            }
+        }
+        names.merge([
+            "eng": "en", "spa": "es", "esp": "es", "castellano": "es",
+            "latino": "es-419", "latam": "es-419", "es-419": "es-419",
+            "fra": "fr", "fre": "fr", "deu": "de", "ger": "de", "ita": "it",
+            "por": "pt", "pob": "pt-BR", "pt-br": "pt-BR", "ptbr": "pt-BR",
+            "pt-pt": "pt-PT", "ptpt": "pt-PT", "jpn": "ja", "jp": "ja",
+            "kor": "ko", "kr": "ko", "zho": "zh", "chi": "zh",
+            "mandarin": "cmn", "cantonese": "yue", "rus": "ru", "ara": "ar",
+            "hin": "hi", "cat": "ca", "euskara": "eu", "ukr": "uk",
+            "🇧🇷": "pt-BR", "🇵🇹": "pt-PT", "🇪🇸": "es", "🇫🇷": "fr",
+            "🇩🇪": "de", "🇮🇹": "it", "🇯🇵": "ja", "🇰🇷": "ko",
+            "🇬🇧": "en", "🇺🇸": "en", "🇨🇳": "zh"
+        ], uniquingKeysWith: { _, preferred in preferred })
+        return names
+    }()
+
+    private static let languages = "(?:" + aliases.keys.sorted {
+        $0.count == $1.count ? $0 < $1 : $0.count > $1.count
+    }.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")"
+    private static let audio = #"(?:audio|音声|音轨|오디오|dub(?:bed)?|dublad[oa]s?|dublagem|doblad[oa]s?|doblaje|doublee?|synchronisiert)"#
+    private static let subtitles = #"(?:字幕|자막|subs?|subtitles?|subtitul(?:os|ad[oa]s?)|legendas?|legendad[oa]s?|sous-titres?|untertitel|sottotitoli)"#
+    private static let portugueseShorthand = #"(?:dublad[oa]s?|dublagem|legendad[oa]s?)"#
+    private static let markers = "(?:" + audio + "|" + subtitles + ")"
+    private static let boundary = #"(?<![\p{L}\p{N}])"#
+    private static let end = #"(?![\p{L}\p{N}])"#
+    private static let gap = #"[ ._\-]{1,8}"#
+    private static let listSeparator = #"[ \t]*[,/+&][ \t]*"#
+    private static let regions = Set(Locale.Region.isoRegions.map { $0.identifier })
+    private static let token = #"(?:[a-z]{2}[-_](?:[a-z]{2}|419)|"# + languages + ")" + end
+    private static let list = token + "(?:" + listSeparator + token + "){0,7}"
+    private static let labels = try! NSRegularExpression(pattern:
+        // Marked headings may carry a list. Unpunctuated hints get only one language.
+        boundary + "(" + markers + #")[ \t]*[:=：][ \t]*("# + list + ")"
+        + "|" + boundary + "(" + token + ")" + gap + "(" + markers + ")" + end
+        + #"|(?:^|[•|;+\n(\[])[ \t]*("# + markers + ")" + gap + "(" + token + ")"
+        + "|" + boundary + "(" + portugueseShorthand + ")" + end)
+    private static let split = try! NSRegularExpression(pattern: listSeparator)
+    private static let audioMarker = try! NSRegularExpression(pattern: "^" + audio + "$")
+
+    private static func languageTag(_ token: String) -> String? {
+        if let known = aliases[token] { return known }
+        let parts = token.split(whereSeparator: { $0 == "-" || $0 == "_" })
+        guard parts.count == 2, aliases[String(parts[0])] == String(parts[0]) else { return nil }
+        let region = parts[1].uppercased()
+        guard regions.contains(region) || region == "419" else { return nil }
+        return "\(parts[0])-\(region)"
+    }
+
+    static func parse(_ text: String) -> (audio: [String], subtitles: [String]) {
+        let folded = fold(String(text.prefix(8_192)))
+        let line = folded as NSString
+        let range = NSRange(location: 0, length: line.length)
+        var audio: [String] = []
+        var subtitles: [String] = []
+        func add(_ code: String, to track: inout [String]) {
+            guard !track.contains(code) else { return }
+            if code.contains("-") {
+                let baseCode = String(code.prefix(while: { $0 != "-" }))
+                track.removeAll { $0 == baseCode }
+            } else if track.contains(where: { $0.hasPrefix(code + "-") }) { return }
+            track.append(code)
+        }
+
+        for match in labels.matches(in: folded, range: range) {
+            if match.range(at: 7).location != NSNotFound {
+                // Some Portuguese addons use these words as standalone track hints.
+                if line.substring(with: match.range(at: 7)).hasPrefix("dub") {
+                    add("pt", to: &audio)
+                } else {
+                    add("pt", to: &subtitles)
+                }
+                continue
+            }
+            let markerGroup = match.range(at: 1).location != NSNotFound ? 1
+                : (match.range(at: 4).location != NSNotFound ? 4 : 5)
+            let languageGroup = markerGroup == 5 ? 6 : (markerGroup == 4 ? 3 : 2)
+            let marker = line.substring(with: match.range(at: markerGroup))
+            let codes = line.substring(with: match.range(at: languageGroup))
+            let isAudio = audioMarker.firstMatch(in: marker, range: NSRange(location: 0, length: marker.utf16.count)) != nil
+            // Require a complete alias, rather than matching words embedded in names.
+            let pieces = split.stringByReplacingMatches(in: codes, range: NSRange(location: 0, length: codes.utf16.count),
+                                                        withTemplate: "\u{001F}").components(separatedBy: "\u{001F}")
+            for piece in pieces {
+                guard let code = languageTag(piece) else { continue }
+                if isAudio { add(code, to: &audio) } else { add(code, to: &subtitles) }
+            }
+        }
+
+        return (audio, subtitles)
     }
 }
 

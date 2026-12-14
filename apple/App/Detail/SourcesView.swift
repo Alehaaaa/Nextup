@@ -347,6 +347,7 @@ struct SourcesView: View {
 }
 
 private struct StreamRow: View {
+    @Environment(\.locale) private var locale
     let stream: StremioStream
     let isResolving: Bool
 
@@ -389,17 +390,15 @@ private struct StreamRow: View {
                 .foregroundStyle(.secondary)
                 .labelStyle(.titleAndIcon)
                 .lineLimit(1)
-                if traits.hasPortugueseAudio || traits.hasPortugueseSubtitles {
-                    HStack(spacing: 10) {
-                        if traits.hasPortugueseAudio {
-                            Label("Portuguese audio", systemImage: "waveform")
-                        }
-                        if traits.hasPortugueseSubtitles {
-                            Label("Portuguese subtitles", systemImage: "captions.bubble")
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if !traits.audioLanguages.isEmpty {
+                    Label("Audio: \(languageNames(traits.audioLanguages))", systemImage: "waveform")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if !traits.subtitleLanguages.isEmpty {
+                    Label("Subtitles: \(languageNames(traits.subtitleLanguages))", systemImage: "captions.bubble")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 if let group = traits.group {
                     Text(group).font(.caption2).foregroundStyle(.tertiary)
@@ -415,6 +414,15 @@ private struct StreamRow: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    private func languageNames(_ tags: [String]) -> String {
+        let names = tags.map { tag in
+            (tag.contains("-") ? locale.localizedString(forIdentifier: tag) : locale.localizedString(forLanguageCode: tag)) ?? tag
+        }
+        let formatter = ListFormatter()
+        formatter.locale = locale
+        return formatter.string(from: names) ?? names.joined(separator: ", ")
     }
 
     /// The release name when the addon gives one, else its own heading.

@@ -26,24 +26,40 @@ final class SourceHandoffTests: XCTestCase {
         for json in blocked { XCTAssertNil(try stream(json).externalPlaybackURL, json) }
     }
 
-    func testPortugueseTrackHintsDistinguishDubSubtitlesAndUnknown() throws {
+    func testExplicitTrackHintsDistinguishLanguagesAndDeduplicate() throws {
+        let tracks = try stream(#"{"title":"Audio: English / Español, ENG • Subtitles: 日本語, Català • English Audio"}"#).traits
+        XCTAssertEqual(tracks.audioLanguages, ["en", "es"])
+        XCTAssertEqual(tracks.subtitleLanguages, ["ja", "ca"])
+
+        let suffixes = try stream(#"{"title":"French Audio German Subs Korean Audio"}"#).traits
+        XCTAssertEqual(suffixes.audioLanguages, ["fr", "ko"])
+        XCTAssertEqual(suffixes.subtitleLanguages, ["de"])
+
+        let localized = try stream(#"{"title":"Áudio português • Legendas PT-PT • Audio: Hindi • Sous-titres: français"}"#).traits
+        XCTAssertEqual(localized.audioLanguages, ["pt", "hi"])
+        XCTAssertEqual(localized.subtitleLanguages, ["pt-PT", "fr"])
+
+        let regional = try stream(#"{"title":"Audio: es-MX, English • 字幕：日本語 + ar"}"#).traits
+        XCTAssertEqual(regional.audioLanguages, ["es-MX", "en"])
+        XCTAssertEqual(regional.subtitleLanguages, ["ja", "ar"])
+
+        let unknown = try stream(#"{"title":"🇧🇷 🇫🇷 English 1080p Multi Dual Audio"}"#).traits
+        XCTAssertTrue(unknown.audioLanguages.isEmpty)
+        XCTAssertTrue(unknown.subtitleLanguages.isEmpty)
+        XCTAssertTrue(unknown.languages.contains("🇧🇷"))
+        XCTAssertTrue(unknown.languages.contains("🇫🇷"))
+        XCTAssertTrue(unknown.languages.contains("Dual Audio"))
+    }
+
+    func testPortugueseShorthandRemainsSupported() throws {
         let dub = try stream(#"{"name":"Release","description":"DUBLADO • PT-BR 🇧🇷"}"#).traits
-        XCTAssertTrue(dub.hasPortugueseAudio)
-        XCTAssertFalse(dub.hasPortugueseSubtitles)
+        XCTAssertEqual(dub.audioLanguages, ["pt"])
+        XCTAssertTrue(dub.subtitleLanguages.isEmpty)
         XCTAssertFalse(dub.languages.contains("🇧🇷"))
 
         let sub = try stream(#"{"title":"EN Dual Audio + LEGENDADO PT-BR"}"#).traits
-        XCTAssertFalse(sub.hasPortugueseAudio)
-        XCTAssertTrue(sub.hasPortugueseSubtitles)
+        XCTAssertTrue(sub.audioLanguages.isEmpty)
+        XCTAssertEqual(sub.subtitleLanguages, ["pt-BR"])
         XCTAssertTrue(sub.languages.contains("Dual Audio"))
-
-        let mixed = try stream(#"{"title":"Áudio português • Legendas PT-PT"}"#).traits
-        XCTAssertTrue(mixed.hasPortugueseAudio)
-        XCTAssertTrue(mixed.hasPortugueseSubtitles)
-
-        let unknown = try stream(#"{"name":"🇧🇷 1080p"}"#).traits
-        XCTAssertFalse(unknown.hasPortugueseAudio)
-        XCTAssertFalse(unknown.hasPortugueseSubtitles)
-        XCTAssertTrue(unknown.languages.contains("🇧🇷"))
     }
 }

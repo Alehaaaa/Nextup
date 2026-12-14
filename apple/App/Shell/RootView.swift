@@ -34,10 +34,6 @@ struct RootView: View {
     @Environment(SyncController.self) private var sync
     @Environment(\.openURL) private var openURL
     @State private var selection: AppSection = .home
-    #if os(iOS)
-    @State private var titlePreview = TitlePreviewPresenter()
-    @Environment(\.accessibilityReduceMotion) private var reducePreviewMotion
-    #endif
     /// The pages open in each tab.
     @State private var paths: [AppSection: NavigationPath] = [:]
     /// First launch shows the welcome setup once.
@@ -79,22 +75,6 @@ struct RootView: View {
         }
         #endif
         .environment(\.play, playAction)
-        #if os(iOS)
-        .environment(titlePreview)
-        .allowsHitTesting(titlePreview.entry == nil)
-        .accessibilityHidden(titlePreview.entry != nil)
-        .overlay {
-            if let entry = titlePreview.entry {
-                CenteredTitlePreview(entry: entry, dismiss: titlePreview.dismiss)
-                    .id(entry.item.id)
-                    .transition(reducePreviewMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
-            }
-        }
-        .animation(reducePreviewMotion ? .easeOut(duration: 0.12) : .spring(response: 0.31, dampingFraction: 0.88),
-                   value: titlePreview.entry?.item.id)
-        .onChange(of: model.accountsRevision) { _, _ in titlePreview.dismiss() }
-        .onChange(of: selection) { _, _ in titlePreview.dismiss() }
-        #endif
         #if os(macOS)
         // The player takes over the main window, as in the TV app, instead of opening its own.
         .overlay {
