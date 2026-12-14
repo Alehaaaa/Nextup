@@ -15,8 +15,13 @@ extension TitleDetailView {
 
     /// The TV app's product page: full-bleed art, and in the lower left the title card with its
     /// facts, synopsis and buttons. The art runs on under the next section, which draws on top.
+    /// On the iPhone the title card is centred under the art, as in the TV app there; the
+    /// spotlight hand-off and wider windows keep it in the lower left.
+    var centersHeader: Bool { isCompact && !arriving }
+
     var header: some View {
         let scale = HeroScale.factor(for: CGSize(width: viewportWidth, height: viewportHeight))
+        let centered = centersHeader
         return ZStack(alignment: .bottomLeading) {
             HeroArt(url: item.backdropURL ?? item.posterURL)
                 .frame(maxWidth: .infinity)
@@ -30,10 +35,10 @@ extension TitleDetailView {
                 .init(color: Theme.background.opacity(0.88), location: 0.85),
                 .init(color: Theme.background, location: 1),
             ], startPoint: .top, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 10 * scale) {
-                HeroLogo(url: detail?.logoURL, title: item.title)
+            VStack(alignment: centered ? .center : .leading, spacing: 10 * scale) {
+                HeroLogo(url: detail?.logoURL, title: item.title, centered: centered)
                 // One over the other, so the line changes in place.
-                ZStack(alignment: .leading) {
+                ZStack(alignment: centered ? .center : .leading) {
                 if arriving {
                     HeroFacts(item: item, info: HeroInfo(detail: detail)).transition(.opacity)
                 } else {
@@ -53,7 +58,8 @@ extension TitleDetailView {
                         .heroFont(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(overviewExpanded ? nil : 3)
-                        .heroFrame(maxWidth: 560, alignment: .leading)
+                        .multilineTextAlignment(centered ? .center : .leading)
+                        .heroFrame(maxWidth: 560, alignment: centered ? .center : .leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .onTapGesture { withAnimation(.smooth) { overviewExpanded.toggle() } }
                         .accessibilityHint("Shows the whole synopsis")
@@ -62,6 +68,7 @@ extension TitleDetailView {
                     .padding(.top, 6 * scale)
             }
             .heroScaled(scale)
+            .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
             .padding(.leading, Theme.gutter + (isCompact && !arriving ? 0 : 12))
             .padding(.trailing, Theme.gutter)
             .padding(.bottom, (arriving ? 56 : 36) + headerOverlap)

@@ -83,11 +83,14 @@ struct HeroLogo: View {
     @Environment(\.isCompactWidth) private var isCompact
     let url: URL?
     let title: String
+    /// Centred on the iPhone's title page, under the leading edge everywhere else.
+    var centered = false
 
     var body: some View {
         if let url {
             HeroImage(url: url, contentMode: .fit) { failed in name.opacity(failed ? 1 : 0) }
-                .heroFrame(maxWidth: isCompact ? 260 : 340, maxHeight: isCompact ? 90 : 110, alignment: .bottomLeading)
+                .heroFrame(maxWidth: isCompact ? 260 : 340, maxHeight: isCompact ? 90 : 110,
+                           alignment: centered ? .bottom : .bottomLeading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(title)
         } else {
@@ -97,5 +100,6 @@ struct HeroLogo: View {
 
     private var name: some View {
         Text(title).heroFont(.largeTitle, .bold).lineLimit(2).minimumScaleFactor(0.6)
+            .multilineTextAlignment(centered ? .center : .leading)
     }
 }
