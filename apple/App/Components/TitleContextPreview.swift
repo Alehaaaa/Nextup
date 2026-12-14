@@ -5,8 +5,7 @@ import UIKit
 #endif
 
 extension View {
-    /// Keep a tile's existing menu actions and navigation; on iOS, the system shows a
-    /// separate preview beside the actions without installing another gesture or sheet.
+    /// One shared presentation for long-press title actions across the app.
     @MainActor
     func titleContextMenu<Actions: View>(
         for item: MediaItem,
@@ -18,18 +17,27 @@ extension View {
 }
 
 private struct TitleContextPresentation<Actions: View>: ViewModifier {
-    @Environment(AppModel.self) private var model
+    #if os(iOS)
+    @Environment(TitlePreviewPresenter.self) private var presenter: TitlePreviewPresenter?
+    #endif
     let item: MediaItem
     let detail: MediaDetail?
     let actions: Actions
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.contextMenu {
-            actions
-        } preview: {
-            TitleContextPreview(item: item, initialDetail: detail)
-                .environment(model)
+        if let presenter {
+            content
+                .disabled(presenter.entry != nil)
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.43, maximumDistance: 12)
+                    .onEnded { _ in
+                        presenter.present(item: item, detail: detail, actions: actions)
+                    })
+                .accessibilityAction(named: Text("Preview Title")) {
+                    presenter.present(item: item, detail: detail, actions: actions)
+                }
+        } else {
+            content.contextMenu { actions }
         }
         #else
         content.contextMenu { actions }
@@ -38,11 +46,122 @@ private struct TitleContextPresentation<Actions: View>: ViewModifier {
 }
 
 #if os(iOS)
+/// The scene owns the preview, so position is independent of which tile was pressed.
+@MainActor @Observable
+final class TitlePreviewPresenter {
+    struct Entry {
+        let item: MediaItem
+        let detail: MediaDetail?
+        let actions: AnyView
+    }
+
+    private(set) var entry: Entry?
+
+    func present<Actions: View>(item: MediaItem, detail: MediaDetail?, actions: Actions) {
+        guard entry == nil else { return }
+        entry = Entry(item: item, detail: detail, actions: AnyView(actions))
+    }
+
+    func dismiss() { entry = nil }
+}
+
+enum TitlePreviewLayout {
+    static func width(available: CGFloat) -> CGFloat {
+        min(460, max(0, available - 32))
+    }
+}
+
+struct CenteredTitlePreview: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let entry: TitlePreviewPresenter.Entry
+    let dismiss: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(reduceTransparency ? 0.78 : 0.52)
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+                .onTapGesture(perform: dismiss)
+            GeometryReader { viewport in
+                let width = TitlePreviewLayout.width(available: viewport.size.width)
+                ScrollView {
+                    VStack(spacing: 10) {
+                        TitleContextPreview(item: entry.item, initialDetail: entry.detail, dismiss: dismiss)
+                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        actionPanel
+                    }
+                    .frame(width: width)
+                    .padding(.vertical, 12)
+                }
+                // Center when the card fits; keep the artwork, close control and all actions
+                // reachable when landscape, a short window or larger text needs scrolling.
+                .defaultScrollAnchor(.top, for: .initialOffset)
+                .defaultScrollAnchor(.center, for: .alignment)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+                .frame(width: width)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, dismiss)
+    }
+
+    private var actionPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            entry.actions
+        }
+        .buttonStyle(TitlePreviewActionStyle())
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
+        .background {
+            if reduceTransparency {
+                RoundedRectangle(cornerRadius: 23, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+            } else {
+                Color.clear.glassEffect(.regular, in: .rect(cornerRadius: 23))
+            }
+        }
+    }
+}
+
+private struct TitlePreviewActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let destructive = configuration.role == .destructive
+        configuration.label
+            .labelStyle(TitlePreviewActionLabelStyle(iconColor: destructive ? .red : Theme.accent))
+            .foregroundStyle(destructive ? Color.red : Color.primary)
+            .font(.body)
+            .padding(.horizontal, 17)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+            .background {
+                if configuration.isPressed {
+                    RoundedRectangle(cornerRadius: 12).fill(.primary.opacity(0.10))
+                }
+            }
+    }
+}
+
+private struct TitlePreviewActionLabelStyle: LabelStyle {
+    let iconColor: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            configuration.icon
+                .foregroundStyle(iconColor)
+                .frame(width: 24)
+            configuration.title
+        }
+    }
+}
+
 private struct TitleContextPreview: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.horizontalSizeClass) private var widthClass
     let item: MediaItem
     let initialDetail: MediaDetail?
+    let dismiss: () -> Void
     @State private var update: Update?
 
     private struct Update {
@@ -61,11 +180,22 @@ private struct TitleContextPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HeroArt(url: title.backdropURL ?? title.posterURL)
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .aspectRatio(Theme.wideAspect, contentMode: .fit)
                 .accessibilityHidden(true)
+                .overlay(alignment: .topTrailing) {
+                    Button(action: dismiss) {
+                        Image(systemName: "xmark")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.glass)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Close Preview")
+                    .padding(9)
+                }
             VStack(alignment: .leading, spacing: 6) {
                 Text(title.title)
-                    .font(.headline)
+                    .font(.title3.bold())
                     .lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                 Text(facts)
@@ -87,10 +217,10 @@ private struct TitleContextPreview: View {
                         .lineLimit(3)
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: widthClass == .regular ? 320 : 274)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         // Only a presented preview loads metadata. Browsing huge lazy grids remains unchanged.
         .task(id: item.id) { await enrich() }
