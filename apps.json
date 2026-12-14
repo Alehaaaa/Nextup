@@ -3,7 +3,7 @@
   "identifier": "io.github.alehaaaa.nextup.native.commits",
   "subtitle": "The native SwiftUI Nextup for iPhone and iPad, built from every commit.",
   "description": "Nextup is an independent, unofficial fork of Debrify with a Reels feed, Continue Watching synced across Trakt, Simkl and MDBList, offline-first downloads and a reworked glass interface.\n\nEvery commit to swift in Alehaaaa/nextup is built automatically and published here with a changelog of what changed since the previous build, so updates show up right in SideStore or AltStore. The source keeps the last few builds, so you can always roll back.\n\nNot affiliated with or endorsed by the official Debrify project.",
-  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/3063c241978d0a2accb297322eba73f9e68f4336/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/22f140c81405e709863c47b0ca3fed0e775fd504/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
   "website": "https://github.com/Alehaaaa/nextup",
   "tintColor": "#7C4DFF",
   "featuredApps": [
@@ -16,11 +16,20 @@
       "developerName": "Alehaaaa",
       "subtitle": "Native beta of Nextup for iPhone and iPad.",
       "localizedDescription": "A native SwiftUI rebuild of Nextup, shared with the Mac app. It is in early development and does not yet have every feature of the main app.\n\n• TMDB home rows, search and title pages\n• Stremio addons for catalogs and streams\n• Real-Debrid and TorBox playback\n• Trakt sign-in, scrobbling, paused items and watchlist\n• Continue Watching on this device\n\nNextup doesn't host or provide any content; you connect the services you already use.\n\nThese are untested builds of every commit, made by GitHub Actions. SideStore or AltStore re-signs them with your own certificate on install. Nextup is an independent fork of Debrify and isn't affiliated with the official project.",
-      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/3063c241978d0a2accb297322eba73f9e68f4336/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/22f140c81405e709863c47b0ca3fed0e775fd504/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
       "tintColor": "#7C4DFF",
       "category": "entertainment",
       "screenshots": {},
       "versions": [
+        {
+          "version": "0.1.123",
+          "buildVersion": "202612140852",
+          "date": "2026-12-14T08:59:21Z",
+          "localizedDescription": "What's new:\n• Center the title page's hero details on iPhone (22f140c8)\n\nBuild 202612140852 from swift@22f140c\nhttps://github.com/Alehaaaa/nextup/compare/74c8744...22f140c",
+          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-123-22f140c/nextup-native-ios-123-22f140c.ipa",
+          "size": 18343776,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "0.1.122",
           "buildVersion": "202612132248",
@@ -100,15 +109,6 @@
           "localizedDescription": "What's new:\n• Ratings: stop the tomato and splat icons being cut off (18c94485)\n\nBuild 202612091131 from swift@18c9448\nhttps://github.com/Alehaaaa/nextup/compare/5c11216...18c9448",
           "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-96-18c9448/nextup-native-ios-96-18c9448.ipa",
           "size": 17322541,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.94",
-          "buildVersion": "202612091123",
-          "date": "2026-12-09T11:27:59Z",
-          "localizedDescription": "What's new:\n• Clips: swipes always finish snapping; ratings preload with a reserved row (5c11216f)\n\nBuild 202612091123 from swift@5c11216\nhttps://github.com/Alehaaaa/nextup/compare/8eed2bb...5c11216",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-94-5c11216/nextup-native-ios-94-5c11216.ipa",
-          "size": 17322514,
           "minOSVersion": "26.0"
         }
       ],
