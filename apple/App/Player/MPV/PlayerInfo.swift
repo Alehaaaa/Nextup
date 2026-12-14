@@ -76,54 +76,50 @@ struct PlayerInfo: Equatable {
     }
 }
 
-/// The details block at the bottom left of the player, over the timeline. X-Ray takes the right side.
+/// Shared player details: a glance above the timeline, or full content in the paused Info tab.
 struct PlayerInfoBlock: View {
     let info: PlayerInfo
     let compact: Bool
     /// An iPhone on its side: no description and a narrower block, so it stays clear of play/pause.
     var short = false
+    var expanded = false
     @Environment(\.heroScale) private var scale
 
     var body: some View {
-        VStack(alignment: .leading, spacing: (compact ? 4 : 6) * scale) {
+        VStack(alignment: .leading, spacing: (expanded ? 8 : compact ? 4 : 6) * scale) {
             logo
             if let line = info.episodeLine {
-                Text(line).heroFont(compact ? .subheadline : .headline).lineLimit(1)
+                Text(line).heroFont(compact ? .subheadline : .headline).lineLimit(expanded ? nil : 1)
             }
             if !info.facts.isEmpty {
                 Text(info.facts.joined(separator: "  ·  "))
                     .heroFont(.caption)
                     .foregroundStyle(.white.opacity(0.8))
-                    .lineLimit(1)
+                    .lineLimit(expanded ? nil : 1)
             }
-            if !info.ratings.isEmpty, !short {
+            if !info.ratings.isEmpty, expanded || !short {
                 RatingsRow(ratings: info.ratings)
             }
-            if !info.overview.isEmpty, !short {
+            if !info.overview.isEmpty, expanded || !short {
                 Text(info.overview.readable)
-                    .heroFont(compact ? .caption : .subheadline)
+                    .heroFont(compact && !expanded ? .caption : .subheadline)
                     .foregroundStyle(.white.opacity(0.85))
-                    .lineLimit(compact ? 2 : 3)
+                    .lineLimit(expanded ? nil : compact ? 2 : 3)
             }
         }
-        .heroFrame(maxWidth: short ? 280 : 440, alignment: .leading)
+        .heroFrame(maxWidth: expanded ? 540 : short ? 280 : 440, alignment: .leading)
         .shadow(color: .black.opacity(0.6), radius: 6)
-        .allowsHitTesting(false)
+        .allowsHitTesting(expanded)
     }
 
     @ViewBuilder
     private var logo: some View {
         let title = Text(info.title).heroFont(compact ? .title3 : .title2, .bold).lineLimit(2)
         if let url = info.logoURL {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFit()
-                        .heroFrame(maxWidth: compact ? 180 : 260, maxHeight: short ? 40 : compact ? 48 : 72, alignment: .leading)
-                        .accessibilityLabel(info.title)
-                } else {
-                    title
-                }
-            }
+            HeroImage(url: url, contentMode: .fit) { _ in title }
+                .heroFrame(maxWidth: compact ? 180 : 260, maxHeight: short ? 40 : compact ? 48 : 72, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(info.title)
         } else {
             title
         }

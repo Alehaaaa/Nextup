@@ -51,6 +51,7 @@ final class XRayController {
         }
         guard request.item.kind == .movie, let imdb = request.item.imdbID else { return }
         if let found = await XRayClient.shared.title(imdbID: imdb) {
+            guard !Task.isCancelled else { return }
             title = found
             Log.info("X-Ray for \(imdb): \(found.scenes.count) scenes, \(found.cast.count) people", "xray")
             await loadPhotos(found, request: request, model: model)
@@ -67,7 +68,7 @@ final class XRayController {
               let dataset = title else { return }
         let live = await AmazonXRayClient.shared.liveTitle(imdbID: request.item.imdbID, asin: dataset.asin,
                                                            title: request.item.title, year: request.item.year)
-        guard let live, live.hasExtras else { return }
+        guard !Task.isCancelled, let live, live.hasExtras else { return }
         extras = live
         let songCount = live.scenes.reduce(0) { $0 + $1.songs.count }
         Log.info("X-Ray extras from Amazon \(live.asin ?? "?"): \(live.trivia.count) trivia, \(songCount) songs", "xray")
@@ -87,7 +88,7 @@ final class XRayController {
             live = await AmazonXRayClient.shared.liveTitle(imdbID: item.imdbID, asin: title?.asin,
                                                            title: item.title, year: item.year)
         }
-        guard let live, !live.scenes.isEmpty else { return }
+        guard !Task.isCancelled, let live, !live.scenes.isEmpty else { return }
         title = live
         self.live = true
         Log.info("Amazon X-Ray for \(live.asin ?? "?"): \(live.scenes.count) scenes, \(live.cast.count) people", "xray")
@@ -98,7 +99,8 @@ final class XRayController {
     private func loadPhotos(_ title: XRayTitle, request: PlaybackRequest, model: AppModel) async {
         let tmdb = model.tmdb
         guard tmdb.isConfigured, let id = request.item.tmdbID ?? title.tmdbID,
-              let detail = try? await tmdb.detail(kind: .movie, tmdbID: id) else { return }
+              let detail = try? await tmdb.detail(kind: .movie, tmdbID: id),
+              !Task.isCancelled else { return }
         var found: [String: URL] = [:]
         for member in detail.cast {
             if let url = member.profileURL { found[Self.key(member.name)] = url }
@@ -109,7 +111,8 @@ final class XRayController {
     private func loadEpisodeCast(_ request: PlaybackRequest, model: AppModel) async {
         let tmdb = model.tmdb
         guard tmdb.isConfigured, let id = request.item.tmdbID, let season = request.season, let episode = request.episode,
-              let cast = try? await tmdb.episodeCast(tmdbID: id, season: season, episode: episode) else { return }
+              let cast = try? await tmdb.episodeCast(tmdbID: id, season: season, episode: episode),
+              !Task.isCancelled else { return }
         var found: [String: URL] = [:]
         for member in cast {
             if let url = member.profileURL { found[Self.key(member.name)] = url }
@@ -181,6 +184,7 @@ final class XRayController {
 struct XRayOverlay: View {
     let context: PlayerOverlayContext
     let model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var controller = XRayController()
     @State private var tab: XRayTab?
     @State private var seasonEpisodes: [Episode] = []
@@ -201,16 +205,22 @@ struct XRayOverlay: View {
     var body: some View {
         GeometryReader { geometry in
             let portrait = geometry.size.height > geometry.size.width
-            // Room for the cards between the play button in the middle and the bar at the bottom.
-            let roomy = geometry.size.height >= 600 && !portrait
+            // On a phone's side keep the panel left of transport; on taller screens use the
+            // space below transport. Content scrolls instead of disappearing in a short view.
+            let shortLandscape = !portrait && geometry.size.height < 500
+            let bottomInset: CGFloat = shortLandscape ? 112 : 128
+            let width = shortLandscape ? max(144, geometry.size.width / 2 - 150)
+                                      : min(geometry.size.width - 32, 540)
+            let spaceAboveTimeline = shortLandscape ? geometry.size.height - 70 : geometry.size.height / 2 - 54
+            let contentHeight = min(220, max(64, spaceAboveTimeline - bottomInset - 52))
             ZStack(alignment: .bottomLeading) {
                 Color.clear
-                if context.isPaused {
-                    panel(roomy: roomy)
-                        .padding(.leading)
-                        .padding(.bottom, 128)
+                if context.showsPausedPanel {
+                    panel(width: width, contentHeight: contentHeight)
+                        .padding(.leading, 16)
+                        .padding(.bottom, bottomInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .offset(x: 0, y: 12).combined(with: .opacity))
                 } else if showsSceneCard {
                     let people = controller.people(at: context.position, wholeScene: false)
                     let songs = controller.songs(at: context.position)
@@ -226,9 +236,9 @@ struct XRayOverlay: View {
                 }
             }
         }
-        .animation(.smooth(duration: 0.3), value: context.isPaused)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: context.showsPausedPanel)
         .animation(.easeInOut(duration: 0.25), value: showsSceneCard)
-        .task(id: context.request.id) {
+        .task(id: context.request.playbackKey) {
             tab = nil
             async let xray: Void = controller.load(context.request, model: model)
             async let episodes: Void = loadEpisodes()
@@ -239,90 +249,54 @@ struct XRayOverlay: View {
         .onChange(of: controller.title?.imdbID) { controller.noteDuration(context.duration) }
     }
 
-    @ViewBuilder
-    private func panel(roomy: Bool) -> some View {
+    private func panel(width: CGFloat, contentHeight: CGFloat) -> some View {
         let tabs = self.tabs
-        let current = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? (tabs.contains(.insight) ? .insight : .info)
-        VStack(alignment: .leading, spacing: 12) {
-            GlassEffectContainer(spacing: 4) {
-                HStack(spacing: 4) {
-                    ForEach(tabs) { item in
-                        let selected = item == current
-                        Button { withAnimation(.smooth) { tab = item } } label: {
-                            Text(item.title)
-                                .font(.headline)
-                                .padding(.horizontal, selected ? 4 : 12)
-                                .padding(.vertical, selected ? 0 : 6)
+        // New metadata may enable another tab, but it should not steal the selection.
+        let current = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? .info
+        return VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                GlassEffectContainer(spacing: 4) {
+                    HStack(spacing: 4) {
+                        ForEach(tabs) { item in
+                            let selected = item == current
+                            Button { withAnimation(reduceMotion ? nil : .smooth) { tab = item } } label: {
+                                Text(item.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 8)
+                                    .frame(minHeight: 44)
+                            }
+                            .modifier(XRayTabStyle(selected: selected))
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
-                        .modifier(XRayTabStyle(selected: selected))
-                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
             }
-            if roomy {
-                ScrollView(.horizontal, showsIndicators: false) {
+            .scrollBounceBehavior(.basedOnSize)
+            .accessibilityLabel("Paused player tabs")
+
+            if current == .info {
+                ScrollView {
+                    PlayerInfoBlock(info: context.info, compact: context.isCompact, expanded: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: contentHeight)
+                .glassEffect(.regular, in: .rect(cornerRadius: Theme.corner))
+            } else {
+                ScrollView([.horizontal, .vertical], showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {
-                        switch current {
-                        case .info: infoCards
-                        case .insight: insightCards
-                        case .upNext: upNextCards
-                        }
+                        if current == .insight { insightCards } else { upNextCards }
                     }
-                    .padding(.trailing)
                 }
-                .scrollClipDisabled()
-                .frame(height: XRayTileMetrics.height)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(contentHeight, XRayTileMetrics.height))
                 .id(current)
-                .transition(.opacity)
             }
         }
+        .frame(width: max(width, 1), alignment: .leading)
         .foregroundStyle(.white)
-    }
-
-    // MARK: Info
-
-    private var currentEpisode: Episode? {
-        guard let number = context.request.episode else { return nil }
-        return seasonEpisodes.first { $0.number == number }
-    }
-
-    @ViewBuilder
-    private var infoCards: some View {
-        let request = context.request
-        let item = request.item
-        XRayTile(width: 520) {
-            HStack(alignment: .top, spacing: 14) {
-                ArtworkImage(url: currentEpisode?.stillURL ?? item.backdropURL ?? item.posterURL)
-                    .frame(width: 176, height: 99)
-                    .clipShape(.rect(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title).font(.headline).lineLimit(1)
-                    if let season = request.season, let episode = request.episode {
-                        Text("Season \(season), Episode \(episode)" + (request.episodeTitle.map { " · \($0)" } ?? ""))
-                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    } else {
-                        Text([item.year.map(String.init), item.rating.map { String(format: "★ %.1f", $0) }]
-                            .compactMap { $0 }.joined(separator: " · "))
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Text(currentEpisode?.overview.nonEmpty ?? item.overview)
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .lineLimit(4)
-                }
-            }
-        }
-        if context.duration > 0 {
-            XRayTile(width: 180) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Time Left", systemImage: "clock").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(Format.remaining(position: context.position, duration: context.duration))
-                        .font(.title3.weight(.semibold))
-                    Text("Ends at " + Date().addingTimeInterval(context.duration - context.position)
-                        .formatted(date: .omitted, time: .shortened))
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-        }
     }
 
     // MARK: InSight
@@ -333,9 +307,7 @@ struct XRayOverlay: View {
         ForEach(people) { person in
             XRayTile(width: 150) {
                 VStack(spacing: 6) {
-                    AsyncImage(url: controller.photo(for: person)) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
+                    HeroImage(url: controller.photo(for: person), showsCachedPreview: true) { _ in
                         Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
                     }
                     .frame(width: 72, height: 72)
@@ -398,7 +370,7 @@ struct XRayOverlay: View {
             Button { context.playEpisode(episode) } label: {
                 XRayTile(width: 230, padding: 8) {
                     VStack(alignment: .leading, spacing: 4) {
-                        ArtworkImage(url: episode.stillURL)
+                        EpisodeStillImage(still: episode.stillURL, backdrop: context.request.item.backdropURL)
                             .frame(width: 214, height: 120)
                             .spoilerBlur(model.hidesSpoilers(context.request.item, season: episode.season, episode: episode.number),
                                          radius: 20, opaque: true)
@@ -422,9 +394,13 @@ struct XRayOverlay: View {
         nextSeasonEpisodes = []
         let request = context.request
         guard request.item.kind == .series, let season = request.season else { return }
-        seasonEpisodes = await model.episodes(of: request.item, season: season) ?? []
-        if let episode = request.episode, seasonEpisodes.filter({ $0.number > episode }).count < 4 {
-            nextSeasonEpisodes = Array((await model.episodes(of: request.item, season: season + 1) ?? []).prefix(6))
+        let episodes = await model.episodes(of: request.item, season: season) ?? []
+        guard !Task.isCancelled else { return }
+        seasonEpisodes = episodes
+        if let episode = request.episode, episodes.filter({ $0.number > episode }).count < 4 {
+            let next = await model.episodes(of: request.item, season: season + 1) ?? []
+            guard !Task.isCancelled else { return }
+            nextSeasonEpisodes = Array(next.prefix(6))
         }
     }
 }
@@ -470,10 +446,6 @@ private struct XRayTile<Content: View>: View {
             .frame(width: width, height: Self.height, alignment: .topLeading)
             .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
-}
-
-private extension String {
-    var nonEmpty: String? { isEmpty ? nil : self }
 }
 
 private struct XRayCard: View {
@@ -575,9 +547,7 @@ private struct XRayPersonRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: photo) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
+            HeroImage(url: photo, showsCachedPreview: true) { _ in
                 Image(systemName: "person.crop.circle.fill")
                     .resizable()
                     .foregroundStyle(.secondary)

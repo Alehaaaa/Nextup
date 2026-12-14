@@ -1,69 +1,117 @@
+import Foundation
 import ImageIO
 import SwiftUI
 
-/// Spotlight and title page artwork, decoded and kept in memory, so the page a spotlight title
-/// opens draws the same art and logo in its very first frame instead of loading them again.
+/// Shared artwork loader: one request and decoded cache entry per URL. Keep decoding off
+/// the main actor and cap sources that would otherwise allocate full-resolution bitmaps.
 @MainActor
 final class HeroImageStore {
     static let shared = HeroImageStore()
     private let cache = NSCache<NSURL, CGImage>()
     private var running: [URL: Task<CGImage?, Never>] = [:]
+    private var cachedVariants: [String: URL] = [:]
 
-    private init() { cache.totalCostLimit = 300 << 20 }
+    private init() { cache.totalCostLimit = 96 << 20 }
 
     func image(_ url: URL?) -> CGImage? { url.flatMap { cache.object(forKey: $0 as NSURL) } }
+
+    /// Same TMDB artwork, another already-loaded size. A preview never starts a download.
+    func preview(_ url: URL?) -> CGImage? {
+        guard let url, let key = artworkKey(url), let variant = cachedVariants[key], variant != url else { return nil }
+        return image(variant)
+    }
+
+    private func artworkKey(_ url: URL) -> String? {
+        let path = url.pathComponents
+        guard url.host == "image.tmdb.org", path.count == 5, path[1] == "t", path[2] == "p" else { return nil }
+        return path[4]
+    }
 
     func load(_ url: URL) async -> CGImage? {
         if let image = image(url) { return image }
         if let task = running[url] { return await task.value }
         let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-            guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-            // Drawn once here in the screen's own pixel format, so the first frame that shows it
-            // has nothing left to decode or convert.
-            guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-            else { return image }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            return context.makeImage() ?? image
+            guard let (data, response) = try? await URLSession.shared.data(from: url),
+                  (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+                  let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+            else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1_920
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         }
         running[url] = task
         let image = await task.value
         running[url] = nil
-        if let image { cache.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height) }
+        if let image {
+            cache.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
+            if let key = artworkKey(url) {
+                if cachedVariants.count >= 512 { cachedVariants = cachedVariants.filter { self.image($0.value) != nil } }
+                if cachedVariants.count < 512 { cachedVariants[key] = url }
+            }
+        }
         return image
     }
 }
 
-/// A picture from `HeroImageStore`: at once when it is already in memory, else faded in.
+/// Display a cached image immediately; otherwise keep the placeholder behind the fade, so
+/// the artwork does not change size or flash the background when its request completes.
 struct HeroImage<Placeholder: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let url: URL?
     var contentMode: ContentMode = .fill
-    /// Drawn until the picture is in; `true` once it has failed.
+    var showsCachedPreview = false
+    var previewURL: URL? = nil
     @ViewBuilder var placeholder: (Bool) -> Placeholder
-    @State private var loaded: URL?
-    @State private var failed = false
+    @State private var displayed: CGImage?
+    @State private var displayedURL: URL?
+    @State private var failedURL: URL?
 
     var body: some View {
+        let ready = displayedURL == url ? displayed : nil
+        let cached = HeroImageStore.shared.image(url)
+        let active = ready ?? cached
         ZStack {
-            if let image = HeroImageStore.shared.image(url) {
-                Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: contentMode)
-                    .transition(.opacity)
-            } else {
-                placeholder(failed || url == nil)
+            // Reserve the placeholder's size when there is no image, and when its fade begins.
+            if active == nil || showsCachedPreview {
+                placeholder(url == nil || failedURL == url)
+            }
+            if active == nil, showsCachedPreview, let url, failedURL != url,
+               let preview = HeroImageStore.shared.preview(url) ?? HeroImageStore.shared.image(previewURL) {
+                picture(preview).blur(radius: 12, opaque: true).opacity(0.65).transition(.opacity)
+            }
+            if let image = active {
+                picture(image).transition(.opacity)
             }
         }
-        // Reading `loaded` is what redraws this once the picture is in.
-        .animation(.easeOut(duration: 0.25), value: loaded)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: displayedURL)
         .task(id: url) {
-            guard let url, HeroImageStore.shared.image(url) == nil else { return }
-            failed = false
+            guard let url else { displayed = nil; displayedURL = nil; failedURL = nil; return }
+            if let cached = HeroImageStore.shared.image(url) {
+                displayed = cached
+                displayedURL = url
+                failedURL = nil
+                return
+            }
+            displayed = nil
+            displayedURL = nil
+            failedURL = nil
             let image = await HeroImageStore.shared.load(url)
-            if Task.isCancelled { return }
-            if image == nil { failed = true } else { loaded = url }
+            guard !Task.isCancelled else { return }
+            if let image {
+                displayed = image
+                displayedURL = url
+            } else {
+                failedURL = url
+            }
         }
+    }
+
+    private func picture(_ image: CGImage) -> some View {
+        Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: contentMode)
     }
 }
 
@@ -73,7 +121,7 @@ struct HeroArt: View {
 
     var body: some View {
         Rectangle().fill(.clear)
-            .overlay { HeroImage(url: url) { _ in Rectangle().fill(.quaternary) } }
+            .overlay { HeroImage(url: url, showsCachedPreview: true) { _ in ArtworkPlaceholder() } }
             .clipped()
     }
 }
@@ -88,7 +136,7 @@ struct HeroLogo: View {
 
     var body: some View {
         if let url {
-            HeroImage(url: url, contentMode: .fit) { failed in name.opacity(failed ? 1 : 0) }
+            HeroImage(url: url, contentMode: .fit) { _ in name }
                 .heroFrame(maxWidth: isCompact ? 260 : 340, maxHeight: isCompact ? 90 : 110,
                            alignment: centered ? .bottom : .bottomLeading)
                 .accessibilityElement(children: .ignore)

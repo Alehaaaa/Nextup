@@ -105,7 +105,11 @@ struct WatchlistView: View {
     private var grid: some View {
         let shown = editing ? order : displayed
         return ScrollView {
-            if shown.isEmpty && !isLoading {
+            if shown.isEmpty && isLoading {
+                LoadingPosterGrid()
+                    .padding(.horizontal, Theme.gutter)
+                    .padding(.vertical)
+            } else if shown.isEmpty {
                 ContentUnavailableView("Nothing Here", systemImage: "bookmark", description: Text(emptyMessage))
                     .frame(maxWidth: .infinity)
                     .padding(.top, 40)
@@ -118,7 +122,6 @@ struct WatchlistView: View {
             .padding(.horizontal, Theme.gutter)
             .padding(.vertical)
         }
-        .overlay { if isLoading && shown.isEmpty { ProgressView().controlSize(.large) } }
         .refreshable { await loadTrackers(force: true) }
     }
 

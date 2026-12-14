@@ -153,6 +153,10 @@ struct SectionStack: View {
     @Environment(AppModel.self) private var model
     let section: AppSection
     @Binding var path: NavigationPath
+    #if os(iOS)
+    @Namespace private var titleArtworkNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -166,8 +170,23 @@ struct SectionStack: View {
                 }
             }
             .navigationDestination(for: MediaItem.self) { item in
+                #if os(macOS)
                 TitleDetailView(item: item, handoff: model.heroHandoff)
+                #else
+                TitleDetailView(item: item)
+                #endif
             }
+            #if os(iOS)
+            .navigationDestination(for: ArtworkTitleRoute.self) { route in
+                let page = TitleDetailView(item: route.item, handoff: route.handoff,
+                                           animateHandoff: false, matchedArtwork: route.source?.artwork)
+                if let source = route.source, !reduceMotion {
+                    page.navigationTransition(.zoom(sourceID: source, in: titleArtworkNamespace))
+                } else {
+                    page
+                }
+            }
+            #endif
             .navigationDestination(for: AppPage.self) { AppPageView(page: $0) }
             .navigationDestination(for: BrowseSource.self) { source in
                 switch source {
@@ -178,6 +197,10 @@ struct SectionStack: View {
             }
         }
         .environment(\.pageDepth, path.count)
+        #if os(iOS)
+        .environment(\.titleArtworkNamespace, reduceMotion ? nil : titleArtworkNamespace)
+        .environment(\.openArtworkTitle) { path.append($0) }
+        #endif
         .environment(\.openInPlace) { item in
             var still = Transaction()
             still.disablesAnimations = true
@@ -191,6 +214,60 @@ extension EnvironmentValues {
     @Entry var pageDepth = 0
     /// Opens a title's page in place, without the system's push: the page animates itself.
     @Entry var openInPlace: (MediaItem) -> Void = { _ in }
+    #if os(iOS)
+    @Entry var titleArtworkNamespace: Namespace.ID? = nil
+    @Entry var openArtworkTitle: (ArtworkTitleRoute) -> Void = { _ in }
+    #endif
+}
+
+/// Identifies the exact artwork instance, even when the same title appears on multiple
+/// Spotlight pages or in multiple rows.
+struct TitleArtworkSource: Hashable {
+    let placement: String
+    let titleID: String
+    let artwork: URL
+}
+
+#if os(iOS)
+struct ArtworkTitleRoute: Hashable {
+    let item: MediaItem
+    let source: TitleArtworkSource?
+    var handoff: HeroHandoff? = nil
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.item == rhs.item && lhs.source == rhs.source
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(item)
+        hasher.combine(source)
+    }
+}
+#endif
+
+extension View {
+    func titleArtworkSource(_ source: TitleArtworkSource?) -> some View {
+        modifier(TitleArtworkTransitionSource(source: source))
+    }
+}
+
+private struct TitleArtworkTransitionSource: ViewModifier {
+    let source: TitleArtworkSource?
+    #if os(iOS)
+    @Environment(\.titleArtworkNamespace) private var namespace
+    #endif
+
+    @ViewBuilder func body(content: Content) -> some View {
+        #if os(iOS)
+        if let source, let namespace {
+            content.matchedTransitionSource(id: source, in: namespace)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
 }
 
 /// The glass gear in the top corner. Settings is a sheet on iPhone/iPad and the Settings window on the Mac.

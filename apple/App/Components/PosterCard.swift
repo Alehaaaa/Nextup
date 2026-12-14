@@ -4,6 +4,7 @@ import NextupKit
 struct ArtworkImage: View {
     let url: URL?
     var contentMode: ContentMode = .fill
+    var fallbackURL: URL? = nil
 
     var body: some View {
         // The image is an overlay on a shape that takes exactly the offered size. A filled image
@@ -12,14 +13,13 @@ struct ArtworkImage: View {
         Rectangle()
             .fill(.clear)
             .overlay {
-                AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().aspectRatio(contentMode: contentMode)
-                    case .failure:
-                        Color.primary.opacity(0.1).overlay(Image(systemName: "film").foregroundStyle(.secondary))
-                    default:
-                        Color.primary.opacity(0.1)
+                HeroImage(url: url, contentMode: contentMode, showsCachedPreview: true, previewURL: fallbackURL) { failed in
+                    if failed, let fallbackURL, fallbackURL != url {
+                        HeroImage(url: fallbackURL, contentMode: contentMode, showsCachedPreview: true) { _ in
+                            ArtworkPlaceholder()
+                        }
+                    } else {
+                        ArtworkPlaceholder(symbol: failed && url != nil ? "film" : nil)
                     }
                 }
             }
@@ -86,6 +86,10 @@ struct WideCard: View {
     var progress: Double? = nil
     var caption: String? = nil
     var showsTitle = true
+    var artworkSource: TitleArtworkSource? = nil
+    var episodeArtwork: EpisodeArtworkRequest? = nil
+    var episodeArtworkChoice: EpisodeArtworkChoice = .thumbnail
+    var artworkRevision = 0
 
     var body: some View {
         let width = self.width ?? Theme.railWideWidth
@@ -93,7 +97,13 @@ struct WideCard: View {
         // The TV app's card: the art alone, with a thin white bar along its foot once started,
         // and the title and time left underneath.
         return VStack(alignment: .leading, spacing: 6) {
-            ArtworkImage(url: item.backdropURL ?? item.posterURL)
+            Group {
+                if let episodeArtwork {
+                    EpisodeArtworkView(item: item, request: episodeArtwork, choice: episodeArtworkChoice, revision: artworkRevision)
+                } else {
+                    ArtworkImage(url: item.backdropURL ?? item.posterURL)
+                }
+            }
                 .frame(width: width, height: width / Theme.wideAspect)
                 .overlay {
                     if started {
@@ -107,6 +117,7 @@ struct WideCard: View {
                 }
                 .overlay(alignment: .topTrailing) { WatchedBadge(watched: model?.isMovieWatched(item) ?? false) }
                 .modifier(CardShape())
+                .titleArtworkSource(artworkSource)
             if showsTitle {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)

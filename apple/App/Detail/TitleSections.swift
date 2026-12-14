@@ -9,13 +9,7 @@ struct TitleLogo: View {
 
     var body: some View {
         if let logoURL {
-            AsyncImage(url: logoURL) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFit()
-                } else {
-                    text.opacity(phase.error == nil ? 0 : 1)
-                }
-            }
+            HeroImage(url: logoURL, contentMode: .fit) { _ in text }
             .frame(maxWidth: compact ? 300 : 420, maxHeight: compact ? 120 : 140)
             .accessibilityLabel(title)
         } else {

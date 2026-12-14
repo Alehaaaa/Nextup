@@ -5,6 +5,7 @@ import NextupKit
 /// itself when there is nothing to show.
 struct HomeRowView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let row: HomeRowSpec
     /// Bumped by pull to refresh.
     var refresh: Int
@@ -14,6 +15,7 @@ struct HomeRowView: View {
     @State private var state = HomeRowState()
     @State private var isLoading = false
     @State private var nextRefresh = 0
+    @State private var didAttemptInitialLoad = false
 
     /// What to draw: this view's state once loaded, else the cached copy. Reading the cache here,
     /// not only in `.task`, means the first frame after the row scrolls back in already has its
@@ -28,18 +30,22 @@ struct HomeRowView: View {
     /// elsewhere) by date, one card per title: whichever saw the title last wins.
     private var mergedContinueWatching: [MergedResume] {
         var merged: [(card: MergedResume, date: Date)] = model.continueCards().map { card in
-            (MergedResume(item: card.item, progress: card.progress, caption: card.caption, localItem: card.item), card.date)
+            (MergedResume(item: card.item, progress: card.progress, caption: card.caption, localItem: card.item,
+                          episodeArtwork: card.episodeArtwork), card.date)
         }
         for entry in paused {
             let date = entry.date ?? .distantPast
             if let index = merged.firstIndex(where: { $0.card.item.isSameTitle(as: entry.item) }) {
                 guard date > merged[index].date else { continue }
-                // Keep the local card's artwork and its Remove action.
+                // Keep the Remove action, but use the winning entry’s episode and fill missing show art.
+                merged[index].card.item = merged[index].card.item.filled(from: entry.item)
+                merged[index].card.episodeArtwork = entry.episodeArtwork
                 merged[index].card.progress = entry.progress
                 merged[index].card.caption = entry.caption
                 merged[index].date = date
             } else {
-                merged.append((MergedResume(item: entry.item, progress: entry.progress, caption: entry.caption, localItem: nil), date))
+                merged.append((MergedResume(item: entry.item, progress: entry.progress, caption: entry.caption, localItem: nil,
+                                            episodeArtwork: entry.episodeArtwork), date))
             }
         }
         return merged.sorted { $0.date > $1.date }.map(\.card)
@@ -49,14 +55,16 @@ struct HomeRowView: View {
         // A VStack, not a Group: an empty Group has no view to run `.task` on, so rows that
         // start empty would never load.
         VStack(alignment: .leading, spacing: 0) {
+            if showLoadingRail {
+                loadingRail
+            }
             switch row.kind {
             case .continueWatching(.none) where !paused.isEmpty:
                 let merged = mergedContinueWatching
                 if !merged.isEmpty {
                     rail(merged) { entry in
-                        NavigationLink(value: entry.item) {
-                            WideCard(item: entry.item, progress: entry.progress, caption: entry.caption)
-                        }
+                        wideLink(entry.item, progress: entry.progress, caption: entry.caption,
+                                 episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
                         .buttonStyle(.plain)
                         .contextMenu {
                             if let local = entry.localItem {
@@ -71,9 +79,8 @@ struct HomeRowView: View {
                 let entries = model.continueCards().filter { kind == nil || $0.item.kind == kind }
                 if !entries.isEmpty {
                     rail(entries) { entry in
-                        NavigationLink(value: entry.item) {
-                            WideCard(item: entry.item, progress: entry.progress, caption: entry.caption)
-                        }
+                        wideLink(entry.item, progress: entry.progress, caption: entry.caption,
+                                 episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
                         .buttonStyle(.plain)
                         .contextMenu { TitleContextMenu(item: entry.item) { model.removeFromContinueWatching(entry.item) } }
                     }
@@ -81,9 +88,8 @@ struct HomeRowView: View {
             case .traktPaused:
                 if !paused.isEmpty {
                     rail(paused) { entry in
-                        NavigationLink(value: entry.item) {
-                            WideCard(item: entry.item, progress: entry.progress, caption: entry.caption)
-                        }
+                        wideLink(entry.item, progress: entry.progress, caption: entry.caption,
+                                 episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
                         .buttonStyle(.plain)
                         .contextMenu { TitleContextMenu(item: entry.item) }
                     }
@@ -91,9 +97,7 @@ struct HomeRowView: View {
             case .traktCalendar:
                 if !current.upcoming.isEmpty {
                     rail(current.upcoming) { entry in
-                        NavigationLink(value: entry.item) {
-                            WideCard(item: entry.item, caption: entry.caption)
-                        }
+                        wideLink(entry.item, caption: entry.caption, episodeArtwork: entry.episodeArtwork)
                         .buttonStyle(.plain)
                         .contextMenu { TitleContextMenu(item: entry.item) }
                     }
@@ -142,7 +146,7 @@ struct HomeRowView: View {
             case .recentlyWatched:
                 if !items.isEmpty {
                     rail(items) { item in
-                        NavigationLink(value: item) { WideCard(item: item, caption: current.captions[item.id]) }
+                        wideLink(item, caption: current.captions[item.id])
                             .buttonStyle(.plain)
                             .contextMenu { TitleContextMenu(item: item) }
                     }
@@ -158,6 +162,7 @@ struct HomeRowView: View {
                 }
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showLoadingRail)
         .task(id: nextKey) {
             guard case .continueWatching = row.kind else { return }
             await model.loadNextEpisodes(again: refresh != nextRefresh)
@@ -179,7 +184,47 @@ struct HomeRowView: View {
             }
             model.homeRowCache[row.id] = loaded
             state = loaded
+            didAttemptInitialLoad = true
         }
+    }
+
+    /// Only async rows reserve space, not permanently empty local sections. Cached rows
+    /// retain their real content while refreshing instead of replacing it with skeletons.
+    private var showLoadingRail: Bool {
+        guard !didAttemptInitialLoad, current.loadedKey == nil,
+              items.isEmpty, paused.isEmpty, current.upcoming.isEmpty else { return false }
+        switch row.kind {
+        case .continueWatching(.none):
+            return model.trakt.isSignedIn && model.continueCards().isEmpty
+        case .allWatchlists:
+            return model.watchlist.isEmpty && !model.connectedWatchlistServices.isEmpty
+                && model.connectedWatchlistServices.allSatisfy { model.remoteWatchlists[$0]?.isEmpty ?? true }
+        case .top10, .traktPaused, .traktWatchlist, .traktCalendar, .addon, .tmdb, .tracker, .because, .recentlyWatched:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private var loadingRail: some View {
+        let style: (width: CGFloat, aspect: CGFloat, title: Bool, lines: Int)
+        switch row.kind {
+        case .continueWatching, .traktPaused, .traktCalendar, .recentlyWatched:
+            style = (Theme.railWideWidth, Theme.wideAspect, true, 0)
+        case .top10:
+            style = (Theme.railPosterWidth, Theme.posterAspect, false, 0)
+        case .tracker where row.look == .ranked:
+            style = (Theme.railPosterWidth, Theme.posterAspect, false, 0)
+        case .tracker where row.look == .feature:
+            style = (Theme.railWideWidth * 1.35, Theme.wideAspect, true, 2)
+        default:
+            style = model.preferences.landscapeCards
+                ? (Theme.railWideWidth, Theme.wideAspect, !model.preferences.hideCardTitles, 0)
+                : (Theme.railPosterWidth, Theme.posterAspect, !model.preferences.hideCardTitles, 0)
+        }
+        return LoadingCardRail(title: row.title, width: style.width, aspect: style.aspect,
+                               showsTitle: style.title, descriptionLines: style.lines)
+            .padding(.bottom, 30)
     }
 
     private func rail<Item: Identifiable, Card: View>(_ items: [Item], pages: Bool = false,
@@ -197,15 +242,50 @@ struct HomeRowView: View {
         let landscape = model.preferences.landscapeCards
         let showsTitle = !model.preferences.hideCardTitles
         return rail(list, pages: pages) { item in
-            NavigationLink(value: item) {
+            Group {
                 if landscape {
-                    WideCard(item: item, caption: Format.yearAndRating(item), showsTitle: showsTitle)
+                    wideLink(item, caption: Format.yearAndRating(item), showsTitle: showsTitle)
                 } else {
-                    PosterCard(item: item, caption: Format.yearAndRating(item), showsTitle: showsTitle)
+                    NavigationLink(value: item) {
+                        PosterCard(item: item, caption: Format.yearAndRating(item), showsTitle: showsTitle)
+                    }
                 }
             }
             .buttonStyle(.plain)
             .contextMenu { TitleContextMenu(item: item) }
+        }
+    }
+
+    /// Zoom only when both screens display the same backdrop, not when the card falls back
+    /// to a portrait poster. Every other title still uses the shared standard destination.
+    @ViewBuilder
+    private func wideLink(_ item: MediaItem, progress: Double? = nil,
+                          caption: String? = nil, showsTitle: Bool = true,
+                          episodeArtwork: EpisodeArtworkRequest? = nil,
+                          artworkChoice: EpisodeArtworkChoice = .thumbnail) -> some View {
+        #if os(iOS)
+        if episodeArtwork == nil, let backdrop = item.backdropURL {
+            let source = TitleArtworkSource(placement: "home-row:\(row.id)", titleID: item.id, artwork: backdrop)
+            NavigationLink(value: ArtworkTitleRoute(item: item, source: source)) {
+                WideCard(item: item, progress: progress, caption: caption, showsTitle: showsTitle,
+                         artworkSource: source)
+            }
+        } else {
+            standardWideLink(item, progress: progress, caption: caption, showsTitle: showsTitle,
+                         episodeArtwork: episodeArtwork, artworkChoice: artworkChoice)
+        }
+        #else
+        standardWideLink(item, progress: progress, caption: caption, showsTitle: showsTitle,
+                         episodeArtwork: episodeArtwork, artworkChoice: artworkChoice)
+        #endif
+    }
+
+    private func standardWideLink(_ item: MediaItem, progress: Double?, caption: String?,
+                                  showsTitle: Bool, episodeArtwork: EpisodeArtworkRequest?,
+                                  artworkChoice: EpisodeArtworkChoice) -> some View {
+        NavigationLink(value: item) {
+            WideCard(item: item, progress: progress, caption: caption, showsTitle: showsTitle,
+                     episodeArtwork: episodeArtwork, episodeArtworkChoice: artworkChoice, artworkRevision: refresh)
         }
     }
 
@@ -328,5 +408,6 @@ struct MergedResume: Identifiable, Hashable {
     var progress: Double
     var caption: String
     var localItem: MediaItem?
-    var id: String { item.id }
+    var episodeArtwork: EpisodeArtworkRequest?
+    var id: String { localItem?.id ?? item.id }
 }

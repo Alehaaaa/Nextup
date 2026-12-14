@@ -42,22 +42,26 @@ struct TitleDetailView: View {
     /// The art already on screen, kept when the details name another.
     @State private var arrivedWith: URL?
 
-    init(item: MediaItem, handoff: HeroHandoff? = nil) {
+    init(item: MediaItem, handoff: HeroHandoff? = nil,
+         animateHandoff: Bool = true, matchedArtwork: URL? = nil) {
+        _arrivedWith = State(initialValue: matchedArtwork)
         guard let handoff, handoff.item == item else {
             _item = State(initialValue: item)
             return
         }
-        _item = State(initialValue: item.filled(from: handoff.detail.item))
+        var seeded = item.filled(from: handoff.detail.item)
+        if let matchedArtwork { seeded.backdropURL = matchedArtwork }
+        _item = State(initialValue: seeded)
         _detail = State(initialValue: handoff.detail)
         _viewportHeight = State(initialValue: handoff.viewport.height)
         _viewportWidth = State(initialValue: handoff.viewport.width)
-        _arriving = State(initialValue: true)
+        _arriving = State(initialValue: animateHandoff)
         if let ready = handoff.ready {
             _ratings = State(initialValue: ready.ratings)
             _season = State(initialValue: ready.season)
             _episodes = State(initialValue: ready.episodes)
         }
-        _arrivedWith = State(initialValue: item.backdropURL)
+        _arrivedWith = State(initialValue: matchedArtwork ?? (animateHandoff ? item.backdropURL : nil))
     }
 
     var body: some View {

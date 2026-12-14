@@ -14,6 +14,7 @@ struct TraktPausedEntry: Identifiable, Hashable {
     /// When it was paused, or last watched.
     var date: Date?
     var id: String { item.id }
+    var episodeArtwork: EpisodeArtworkRequest? { EpisodeArtworkRequest(season: season, number: episode, started: progress > 0) }
 
     var caption: String {
         var parts: [String] = []
@@ -34,6 +35,7 @@ struct CalendarItem: Identifiable, Hashable {
     var episodeTitle: String?
     var airDate: Date?
     var id: String { item.playbackKey(season: season, episode: episode) }
+    var episodeArtwork: EpisodeArtworkRequest? { EpisodeArtworkRequest(season: season, number: episode) }
 
     var caption: String {
         var parts = [Episode.formatCode(season: season, episode: episode)]

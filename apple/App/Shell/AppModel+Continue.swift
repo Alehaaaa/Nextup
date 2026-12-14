@@ -8,6 +8,7 @@ struct ContinueCard: Identifiable, Hashable {
     var progress: Double
     var caption: String
     var date: Date
+    var episodeArtwork: EpisodeArtworkRequest? = nil
     var id: String { item.id }
 }
 
@@ -30,21 +31,25 @@ extension AppModel {
                 if let season = entry.season, let episode = entry.episode {
                     caption = Episode.formatLine(season: season, episode: episode, title: entry.episodeTitle)
                 }
-                return ContinueCard(item: entry.item, progress: entry.fraction, caption: caption, date: entry.updatedAt)
+                return ContinueCard(item: entry.item, progress: entry.fraction, caption: caption, date: entry.updatedAt,
+                                    episodeArtwork: EpisodeArtworkRequest(season: entry.season, number: entry.episode, started: entry.position > 0))
             }
             guard let last = lastFinished(entry) else { return nil }
             let line: String
+            let artwork: EpisodeArtworkRequest?
             switch nextEpisodes[entry.item.playbackKey(season: last.season, episode: last.episode)] {
             case .episode(let next):
                 if let airDate = next.airDate, airDate > Date() { return nil }
                 let hidden = next.title.isEmpty || hidesSpoilers(entry.item, season: next.season, episode: next.number)
                 line = Episode.formatLine(season: next.season, episode: next.number, title: hidden ? nil : next.title)
+                artwork = EpisodeArtworkRequest(episode: next)
             case .unknown:
                 line = Episode.formatCode(season: last.season, episode: last.episode + 1)
+                artwork = EpisodeArtworkRequest(season: last.season, number: last.episode + 1)
             case .some(.none), nil:
                 return nil
             }
-            return ContinueCard(item: entry.item, progress: 0, caption: "Next · \(line)", date: entry.updatedAt)
+            return ContinueCard(item: entry.item, progress: 0, caption: "Next · \(line)", date: entry.updatedAt, episodeArtwork: artwork)
         }
     }
 

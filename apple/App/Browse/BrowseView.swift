@@ -48,15 +48,24 @@ struct BrowseView: View {
         let shown = displayed
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                if let person { PersonHeader(person: person) }
+                if let ref = personRef {
+                    PersonHeader(ref: ref, detail: person)
+                    personCreditsHeader
+                }
                 if let collection, !collection.overview.isEmpty {
                     Text(collection.overview).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: 820, alignment: .leading)
                 }
-                if shown.isEmpty && !isLoading {
-                    ContentUnavailableView("Nothing Here", systemImage: "square.grid.2x2",
-                                           description: Text(loadError ?? emptyMessage))
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 40)
+                if shown.isEmpty {
+                    if personRef != nil {
+                        personCreditsStatus
+                    } else if isLoading || (page == 0 && hasMore && loadError == nil) {
+                        LoadingPosterGrid()
+                    } else {
+                        ContentUnavailableView("Nothing Here", systemImage: "square.grid.2x2",
+                                               description: Text(loadError ?? emptyMessage))
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 40)
+                    }
                 }
                 LazyVGrid(columns: Theme.posterGrid, alignment: .leading, spacing: 22) {
                     ForEach(shown) { item in
@@ -75,13 +84,12 @@ struct BrowseView: View {
             .padding(.horizontal, Theme.gutter)
             .padding(.vertical)
         }
-        .overlay { if isLoading && items.isEmpty { ProgressView().controlSize(.large) } }
-        .navigationTitle(title ?? source.title(in: model))
+        .navigationTitle(title ?? person?.ref.name ?? source.title(in: model))
         .navigationSubtitle(filterSummary)
         .inlineTitle()
         .toolbar {
-            if showsTypeMenu { ToolbarItem(placement: .primaryAction) { typeMenu } }
-            ToolbarItem(placement: .primaryAction) { sortMenu }
+            if personRef == nil && showsTypeMenu { ToolbarItem(placement: .primaryAction) { typeMenu } }
+            if personRef == nil || !items.isEmpty { ToolbarItem(placement: .primaryAction) { sortMenu } }
             if hasFilterMenu { ToolbarItem(placement: .primaryAction) { filterMenu } }
         }
         .task(id: ReloadKey(discover: discover, addonGenre: addonGenre, accounts: model.accountsRevision)) { await reload() }
@@ -111,10 +119,58 @@ struct BrowseView: View {
 
     private func caption(for item: MediaItem) -> String? {
         if let caption = captions[item.id] { return caption }
-        if let role = roles[item.id], !role.isEmpty {
-            return [item.year.map(String.init), role].compactMap { $0 }.joined(separator: " · ")
+        return personCreditCaption(item, role: roles[item.id])
+    }
+
+    private var personRef: TMDBRef? {
+        if case .person(let ref) = source { return ref }
+        return nil
+    }
+
+    @ViewBuilder
+    private var personCreditsHeader: some View {
+        if person != nil {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Credits")
+                    .font(.title3.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                if kindFilter != .all || (items.contains(where: { $0.kind == .movie })
+                    && items.contains(where: { $0.kind == .series })) {
+                    Picker("Credit type", selection: $kindFilter) {
+                        ForEach(KindFilter.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 360)
+                }
+            }
         }
-        return Format.yearAndRating(item)
+    }
+
+    @ViewBuilder
+    private var personCreditsStatus: some View {
+        if isLoading || (page == 0 && loadError == nil) {
+            LoadingPosterGrid(count: 4)
+        } else if loadError != nil {
+            ContentUnavailableView {
+                Label("Couldn’t Load This Person", systemImage: "person.crop.circle.badge.exclamationmark")
+            } description: {
+                Text("Check your connection or TMDB setup and try again.")
+            } actions: {
+                Button("Try Again") { Task { await reload() } }
+                    .buttonStyle(.bordered)
+            }
+        } else {
+            ContentUnavailableView {
+                Label("No Credits Found", systemImage: "film")
+            } description: {
+                Text(kindFilter == .all ? "No credits are listed for this person." : "No credits match the selected type.")
+            } actions: {
+                if kindFilter != .all {
+                    Button("Show All Credits") { kindFilter = .all }
+                        .buttonStyle(.bordered)
+                }
+            }
+        }
     }
 
     // MARK: Filters
@@ -248,6 +304,7 @@ struct BrowseView: View {
         hasMore = true
         isLoading = false
         loadError = nil
+        if personRef != nil { roles = [:] }
         await loadMore()
     }
 
@@ -257,7 +314,7 @@ struct BrowseView: View {
         isLoading = true
         do {
             let next = page + 1
-            let result = try await fetch(page: next)
+            let result = try await fetch(page: next, generation: gen)
             guard gen == generation else { return }
             var seen = Set(items.map(\.id))
             let fresh = result.items.filter { seen.insert($0.id).inserted }
@@ -273,7 +330,7 @@ struct BrowseView: View {
         isLoading = false
     }
 
-    private func fetch(page: Int) async throws -> BrowsePage {
+    private func fetch(page: Int, generation requestedGeneration: Int) async throws -> BrowsePage {
         let tmdb = model.tmdb
         switch source {
         case .tmdbDiscover, .genre, .company:
@@ -287,6 +344,8 @@ struct BrowseView: View {
             return BrowsePage(items: Array(try await tmdb.trendingToday().prefix(10)), hasMore: false)
         case .person(let ref):
             let detail = try await tmdb.person(id: ref.id)
+            // The profile and grid must both come from the current request, even on a quick refresh.
+            guard requestedGeneration == generation, !Task.isCancelled else { throw CancellationError() }
             person = detail
             roles = Dictionary(detail.credits.map { ($0.item.id, $0.role) }, uniquingKeysWith: { first, _ in first })
             return BrowsePage(items: detail.credits.map(\.item), hasMore: false)
@@ -333,60 +392,133 @@ struct BrowseView: View {
     }
 }
 
-/// Photo, name, what they're known for, dates, biography and a Known For row above a person's credits.
+/// Use the same year and role formatting in the Known For rail and the full credits grid.
+private func personCreditCaption(_ item: MediaItem, role: String?) -> String {
+    guard let role, !role.isEmpty else { return Format.yearAndRating(item) }
+    return [item.year.map(String.init), role].compactMap { $0 }.joined(separator: " · ")
+}
+
+/// The person's identity is available from the source immediately. The name, biography and
+/// Known For cards then fill in without replacing it with a loading overlay.
 private struct PersonHeader: View {
-    let person: PersonDetail
-    @State private var expanded = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let ref: TMDBRef
+    let detail: PersonDetail?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 16) {
-                ArtworkImage(url: person.ref.imageURL)
-                    .frame(width: 110, height: 165)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(person.ref.name).font(.title2.weight(.bold))
-                    if let known = person.knownFor { Text(known).font(.subheadline).foregroundStyle(.secondary) }
-                    ForEach(facts, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 22) {
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+            layout {
+                HeroImage(url: detail?.ref.imageURL ?? ref.imageURL) { _ in
+                    Color.primary.opacity(0.08).overlay {
+                        Image(systemName: "person.fill")
+                            .font(.title)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                Spacer(minLength: 0)
-            }
-            if !person.biography.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(person.biography)
-                        .font(.subheadline)
-                        .lineLimit(expanded ? nil : 4)
-                    Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
+                .frame(width: 100, height: 100 / Theme.posterAspect)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.corner))
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(detail?.ref.name ?? ref.name)
+                        .font(.title.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                    if let department = detail?.knownFor, !department.isEmpty {
+                        Text(department).font(.subheadline.weight(.semibold))
+                    }
+                    if let detail {
+                        if let birthday = detail.birthday {
+                            fact("Born " + birthday.formatted(date: .long, time: .omitted), symbol: "calendar")
+                        }
+                        if let place = detail.placeOfBirth, !place.isEmpty {
+                            fact(place, symbol: "mappin")
+                        }
+                        if let deathday = detail.deathday {
+                            fact("Died " + deathday.formatted(date: .long, time: .omitted), symbol: "calendar")
+                        }
+                    }
                 }
-                .frame(maxWidth: 820, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !person.knownForCredits.isEmpty {
-                PosterRail(title: "Known For", items: person.knownForCredits) { credit in
+
+            if let biography = detail?.biography.trimmingCharacters(in: .whitespacesAndNewlines),
+               !biography.isEmpty {
+                PersonBiography(text: biography)
+                    .id(ref.id)
+            }
+
+            if let credits = detail?.knownForCredits, !credits.isEmpty {
+                PosterRail(title: "Known For", items: credits) { credit in
                     NavigationLink(value: credit.item) {
-                        PosterCard(item: credit.item, caption: [credit.item.year.map(String.init), credit.role.isEmpty ? nil : credit.role]
-                            .compactMap { $0 }.joined(separator: " · "))
+                        PosterCard(item: credit.item, caption: personCreditCaption(credit.item, role: credit.role))
                     }
                     .buttonStyle(.plain)
                     .contextMenu { TitleContextMenu(item: credit.item) }
                 }
-                // The page already insets its content; the row runs edge to edge like every other row.
+                // Restore the shared rail’s edge-to-edge scrolling within the inset browse page.
                 .padding(.horizontal, -Theme.gutter)
-                .padding(.vertical, 4)
             }
-            Text("Credits").font(.title3.weight(.bold))
         }
     }
 
-    private var facts: [String] {
-        var lines: [String] = []
-        if let birthday = person.birthday {
-            var line = "Born " + birthday.formatted(date: .long, time: .omitted)
-            if let place = person.placeOfBirth, !place.isEmpty { line += " in \(place)" }
-            lines.append(line)
+    private func fact(_ text: String, symbol: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+    }
+}
+
+private struct PersonBiography: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+    @State private var fullHeight: CGFloat = 0
+    @State private var collapsedHeight: CGFloat = 0
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("About")
+                .font(.title3.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            biography
+                .lineLimit(expanded ? nil : 4)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(alignment: .topLeading) {
+                    biography.fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                        .hidden()
+                        .accessibilityHidden(true)
+                }
+                .background(alignment: .topLeading) {
+                    biography.lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { collapsedHeight = $0 }
+                        .hidden()
+                        .accessibilityHidden(true)
+                }
+            if expanded || fullHeight > collapsedHeight + 1 {
+                Button {
+                    if reduceMotion { expanded.toggle() }
+                    else { withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() } }
+                } label: {
+                    Label(expanded ? "Read Less" : "Read More",
+                          systemImage: expanded ? "chevron.up" : "chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+            }
         }
-        if let deathday = person.deathday { lines.append("Died " + deathday.formatted(date: .long, time: .omitted)) }
-        return lines
+        .frame(maxWidth: 820, alignment: .leading)
+    }
+
+    private var biography: some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

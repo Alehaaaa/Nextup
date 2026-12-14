@@ -20,13 +20,7 @@ struct PlaybackLoadingView: View {
             VStack(spacing: 22) {
                 Group {
                     if let logoURL {
-                        AsyncImage(url: logoURL) { phase in
-                            if let image = phase.image {
-                                image.resizable().scaledToFit()
-                            } else {
-                                title.opacity(phase.error == nil ? 0 : 1)
-                            }
-                        }
+                        HeroImage(url: logoURL, contentMode: .fit) { _ in title }
                         .frame(maxWidth: 420, maxHeight: 140)
                     } else {
                         title

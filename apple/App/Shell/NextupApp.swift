@@ -32,8 +32,8 @@ struct NextupApp: App {
     #endif
 
     init() {
-        // Artwork is fetched by AsyncImage through the shared session: a larger cache stops posters
-        // reloading (and flashing) every time a row scrolls back into view.
+        // Keep the shared session's compressed artwork responses on disk; the artwork store
+        // separately bounds decoded images and coalesces in-flight requests.
         URLCache.shared = URLCache(memoryCapacity: 96 << 20, diskCapacity: 768 << 20)
         Log.start(header: Self.logHeader)
         #if os(iOS)

@@ -8,7 +8,7 @@ struct SkipAndUpNext: View {
     var body: some View {
         Group {
             if session.upNextVisible, let next = session.nextEpisode {
-                UpNextCard(episode: next, countdown: session.countdown,
+                UpNextCard(episode: next, showBackdropURL: session.request.item.backdropURL, countdown: session.countdown,
                            play: { Task { await session.playNext() } },
                            dismiss: { session.dismissUpNext() })
                     .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -31,13 +31,14 @@ struct SkipAndUpNext: View {
 
 private struct UpNextCard: View {
     let episode: Episode
+    let showBackdropURL: URL?
     let countdown: Int
     let play: () -> Void
     let dismiss: () -> Void
 
     var body: some View {
         HStack(spacing: 14) {
-            ArtworkImage(url: episode.stillURL)
+            EpisodeStillImage(still: episode.stillURL, backdrop: showBackdropURL)
                 .frame(width: 128, height: 72)
                 .clipShape(.rect(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 4) {

@@ -65,7 +65,8 @@ extension TitleDetailView {
                                 Button { openSources(for: saved) } label: {
                                     EpisodeCard(episode: saved, progress: progress(for: saved), watched: isWatched(saved),
                                                 hidesSpoilers: hidesSpoilers(saved),
-                                                width: isCompact ? 220 : 300, download: record, showsSeason: true)
+                                                width: isCompact ? 220 : 300, download: record, showsSeason: true,
+                                                showBackdropURL: item.backdropURL)
                                 }
                                 .buttonStyle(.plain)
                                 .contextMenu { episodeMenu(saved) }
@@ -88,7 +89,8 @@ extension TitleDetailView {
             seasonMenu.padding(.horizontal, Theme.gutter)
 
             if loadingEpisodes {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+                LoadingCardRail(width: isCompact ? 260 : 300, aspect: Theme.wideAspect,
+                                descriptionLines: 4, spacing: 20)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 20) {
@@ -96,7 +98,8 @@ extension TitleDetailView {
                             Button { openSources(for: episode) } label: {
                                 EpisodeCard(episode: episode, progress: progress(for: episode), watched: isWatched(episode),
                                             hidesSpoilers: hidesSpoilers(episode),
-                                            width: isCompact ? 260 : 300, download: downloadRecord(for: episode))
+                                            width: isCompact ? 260 : 300, download: downloadRecord(for: episode),
+                                            showBackdropURL: item.backdropURL)
                             }
                             .buttonStyle(.plain)
                             .contextMenu { episodeMenu(episode) }

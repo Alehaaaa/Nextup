@@ -5,7 +5,9 @@ import NextupKit
 /// Continue Watching, Top 10, watchlist and favourites, tracker rows, then addon catalogs.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var heroes: [MediaItem] = []
+    @State private var didResolveSpotlight = false
     @State private var heroInfo: [String: HeroInfo] = [:]
     @State private var refresh = 0
     #if os(macOS)
@@ -19,10 +21,15 @@ struct HomeView: View {
     @State private var stage = HeroStage()
     @Environment(\.pageDepth) private var pageDepth
     @Environment(\.openInPlace) private var openInPlace
+    #if os(iOS)
+    @Environment(\.openArtworkTitle) private var openArtworkTitle
+    #endif
 
     var body: some View {
         let rows = model.homeRows
         let showHero = !heroes.isEmpty && model.preferences.showHero
+        let waitingForHero = model.preferences.showHero && !didResolveSpotlight
+            && (model.hasTMDB || !model.browsableCatalogs.isEmpty)
         ScrollView {
             HomeStack {
                 if showHero {
@@ -30,6 +37,11 @@ struct HomeView: View {
                                  opening: openingHero, stage: stage, open: openDetails, shown: prepareDetails)
                         // The art runs on under the first row, which draws on top of it.
                         .padding(.bottom, 16 - HeroPage.overlap)
+                        .transition(.opacity)
+                } else if waitingForHero {
+                    SpotlightLoading(height: HeroPage.height(forViewport: viewport.height))
+                        .padding(.bottom, 16 - HeroPage.overlap)
+                        .transition(.opacity)
                 }
                 ForEach(rows) { row in
                     HomeRowView(row: row, refresh: refresh)
@@ -48,9 +60,10 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
             }
             .padding(.bottom, 40)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: waitingForHero)
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
-        .ignoresSafeArea(edges: showHero ? .top : [])
+        .ignoresSafeArea(edges: showHero || waitingForHero ? .top : [])
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { viewport = $0 }
         .onChange(of: pageDepth) { _, depth in
             guard depth == 0, openingHero else { return }
@@ -94,9 +107,15 @@ struct HomeView: View {
         }
     }
 
-    /// The page takes over in the very next frame, with the same art and title card in the same
-    /// place, and springs into its own layout while the rest comes in.
-    private func openDetails(_ item: MediaItem) {
+    private func openDetails(_ item: MediaItem, source: TitleArtworkSource?) {
+        #if os(iOS)
+        // The system owns both directions; the route carries the metadata already on screen.
+        let handoff = heroInfo[item.id]?.detail.map {
+            HeroHandoff(item: item, detail: $0, viewport: viewport, ready: stage.ready[item.id])
+        }
+        openArtworkTitle(ArtworkTitleRoute(item: item, source: source, handoff: handoff))
+        #else
+        // Keep the Mac's existing in-place handoff.
         guard !openingHero else { return }
         guard let detail = heroInfo[item.id]?.detail else {
             openInPlace(item)
@@ -110,6 +129,7 @@ struct HomeView: View {
             stage.returning = true
         }
         openInPlace(item)
+        #endif
     }
 
     /// Looks up what the page adds to the title in view, so it is all there on the click.
@@ -166,6 +186,7 @@ struct HomeView: View {
         }
         guard !Task.isCancelled else { return }
         if chosen.map(\.id) != heroes.map(\.id) { heroes = chosen }
+        didResolveSpotlight = true
         guard tmdb.isConfigured else { return }
         // Logo, genres and rating for each page's title card.
         var info: [String: HeroInfo] = [:]
@@ -179,10 +200,11 @@ struct HomeView: View {
             }
             for await (id, value) in group { if let value { info[id] = value } }
         }
+        guard !Task.isCancelled else { return }
         heroInfo = info
-        // All the art in memory, so no swipe waits for a picture.
-        for url in heroes.flatMap({ [$0.backdropURL, info[$0.id]?.logoURL] }).compactMap({ $0 }) {
-            Task { _ = await HeroImageStore.shared.load(url) }
+        // The visible page owns its image tasks. Warm just its neighbour, not every hero.
+        if let next = heroes.dropFirst().first, let artwork = next.backdropURL {
+            _ = await HeroImageStore.shared.load(artwork)
         }
     }
 }
@@ -230,7 +252,7 @@ private struct HeroCarousel: View {
     let width: CGFloat
     let opening: Bool
     let stage: HeroStage
-    let open: (MediaItem) -> Void
+    let open: (MediaItem, TitleArtworkSource?) -> Void
     let shown: (MediaItem) async -> Void
     @Environment(AppModel.self) private var model
     /// Counts on past the last title and back before the first, so the titles go round for ever.
@@ -300,7 +322,11 @@ private struct HeroCarousel: View {
 
     private func heroPage(_ number: Int) -> some View {
         let item = items[position(number)]
-        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), height: height, width: width, stage: stage) { open(item) }
+        let source = item.backdropURL.map {
+            TitleArtworkSource(placement: "spotlight:\(number)", titleID: item.id, artwork: $0)
+        }
+        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), height: height, width: width,
+                        stage: stage, artworkSource: source) { open(item, source) }
     }
 
     @ViewBuilder
@@ -337,6 +363,7 @@ struct HeroPage: View {
     let height: CGFloat
     let width: CGFloat
     let stage: HeroStage
+    let artworkSource: TitleArtworkSource?
     let open: () -> Void
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.isCompactWidth) private var isCompact
@@ -378,6 +405,7 @@ struct HeroPage: View {
                 .clipped()
                 #if os(iOS)
                 .backgroundExtensionEffect()
+                .titleArtworkSource(artworkSource)
                 #endif
             // Darken the left, where the title card sits, then fade into the page below (on top,
             // so the bottom edge matches the page exactly).
@@ -531,6 +559,34 @@ private struct SettingsButton: View {
     }
 }
 #endif
+
+/// Keep the same Spotlight footprint until a title or a confirmed empty response arrives.
+private struct SpotlightLoading: View {
+    @Environment(\.isCompactWidth) private var isCompact
+    @Environment(\.verticalSizeClass) private var verticalSize
+    let height: CGFloat
+
+    var body: some View {
+        let centered = isCompact && verticalSize != .compact
+        ZStack(alignment: .bottom) {
+            ArtworkPlaceholder()
+            LinearGradient(colors: [.clear, Theme.background], startPoint: .center, endPoint: .bottom)
+            VStack(alignment: centered ? .center : .leading, spacing: 10) {
+                Text("Spotlight title").font(.largeTitle.bold())
+                Text("Year   •   Genre").font(.subheadline)
+                Text("Play title").font(.headline).padding(.top, 6)
+            }
+            .redacted(reason: .placeholder)
+            .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
+            .padding(.leading, verticalSize == .compact ? 72 : Theme.gutter)
+            .padding(.trailing, Theme.gutter)
+            .padding(.bottom, 56 + HeroPage.overlap)
+        }
+        .frame(height: height + HeroPage.overlap)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
 
 /// The page's column. On the Mac a LazyVStack whose first children are empty rows lays out
 /// nothing at all (Home came up blank), so it uses a plain VStack there; Home has few rows.

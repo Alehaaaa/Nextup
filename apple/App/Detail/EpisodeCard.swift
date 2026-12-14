@@ -13,6 +13,7 @@ struct EpisodeCard: View {
     var download: DownloadRecord? = nil
     /// "SEASON 1, EPISODE 2" instead of "EPISODE 2", for rails that mix seasons.
     var showsSeason = false
+    var showBackdropURL: URL? = nil
 
     private var isUpcoming: Bool { episode.airDate.map { $0 > Date() } ?? false }
 
@@ -46,7 +47,7 @@ struct EpisodeCard: View {
     }
 
     private var still: some View {
-        ArtworkImage(url: episode.stillURL)
+        EpisodeStillImage(still: episode.stillURL, backdrop: showBackdropURL)
             .frame(width: width, height: width * 9 / 16)
             // Behind a missing still, which is see-through: blurred alone it came out light grey.
             .background(Color(white: 0.16))

@@ -12,8 +12,10 @@ struct MPVPlayerScreen: View {
     let onClose: () -> Void
     @State private var scrubbing: Double?
     @State private var size: CGSize = .zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Until the picture first moves, the title's art and a spinner cover the screen.
     @State private var started = false
+    @State private var closing = false
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -40,7 +42,7 @@ struct MPVPlayerScreen: View {
             }
             if !started && player.failure == nil && !onTV {
                 PlaybackLoadingView(item: session.request.item, logoURL: session.info.logoURL,
-                                    subtitle: session.info.episodeLine, message: "Opening the stream…", onCancel: onClose)
+                                    subtitle: session.info.episodeLine, message: "Opening the stream…", onCancel: closePlayer)
                     .transition(.opacity)
             }
             if let failure = player.failure {
@@ -49,7 +51,7 @@ struct MPVPlayerScreen: View {
                 } description: {
                     Text(failure)
                 } actions: {
-                    Button("Close") { onClose() }.buttonStyle(.glass)
+                    Button("Close", action: closePlayer).buttonStyle(.glass)
                 }
             }
             // X-Ray and friends are for the film itself, not its trailer.
@@ -65,7 +67,7 @@ struct MPVPlayerScreen: View {
             .opacity(session.controlsVisible ? 1 : 0)
             .allowsHitTesting(session.controlsVisible)
             .animation(.easeInOut(duration: 0.25), value: session.controlsVisible)
-            .animation(.smooth(duration: 0.3), value: xrayPanelShowing)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: pausedPanelShowing)
             SkipAndUpNext(session: session)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .padding(.bottom, session.controlsVisible ? 72 : 0)
@@ -83,8 +85,8 @@ struct MPVPlayerScreen: View {
         }
         .preferredColorScheme(.dark)
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
-        .onChange(of: player.isLoaded && !player.isBuffering) { _, playing in
-            if playing { withAnimation(.easeOut(duration: 0.35)) { started = true } }
+        .onChange(of: player.isLoaded && !player.isBuffering, initial: true) { _, playing in
+            if playing { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.35)) { started = true } }
         }
         .onChange(of: session.request.playbackKey) { started = false }
         .onChange(of: player.failure) { _, failure in
@@ -117,16 +119,23 @@ struct MPVPlayerScreen: View {
 
     private var context: PlayerOverlayContext {
         PlayerOverlayContext(request: session.request, position: session.position, duration: session.duration,
+                             info: session.info, showsPausedPanel: pausedPanelShowing, isCompact: compact,
                              isPaused: session.isPaused, controlsVisible: session.controlsVisible,
                              subtitleCue: player.subtitleCue,
                              play: { session.play() }, pause: { session.pause() }, seek: { session.seek(to: $0) },
                              playEpisode: { episode in Task { await session.play(episode: episode) } })
     }
 
-    /// Matches XRayOverlay: its tabbed cards show while paused, when there is room for them.
-    private var xrayPanelShowing: Bool {
-        session.isPaused && !session.request.isClip && !PlayerOverlays.registered.isEmpty
-            && size.height >= 600 && size.width > size.height
+    /// One visibility rule for the paused tabs and the in-player details they replace.
+    private var pausedPanelShowing: Bool {
+        !closing && (started || onTV) && player.failure == nil && session.controlsVisible && session.isPaused
+            && !session.request.isClip && !PlayerOverlays.registered.isEmpty
+    }
+
+    private func closePlayer() {
+        guard !closing else { return }
+        closing = true
+        onClose()
     }
 
     private var onTV: Bool {
@@ -180,7 +189,7 @@ struct MPVPlayerScreen: View {
 
     private var topControls: some View {
         HStack(spacing: 12) {
-            transportButton("Close", "xmark", size: PlayerGlyph.barSize, glyph: PlayerGlyph.barGlyph) { onClose() }
+            transportButton("Close", "xmark", size: PlayerGlyph.barSize, glyph: PlayerGlyph.barGlyph, action: closePlayer)
                 .keyboardShortcut(.cancelAction)
             Spacer()
             #if os(iOS)
@@ -211,8 +220,8 @@ struct MPVPlayerScreen: View {
             Spacer()
 
             VStack(alignment: .leading, spacing: 8) {
-                // Paused, the X-Ray panel (Info, InSight, Up Next) takes this spot with its own cards.
-                if !xrayPanelShowing {
+                // Paused, the tabbed panel renders this same information in its Info tab.
+                if !pausedPanelShowing {
                     PlayerInfoBlock(info: session.info, compact: compact, short: landscapePhone)
                         .heroScaled(compact ? 1 : HeroScale.factor(for: size))
                         .transition(.opacity)

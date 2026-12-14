@@ -144,6 +144,11 @@ struct HomeAppearanceSection: View {
         }
         Section {
             Toggle("One Continue Watching Row", isOn: $model.preferences.mergeContinueWatching)
+            Picker("Continue Watching Artwork", selection: $model.preferences.continueWatchingArtwork) {
+                ForEach(EpisodeArtworkChoice.allCases) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
             Toggle("One Watchlist Row", isOn: $model.preferences.mergeWatchlists)
         } footer: {
             Text("Puts movies, shows and your connected accounts together instead of in a row each.")

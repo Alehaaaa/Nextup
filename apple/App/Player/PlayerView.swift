@@ -8,6 +8,9 @@ struct PlayerOverlayContext {
     let request: PlaybackRequest
     let position: Double
     let duration: Double
+    let info: PlayerInfo
+    let showsPausedPanel: Bool
+    let isCompact: Bool
     let isPaused: Bool
     let controlsVisible: Bool
     /// The subtitle line on screen, in file time, when a subtitle track is on.
@@ -47,10 +50,13 @@ enum NativePlayer {
     private static var host: UIViewController?
 
     static func present(_ request: PlaybackRequest, model: AppModel) {
+        // A second play tap must not stack a host over one that's already on screen.
+        guard host?.presentingViewController == nil, let presenter = topViewController() else { return }
         finish()
         let session = MPVSession(request: request, model: model)
         let host = UIHostingController(rootView: MPVPlayerScreen(session: session) { NativePlayer.close() })
         host.modalPresentationStyle = .fullScreen
+        host.modalTransitionStyle = .crossDissolve
         // Controls float over video, so they always use the dark look, even when the app is in light mode.
         host.overrideUserInterfaceStyle = .dark
         host.view.backgroundColor = .black
@@ -59,28 +65,35 @@ enum NativePlayer {
         pip.onStart = { [weak host] in
             // Started from the button inside the app: step aside so the app can be used.
             if UIApplication.shared.applicationState == .active, host?.presentingViewController != nil {
-                host?.dismiss(animated: true)
+                host?.dismiss(animated: !UIAccessibility.isReduceMotionEnabled)
             }
         }
         pip.onRestore = { [weak host] completion in
-            guard let host, host.presentingViewController == nil, let top = topViewController() else { completion(true); return }
-            top.present(host, animated: true) { completion(true) }
+            guard let host, self.host === host else { completion(false); return }
+            if host.presentingViewController != nil { completion(true); return }
+            guard let top = topViewController() else { completion(false); return }
+            top.present(host, animated: !UIAccessibility.isReduceMotionEnabled) { completion(true) }
         }
         pip.onStop = { [weak host] in
             // Closed from the floating window: playback is over.
-            if host?.presentingViewController == nil { finish() }
+            if let host, self.host === host, host.presentingViewController == nil { finish() }
         }
 
         self.session = session
         self.host = host
-        topViewController()?.present(host, animated: true)
+        presenter.present(host, animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
     /// The close button.
     static func close() {
-        let host = self.host
-        finish()
-        host?.dismiss(animated: true)
+        guard let host, !host.isBeingDismissed else { return }
+        guard host.presentingViewController != nil else { finish(); return }
+        // Keep the last frame in the host until UIKit's fade has finished.
+        session?.pause()
+        host.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) {
+            guard self.host === host else { return }
+            finish()
+        }
     }
 
     private static func finish() {

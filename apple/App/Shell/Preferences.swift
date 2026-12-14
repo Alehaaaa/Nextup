@@ -50,6 +50,7 @@ struct Preferences: Codable, Equatable {
     var mergeWatchlists = false
     /// Landscape artwork on catalog rows (the Flutter app's default), else posters.
     var landscapeCards = true
+    var continueWatchingArtwork: EpisodeArtworkChoice = .thumbnail
     var hideCardTitles = false
     /// Blur the stills, titles and synopses of episodes not watched yet (details and downloads).
     var hideSpoilers = false
@@ -81,6 +82,7 @@ struct Preferences: Codable, Equatable {
         var homeRowOrder: [String]
         var homeRowVisibility: [String: Bool]
         var mergeContinueWatching, mergeWatchlists, landscapeCards, hideCardTitles: Bool
+        var continueWatchingArtwork: EpisodeArtworkChoice?
         var quickAccess: [String]
         var collections: [HomeCollection]
     }
@@ -91,6 +93,7 @@ struct Preferences: Codable, Equatable {
                        homeRowOrder: homeRowOrder, homeRowVisibility: homeRowVisibility,
                        mergeContinueWatching: mergeContinueWatching, mergeWatchlists: mergeWatchlists,
                        landscapeCards: landscapeCards, hideCardTitles: hideCardTitles,
+                       continueWatchingArtwork: continueWatchingArtwork,
                        quickAccess: quickAccess.map(\.rawValue), collections: collections)
         }
         set {
@@ -98,6 +101,7 @@ struct Preferences: Codable, Equatable {
             homeRowOrder = newValue.homeRowOrder; homeRowVisibility = newValue.homeRowVisibility
             mergeContinueWatching = newValue.mergeContinueWatching; mergeWatchlists = newValue.mergeWatchlists
             landscapeCards = newValue.landscapeCards; hideCardTitles = newValue.hideCardTitles
+            if let artwork = newValue.continueWatchingArtwork { continueWatchingArtwork = artwork }
             quickAccess = newValue.quickAccess.compactMap(QuickAccess.init(rawValue:))
             collections = newValue.collections
         }
@@ -136,6 +140,7 @@ struct Preferences: Codable, Equatable {
         mergeContinueWatching = try c.decodeIfPresent(Bool.self, forKey: .mergeContinueWatching) ?? d.mergeContinueWatching
         mergeWatchlists = (try? c.decodeIfPresent(Bool.self, forKey: .mergeWatchlists)) ?? d.mergeWatchlists
         landscapeCards = try c.decodeIfPresent(Bool.self, forKey: .landscapeCards) ?? d.landscapeCards
+        continueWatchingArtwork = (try? c.decodeIfPresent(EpisodeArtworkChoice.self, forKey: .continueWatchingArtwork)) ?? d.continueWatchingArtwork
         hideCardTitles = try c.decodeIfPresent(Bool.self, forKey: .hideCardTitles) ?? d.hideCardTitles
         hideSpoilers = (try? c.decodeIfPresent(Bool.self, forKey: .hideSpoilers)) ?? d.hideSpoilers
         hideWatchedInDiscovery = (try? c.decodeIfPresent(Bool.self, forKey: .hideWatchedInDiscovery)) ?? d.hideWatchedInDiscovery

@@ -71,9 +71,7 @@ struct ReelPage: View {
             HStack(alignment: .bottom, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
                     if let logo = reel.logo {
-                        AsyncImage(url: logo) { image in
-                            image.resizable().scaledToFit()
-                        } placeholder: {
+                        HeroImage(url: logo, contentMode: .fit) { _ in
                             Text(reel.item.title).font(.title2.bold())
                         }
                         .frame(maxWidth: 240, maxHeight: 80, alignment: .bottomLeading)

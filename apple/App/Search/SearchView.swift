@@ -8,6 +8,7 @@ struct SearchView: View {
     @State private var people: [TMDBRef] = []
     @State private var isSearching = false
     @State private var message: String?
+    @State private var didLoadDiscovery = false
     @State private var trendingMovies: [MediaItem] = []
     @State private var trendingSeries: [MediaItem] = []
     @State private var picks: [MediaItem] = []
@@ -50,7 +51,15 @@ struct SearchView: View {
 
     private var titleResults: some View {
         ScrollView {
-            if query.isEmpty && !(trendingMovies.isEmpty && trendingSeries.isEmpty && movieGenres.isEmpty) {
+            if query.isEmpty && model.tmdb.isConfigured && !didLoadDiscovery {
+                VStack(spacing: 28) {
+                    LoadingCardRail(title: "What Should I Watch", width: Theme.railPosterWidth, showsTitle: false)
+                    LoadingCardRail(title: "Trending Movies", width: Theme.railPosterWidth)
+                }
+                .padding(.vertical, 16)
+            } else if !query.isEmpty && isSearching && results.isEmpty && people.isEmpty && matchingGenres.isEmpty {
+                LoadingPosterGrid().padding()
+            } else if query.isEmpty && !(trendingMovies.isEmpty && trendingSeries.isEmpty && movieGenres.isEmpty) {
                 discover
             } else if results.isEmpty && people.isEmpty && matchingGenres.isEmpty {
                 ContentUnavailableView {
@@ -76,7 +85,11 @@ struct SearchView: View {
                 .padding()
             }
         }
-        .overlay(alignment: .top) { if isSearching { ProgressView().padding() } }
+        .overlay(alignment: .top) {
+            if isSearching && (!results.isEmpty || !people.isEmpty || !matchingGenres.isEmpty) {
+                ProgressView().padding()
+            }
+        }
     }
 
     /// Genres whose name matches what's typed, movies first, each name once.
@@ -208,14 +221,17 @@ struct SearchView: View {
         async let peopleNow = tmdb.popularPeople()
         async let genresMovie = tmdb.genres(kind: .movie)
         async let genresSeries = tmdb.genres(kind: .series)
-        trendingMovies = (try? await movies) ?? []
-        trendingSeries = (try? await series) ?? []
+        let result = await (try? movies, try? series, try? topMovies, try? topSeries,
+                            try? peopleNow, try? genresMovie, try? genresSeries)
+        guard !Task.isCancelled else { return }
+        trendingMovies = result.0 ?? []
+        trendingSeries = result.1 ?? []
         // Ranked mix of well-rated titles, alternating movies and shows.
-        let a = (try? await topMovies) ?? [], b = (try? await topSeries) ?? []
-        picks = Array(zip(a, b).flatMap { [$0, $1] }.prefix(8))
-        popularPeople = (try? await peopleNow) ?? []
-        movieGenres = (try? await genresMovie) ?? []
-        seriesGenres = (try? await genresSeries) ?? []
+        picks = Array(zip(result.2 ?? [], result.3 ?? []).flatMap { [$0, $1] }.prefix(8))
+        popularPeople = result.4 ?? []
+        movieGenres = result.5 ?? []
+        seriesGenres = result.6 ?? []
+        didLoadDiscovery = true
     }
 
     private func search(_ text: String) async {
