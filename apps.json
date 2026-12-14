@@ -3,7 +3,7 @@
   "identifier": "io.github.alehaaaa.nextup.native.commits",
   "subtitle": "The native SwiftUI Nextup for iPhone and iPad, built from every commit.",
   "description": "Nextup is an independent, unofficial fork of Debrify with a Reels feed, Continue Watching synced across Trakt, Simkl and MDBList, offline-first downloads and a reworked glass interface.\n\nEvery commit to swift in Alehaaaa/nextup is built automatically and published here with a changelog of what changed since the previous build, so updates show up right in SideStore or AltStore. The source keeps the last few builds, so you can always roll back.\n\nNot affiliated with or endorsed by the official Debrify project.",
-  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/4f120f850e70bce443063303953f08c41b03d275/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/df39fe4fdd8659b04cd74a682aff299f83b3a8f7/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
   "website": "https://github.com/Alehaaaa/nextup",
   "tintColor": "#7C4DFF",
   "featuredApps": [
@@ -16,11 +16,20 @@
       "developerName": "Alehaaaa",
       "subtitle": "Native beta of Nextup for iPhone and iPad.",
       "localizedDescription": "A native SwiftUI rebuild of Nextup, shared with the Mac app. It is in early development and does not yet have every feature of the main app.\n\n• TMDB home rows, search and title pages\n• Stremio addons for catalogs and streams\n• Real-Debrid and TorBox playback\n• Trakt sign-in, scrobbling, paused items and watchlist\n• Continue Watching on this device\n\nNextup doesn't host or provide any content; you connect the services you already use.\n\nThese are untested builds of every commit, made by GitHub Actions. SideStore or AltStore re-signs them with your own certificate on install. Nextup is an independent fork of Debrify and isn't affiliated with the official project.",
-      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/4f120f850e70bce443063303953f08c41b03d275/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/df39fe4fdd8659b04cd74a682aff299f83b3a8f7/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
       "tintColor": "#7C4DFF",
       "category": "entertainment",
       "screenshots": {},
       "versions": [
+        {
+          "version": "0.1.126",
+          "buildVersion": "202612141350",
+          "date": "2026-12-14T13:57:19Z",
+          "localizedDescription": "What's new:\n• Smooth native iOS loading, episode artwork, and transitions (df39fe4f)\n\nBuild 202612141350 from swift@df39fe4\nhttps://github.com/Alehaaaa/nextup/compare/4f120f8...df39fe4",
+          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-126-df39fe4/nextup-native-ios-126-df39fe4.ipa",
+          "size": 18469822,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "0.1.125",
           "buildVersion": "202612140951",
@@ -100,15 +109,6 @@
           "localizedDescription": "What's new:\n• Watchlist: one bookmark across Nextup, Trakt, Simkl and MDBList (474ac7cb)\n• Show page: the Downloaded row's Auto-Download button lists the counts directly (e9a86daa)\n• Filters: Type and Sort get their own toolbar buttons; Watchlist edits in the grid (f11ffee2)\n• Known For: titles people tie the person to, checked on real TMDB data (9d2dee6e)\n\nBuild 202612091330 from swift@474ac7c\nhttps://github.com/Alehaaaa/nextup/compare/52b04e1...474ac7c",
           "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-115-474ac7c/nextup-native-ios-115-474ac7c.ipa",
           "size": 17236877,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.111",
-          "buildVersion": "202612091300",
-          "date": "2026-12-09T13:07:26Z",
-          "localizedDescription": "What's new:\n• Cleanup: Home rows split into spec, view and editor; one ranked item and caption helper (52b04e1d)\n\nBuild 202612091300 from swift@52b04e1\nhttps://github.com/Alehaaaa/nextup/compare/cbbc164...52b04e1",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-111-52b04e1/nextup-native-ios-111-52b04e1.ipa",
-          "size": 17453328,
           "minOSVersion": "26.0"
         }
       ],
