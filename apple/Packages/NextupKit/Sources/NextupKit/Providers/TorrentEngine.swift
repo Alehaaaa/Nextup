@@ -118,8 +118,8 @@ public struct TorrentEngine: Identifiable, Sendable {
         var seen = Set<String>()
         var cursor: String?
         for page in 0..<maxPages {
-            let (data, _) = try await request(type: type, query: query, page: page, cursor: cursor, http: http)
-            guard let payload = decode(data, type: type) else { break }
+            let (data, response) = try await request(type: type, query: query, page: page, cursor: cursor, http: http)
+            guard let payload = decode(data, type: type, charset: response.textEncodingName) else { break }
             if !passesChecks(payload) { break }
             let items = extractItems(payload, type: type)
             for item in items {
@@ -249,9 +249,9 @@ public struct TorrentEngine: Identifiable, Sendable {
 
     private var responseFormat: [String: Any] { root["response_format"] as? [String: Any] ?? [:] }
 
-    func decode(_ data: Data, type: String) -> Any? {
+    func decode(_ data: Data, type: String, charset: String? = nil) -> Any? {
         switch responseFormat["type"] as? String {
-        case "rss": return RSSItems.parse(data)
+        case "rss": return RSSItems.parse(data, charset: charset)
         case "jina_wrapped":
             if let json = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) {
                 if let content = ((json as? [String: Any])?["data"] as? [String: Any])?["content"] as? String,
@@ -437,12 +437,38 @@ public struct TorrentEngine: Identifiable, Sendable {
 /// RSS `<item>` children as a dictionary, namespace prefixes dropped (`nyaa:seeders` → `seeders`),
 /// with `size` turned into `size_bytes` the way the Flutter app does.
 enum RSSItems {
-    static func parse(_ data: Data) -> Any? {
+    static func parse(_ data: Data, charset: String? = nil) -> Any? {
         let delegate = Delegate()
-        let parser = XMLParser(data: data)
+        let parser = XMLParser(data: xmlData(data, charset: charset))
         parser.delegate = delegate
         parser.parse()
         return ["channel": ["item": delegate.items]]
+    }
+
+    /// XMLParser sees only the body. Apply a supported HTTP charset before handing it over,
+    /// while letting XMLParser read any byte-order mark and the declaration when no header exists.
+    private static func xmlData(_ data: Data, charset: String?) -> Data {
+        guard !data.starts(with: [0xEF, 0xBB, 0xBF]),
+              !data.starts(with: [0xFF, 0xFE]), !data.starts(with: [0xFE, 0xFF]),
+              let charset = charset?.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'"))).lowercased()
+        else { return data }
+        let decoded: String?
+        switch charset {
+        case "iso-8859-1", "iso8859-1", "latin1", "latin-1":
+            decoded = String(String.UnicodeScalarView(data.map { Unicode.Scalar($0) }))
+        case "windows-1252", "cp1252": decoded = String(data: data, encoding: .windowsCP1252)
+        case "utf-8", "utf8": decoded = String(data: data, encoding: .utf8)
+        case "utf-16le": decoded = String(data: data, encoding: .utf16LittleEndian)
+        case "utf-16be": decoded = String(data: data, encoding: .utf16BigEndian)
+        default: return data
+        }
+        guard var decoded else { return data }
+        if decoded.hasPrefix("<?xml"), let end = decoded.range(of: "?>") {
+            let declaration = decoded[..<end.lowerBound]
+                .replacingOccurrences(of: #"encoding\s*=\s*(?:"[^"]*"|'[^']*')"#, with: #"encoding="UTF-8""#, options: .regularExpression)
+            decoded.replaceSubrange(..<end.lowerBound, with: declaration)
+        }
+        return Data(decoded.utf8)
     }
 
     private final class Delegate: NSObject, XMLParserDelegate {

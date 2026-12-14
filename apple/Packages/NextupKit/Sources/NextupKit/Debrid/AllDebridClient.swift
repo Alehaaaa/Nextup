@@ -119,7 +119,7 @@ public struct AllDebridClient: DebridProvider {
 struct EmptyData: Decodable {}
 
 /// AllDebrid sends some ids as numbers and some as strings.
-struct FlexibleString: Decodable {
+struct FlexibleString: Decodable, Sendable {
     let value: String
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()

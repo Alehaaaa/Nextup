@@ -121,6 +121,8 @@ public struct StremioStream: Codable, Hashable, Sendable, Identifiable {
         public var filename: String?
         public var notWebReady: Bool?
         public var videoSize: Int64?
+        /// Retained for handoff eligibility; the external app cannot receive proxy headers.
+        public var proxyHeaders: JSONValue? = nil
     }
 
     public var name: String?
@@ -132,6 +134,7 @@ public struct StremioStream: Codable, Hashable, Sendable, Identifiable {
     public var ytId: String?
     public var externalUrl: String?
     public var behaviorHints: BehaviorHints?
+    public var proxyHeaders: JSONValue? = nil
 
     /// Filled in by the client after decoding: which addon returned it.
     public var addonName: String?
@@ -141,6 +144,25 @@ public struct StremioStream: Codable, Hashable, Sendable, Identifiable {
     /// The free-text label addons use for quality/size/seeders, title first.
     public var label: String { (description ?? title ?? "").readable }
     public var headline: String { (name ?? addonName ?? "Stream").readable }
+
+    /// One-off playback is limited to direct HTTPS links that do not advertise authentication.
+    /// Never resolve a torrent or transfer an authorization-bearing/signed URL for this action.
+    public var externalPlaybackURL: URL? {
+        guard ytId == nil, externalUrl == nil, proxyHeaders == nil,
+              behaviorHints?.proxyHeaders == nil, behaviorHints?.notWebReady != true,
+              let url, let parts = URLComponents(string: url),
+              parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              let candidate = parts.url else { return nil }
+
+        // Some authenticated servers put credential labels in path segments rather than a query.
+        let protected = Set(["token", "tokens", "access_token", "apikey", "api_key", "authorization",
+                             "auth", "password", "passwd", "signature"])
+        guard !candidate.pathComponents.contains(where: {
+            protected.contains($0.lowercased().split(separator: "=", maxSplits: 1).first.map(String.init) ?? "")
+        }) else { return nil }
+        return candidate
+    }
 
     public var magnet: String? {
         guard let infoHash, !infoHash.isEmpty else { return nil }

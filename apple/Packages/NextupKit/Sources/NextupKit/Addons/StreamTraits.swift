@@ -20,6 +20,9 @@ public struct StreamTraits: Hashable, Sendable {
     public var cache: Cache = .unknown
     /// Flags found in the text (🇬🇧, 🇪🇸…) or language words ("Multi", "Dual Audio").
     public var languages: [String] = []
+    /// Explicit Portuguese audio/subtitle labels. A flag by itself is not a track claim.
+    public var hasPortugueseAudio = false
+    public var hasPortugueseSubtitles = false
     /// Release group, when the filename ends with "-GROUP".
     public var group: String?
 
@@ -91,6 +94,12 @@ public struct StreamTraits: Hashable, Sendable {
         }
         if has(#"\bmulti\b"#) { found.append("Multi") }
         if has(#"dual[ ._-]?audio"#) { found.append("Dual Audio") }
+        let portuguese = Self.portugueseTrackHints(in: text)
+        hasPortugueseAudio = portuguese.audio
+        hasPortugueseSubtitles = portuguese.subtitles
+        if hasPortugueseAudio || hasPortugueseSubtitles {
+            found.removeAll { $0 == "🇧🇷" || $0 == "🇵🇹" }
+        }
         languages = found
 
         if let file = stream.behaviorHints?.filename ?? stream.title?.components(separatedBy: "\n").first,
@@ -108,6 +117,22 @@ public struct StreamTraits: Hashable, Sendable {
         out += audio
         if let container, container != "MP4" { out.append(container) }
         return out
+    }
+
+    static func portugueseTrackHints(in text: String) -> (audio: Bool, subtitles: Bool) {
+        let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "pt_BR"))
+        func has(_ pattern: String) -> Bool { folded.range(of: pattern, options: .regularExpression) != nil }
+
+        // Dublado/dublagem and legendado are Portuguese labels used even when the flag is missing.
+        let language = #"(?:\b(?:portugu[eê]s(?:e)?|pt[ ._-]?(?:br|pt))\b|🇧🇷|🇵🇹)"#
+        let audioWord = #"\b(?:audio|dub(?:bed)?)\b"#
+        let subsWord = #"\b(?:subs?|subtitles?|legendas?)\b"#
+        let gap = #"[ ._:/()\[\]-]{0,8}"#
+        let audio = has(#"\b(?:dublad[oa]s?|dublagem)\b"#)
+            || has(language + gap + audioWord) || has(audioWord + gap + language)
+        let subs = has(#"\blegendad[oa]s?\b"#)
+            || has(language + gap + subsWord) || has(subsWord + gap + language)
+        return (audio, subs)
     }
 
     static func firstInt(after markers: [String], in text: String) -> Int? {

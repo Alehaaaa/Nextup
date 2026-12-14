@@ -13,15 +13,18 @@ struct HomeRowView: View {
     /// Seeded from the model's cache, so a row scrolled out of the lazy stack and back (or
     /// reloaded) keeps its titles instead of blinking out while it fetches again.
     @State private var state = HomeRowState()
-    @State private var isLoading = false
+    @State private var paginationRequest: UUID?
     @State private var nextRefresh = 0
-    @State private var didAttemptInitialLoad = false
+    @State private var attemptedRevision: Int?
 
     /// What to draw: this view's state once loaded, else the cached copy. Reading the cache here,
     /// not only in `.task`, means the first frame after the row scrolls back in already has its
     /// titles, so it never collapses to nothing and shifts the rows below.
     private var current: HomeRowState {
-        state.loadedKey == nil ? (model.homeRowCache[row.id] ?? state) : state
+        let revision = model.accountsRevision
+        if state.accountsRevision == revision { return state }
+        if let cached = model.homeRowCache[row.id], cached.accountsRevision == revision { return cached }
+        return HomeRowState()
     }
     private var items: [MediaItem] { current.items }
     private var paused: [TraktPausedEntry] { current.paused }
@@ -97,7 +100,10 @@ struct HomeRowView: View {
             case .traktCalendar:
                 if !current.upcoming.isEmpty {
                     rail(current.upcoming) { entry in
-                        wideLink(entry.item, caption: entry.caption, episodeArtwork: entry.episodeArtwork)
+                        NavigationLink(value: entry.destination) {
+                            WideCard(item: entry.item, caption: entry.caption, episodeArtwork: entry.episodeArtwork,
+                                     artworkRevision: refresh)
+                        }
                         .buttonStyle(.plain)
                         .titleContextMenu(for: entry.item) { TitleContextMenu(item: entry.item) }
                     }
@@ -169,29 +175,31 @@ struct HomeRowView: View {
             nextRefresh = refresh
         }
         .task(id: loadKey) {
-            if state.loadedKey == nil, let cached = model.homeRowCache[row.id] { state = cached }
-            guard state.loadedKey != loadKey else { return }
-            // Loaded in an unstructured task: when launch rebuilds Home and cancels this view's
-            // task, the fetch still finishes and lands in the cache instead of leaving the row empty.
-            let start = state, key = loadKey
-            var loaded = await Task { await load(from: start, key: key) }.value
-            if loaded.loadedKey == nil, !Task.isCancelled {
+            let revision = model.accountsRevision
+            let key = loadKey
+            let start = current
+            state = start
+            paginationRequest = nil
+            guard start.loadedKey != key else { return }
+            var loaded = await load(from: start, key: key)
+            if loaded.loadedKey == nil, !Task.isCancelled, model.accountsRevision == revision {
                 try? await Task.sleep(for: .seconds(3))
-                if !Task.isCancelled {
-                    let retryFrom = loaded
-                    loaded = await Task { await load(from: retryFrom, key: key) }.value
+                if !Task.isCancelled, model.accountsRevision == revision {
+                    loaded = await load(from: loaded, key: key)
                 }
             }
+            guard !Task.isCancelled, model.accountsRevision == revision else { return }
+            loaded.accountsRevision = revision
             model.homeRowCache[row.id] = loaded
             state = loaded
-            didAttemptInitialLoad = true
+            attemptedRevision = revision
         }
     }
 
     /// Only async rows reserve space, not permanently empty local sections. Cached rows
     /// retain their real content while refreshing instead of replacing it with skeletons.
     private var showLoadingRail: Bool {
-        guard !didAttemptInitialLoad, current.loadedKey == nil,
+        guard attemptedRevision != model.accountsRevision, current.loadedKey == nil,
               items.isEmpty, paused.isEmpty, current.upcoming.isEmpty else { return false }
         switch row.kind {
         case .continueWatching(.none):
@@ -353,10 +361,17 @@ struct HomeRowView: View {
     }
 
     private func loadMore() async {
-        guard state.hasMore, !isLoading, state.page > 0 else { return }
-        isLoading = true
-        defer { isLoading = false }
-        guard let result = try? await fetch(page: state.page + 1, skip: state.served) else { state.hasMore = false; return }
+        let revision = model.accountsRevision
+        let key = loadKey
+        guard state.accountsRevision == revision, state.loadedKey == key,
+              state.hasMore, paginationRequest == nil, state.page > 0 else { return }
+        let request = UUID()
+        paginationRequest = request
+        defer { if paginationRequest == request { paginationRequest = nil } }
+        let result = try? await fetch(page: state.page + 1, skip: state.served)
+        guard !Task.isCancelled, model.accountsRevision == revision,
+              state.loadedKey == key, paginationRequest == request else { return }
+        guard let result else { state.hasMore = false; return }
         var seen = Set(state.items.map(\.id))
         let fresh = result.page.items.filter { seen.insert($0.id).inserted }
         state.items += fresh
@@ -389,6 +404,7 @@ struct HomeRowView: View {
 
 /// What a Home row has loaded, kept by the model across view recreation.
 struct HomeRowState {
+    var accountsRevision: Int?
     var items: [MediaItem] = []
     var paused: [TraktPausedEntry] = []
     var upcoming: [CalendarItem] = []

@@ -32,6 +32,8 @@ struct BrowseView: View {
     @State private var roles: [String: String] = [:]
     /// Captions that replace year and rating (an episode and its air date).
     @State private var captions: [String: String] = [:]
+    @State private var calendarDestinations: [String: EpisodeTitleRoute] = [:]
+    @State private var calendarRevision: Int?
 
     init(source: BrowseSource, title: String? = nil) {
         self.source = source
@@ -40,6 +42,7 @@ struct BrowseView: View {
     }
 
     private var displayed: [MediaItem] {
+        if case .traktCalendar = source, calendarRevision != model.accountsRevision { return [] }
         guard source.sortsLocally else { return items }
         return sort.apply(items.filter { kindFilter.includes($0.kind) })
     }
@@ -69,7 +72,7 @@ struct BrowseView: View {
                 }
                 LazyVGrid(columns: Theme.posterGrid, alignment: .leading, spacing: 22) {
                     ForEach(shown) { item in
-                        NavigationLink(value: item) { PosterCard(item: item, caption: caption(for: item)) }
+                        posterLink(for: item)
                             .buttonStyle(.plain)
                             .titleContextMenu(for: item) { TitleContextMenu(item: item) }
                             .onAppear {
@@ -114,6 +117,15 @@ struct BrowseView: View {
         default:
             if source.isTMDBDiscover || source == .top10, !model.tmdb.isConfigured { return "Add a TMDB token in Settings to browse." }
             return "No titles match these filters."
+        }
+    }
+
+    @ViewBuilder
+    private func posterLink(for item: MediaItem) -> some View {
+        if let destination = calendarDestinations[item.id], calendarRevision == model.accountsRevision {
+            NavigationLink(value: destination) { PosterCard(item: item, caption: caption(for: item)) }
+        } else {
+            NavigationLink(value: item) { PosterCard(item: item, caption: caption(for: item)) }
         }
     }
 
@@ -376,7 +388,12 @@ struct BrowseView: View {
             captions = Dictionary(entries.map { ($0.item.id, $0.caption) }, uniquingKeysWith: { first, _ in first })
             return BrowsePage(items: entries.map(\.item), hasMore: false)
         case .traktCalendar:
+            let revision = model.accountsRevision
             let entries = try await model.traktCalendar()
+            guard !Task.isCancelled, requestedGeneration == generation,
+                  model.accountsRevision == revision else { throw CancellationError() }
+            calendarRevision = revision
+            calendarDestinations = Dictionary(entries.map { ($0.item.id, $0.destination) }, uniquingKeysWith: { first, _ in first })
             captions = Dictionary(entries.map { ($0.item.id, $0.caption) }, uniquingKeysWith: { first, _ in first })
             return BrowsePage(items: entries.map(\.item), hasMore: false)
         case .simkl, .mdblistWatchlist, .mdblist, .traktChart, .traktLibrary, .traktList, .traktRelated:

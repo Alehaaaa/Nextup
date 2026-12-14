@@ -323,6 +323,25 @@ final class ProviderEngineTests: XCTestCase {
         XCTAssertEqual(results.first?.seeders, 9)
     }
 
+    func testRSSExplicitHTTPCharsetWithoutXMLDeclaration() throws {
+        // ISO-8859-1 bytes from an RSS response with a Content-Type charset hint.
+        let prefix = Data("<rss><channel><item><title>Caf".utf8)
+        let suffix = Data("</title></item></channel></rss>".utf8)
+        let body = prefix + Data([0xE9]) + suffix
+        let payload = try XCTUnwrap(RSSItems.parse(body, charset: "ISO-8859-1") as? [String: [String: [[String: Any]]]])
+        XCTAssertEqual(payload["channel"]?["item"]?.first?["title"] as? String, "Café")
+
+        let utf8 = Data("<rss><channel><item><title>Море</title></item></channel></rss>".utf8)
+        let defaultPayload = try XCTUnwrap(RSSItems.parse(utf8) as? [String: [String: [[String: Any]]]])
+        XCTAssertEqual(defaultPayload["channel"]?["item"]?.first?["title"] as? String, "Море")
+
+        let xmlDeclared = Data(#"<?xml version="1.0" encoding="ISO-8859-1"?>"#.utf8) + body
+        for charset in [nil, "ISO-8859-1"] {
+            let declared = try XCTUnwrap(RSSItems.parse(xmlDeclared, charset: charset) as? [String: [String: [[String: Any]]]])
+            XCTAssertEqual(declared["channel"]?["item"]?.first?["title"] as? String, "Café")
+        }
+    }
+
     func testKnabenParses() throws {
         let engine = try TorrentEngine(yaml: Self.knaben)
         XCTAssertTrue(engine.keywordSearch)

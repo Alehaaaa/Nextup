@@ -148,6 +148,8 @@ final class MPVPlayer {
     /// which a URL contains.
     @ObservationIgnored private var pendingAudio: URL?
 
+    @ObservationIgnored private var loadTiming: (started: ContinuousClock.Instant, fileLoaded: Bool)?
+
     func load(_ url: URL, startAt seconds: Double, audio: URL? = nil) {
         pendingAudio = audio
         Log.info("mpv load \(Log.redact(url)) at \(Int(seconds)) s", "mpv")
@@ -174,6 +176,7 @@ final class MPVPlayer {
         }
         var options: [String] = []
         if seconds > 5 { options.append("start=\(Int(seconds))") }
+        loadTiming = (.now, false)
         command("loadfile", url.isFileURL ? url.path : url.absoluteString, "replace", "-1", options.joined(separator: ","))
         setFlag("pause", false)
         isPaused = false
@@ -373,6 +376,10 @@ final class MPVPlayer {
         while let event = mpv_wait_event(mpv, 0), event.pointee.event_id != MPV_EVENT_NONE {
             switch event.pointee.event_id {
             case MPV_EVENT_FILE_LOADED:
+                if let timing = loadTiming, !timing.fileLoaded {
+                    PlaybackTiming.elapsed("mpv_file_loaded", since: timing.started)
+                    loadTiming?.fileLoaded = true
+                }
                 isLoaded = true
                 if let audio = pendingAudio {
                     pendingAudio = nil
@@ -381,12 +388,24 @@ final class MPVPlayer {
                 readTracks()
                 readChapters()
                 Log.info("mpv loaded · \(Int(double("duration") ?? 0)) s · \(string("video-codec") ?? "-") · \(tracks.filter { $0.kind != .video }.count) audio/subtitle tracks", "mpv")
+            case MPV_EVENT_PLAYBACK_RESTART:
+                if let timing = loadTiming, timing.fileLoaded {
+                    // mpv reports the start of playback, also after a seek. Take only the first
+                    // restart, and distinguish video from audio-only. This is not display vsync.
+                    let hasVideo = (double("video-out-params/w") ?? 0) > 0
+                    PlaybackTiming.elapsed(hasVideo ? "mpv_first_video_playback_restart" : "mpv_first_playback_restart", since: timing.started)
+                    loadTiming = nil
+                }
             case MPV_EVENT_VIDEO_RECONFIG:
                 logVideo()
             case MPV_EVENT_END_FILE:
                 if let data = event.pointee.data {
                     let end = data.assumingMemoryBound(to: mpv_event_end_file.self).pointee
                     if end.reason == MPV_END_FILE_REASON_ERROR {
+                        if let timing = loadTiming {
+                            PlaybackTiming.elapsed("mpv_startup_failed", since: timing.started)
+                            loadTiming = nil
+                        }
                         let message = String(cString: mpv_error_string(end.error))
                         failure = "This file could not be played (\(message))."
                         Log.error("mpv end with error: \(message)", "mpv")

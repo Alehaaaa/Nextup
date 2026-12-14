@@ -65,20 +65,48 @@ public final class SimklClient: @unchecked Sendable {
         }
     }
 
-    struct IDs: Decodable { let imdb: String?; let tmdb: FlexibleString?; let simkl: Int? }
-    struct Content: Decodable { let title: String?; let year: Int?; let ids: IDs? }
-    struct LibraryItem: Decodable { let show: Content?; let movie: Content?; let anime_type: String? }
+    struct IDs: Decodable, Sendable {
+        let imdb: String?
+        let tmdb: FlexibleString?
+        let simkl: FlexibleString?
+        let simkl_id: FlexibleString?
+
+        var animeID: Int? { [simkl, simkl_id].compactMap { $0.flatMap { Int($0.value) } }.first { $0 > 0 } }
+        var verifiedIMDb: String? {
+            guard let raw = imdb?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  raw.hasPrefix("tt"), !raw.dropFirst(2).isEmpty,
+                  raw.dropFirst(2).utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return raw
+        }
+    }
+    struct Content: Decodable, Sendable {
+        let title: String?
+        let year: Int?
+        let ids: IDs?
+        let poster: String?
+        let fanart: String?
+        let anime_type: String?
+    }
+    struct LibraryItem: Decodable, Sendable { let show: Content?; let movie: Content?; let anime: Content?; let anime_type: String? }
     struct Library: Decodable { let shows: [LibraryItem]?; let movies: [LibraryItem]?; let anime: [LibraryItem]? }
 
-    /// Movies, shows and anime in one bucket of the user's library, most recently changed first.
+    /// Movies, shows and positively identified anime in one status bucket.
     public func library(_ status: Status) async throws -> [MediaItem] {
+        let requestHeaders = try headers()
         let (data, response) = try await http.data("GET", try URL.build("\(base)/sync/all-items/all/\(status.rawValue)", query: required),
-                                                   headers: try headers())
+                                                   headers: requestHeaders)
         guard (200..<300).contains(response.statusCode) else { throw HTTPError.status(response.statusCode, "") }
         guard !data.isEmpty, data != Data("null".utf8),
               let library = try? JSONDecoder().decode(Library.self, from: data) else { return [] }
-        let all = (library.movies ?? []) + (library.shows ?? []) + (library.anime ?? [])
-        return all.compactMap(Self.item)
+        let ordinary = (library.movies ?? []) + (library.shows ?? [])
+        let anime = library.anime ?? []
+        guard !anime.isEmpty else { return ordinary.compactMap(Self.item) }
+        let ids = await resolveMissingAnimeIDs(in: anime)
+        try Task.checkCancellation()
+        guard (try? headers()) == requestHeaders else { throw CancellationError() }
+        return ordinary.compactMap(Self.item) + anime.compactMap { row in
+            Self.animeItem(row, lookup: Self.animeContent(row)?.ids?.animeID.flatMap { ids[$0] })
+        }
     }
 
     static func item(_ entry: LibraryItem) -> MediaItem? {
@@ -88,6 +116,107 @@ public final class SimklClient: @unchecked Sendable {
         let tmdb = content.ids?.tmdb.flatMap { Int($0.value) }
         guard imdb != nil || tmdb != nil else { return nil }
         return MediaItem(kind: isMovie ? .movie : .series, tmdbID: tmdb, imdbID: imdb, title: title, year: content.year)
+    }
+
+    // MARK: Public anime catalog (read-only)
+
+    private static func animeContent(_ item: LibraryItem) -> Content? {
+        item.anime ?? item.movie ?? item.show
+    }
+
+    /// Simkl lists can have only the provider id or an ambiguous TMDB id.
+    /// Project to the shared catalog only once an IMDb identity is known.
+    static func animeItem(_ entry: LibraryItem, lookup: Content?) -> MediaItem? {
+        guard let content = animeContent(entry), let title = content.title,
+              let imdb = content.ids?.verifiedIMDb ?? lookup?.ids?.verifiedIMDb else { return nil }
+        let animeType = entry.anime_type ?? content.anime_type ?? lookup?.anime_type
+        let isMovie = entry.movie != nil || animeType?.lowercased() == "movie"
+        var item = MediaItem(kind: isMovie ? .movie : .series, imdbID: imdb, title: title, year: content.year,
+                             posterURL: artwork(content.poster ?? lookup?.poster, category: "posters", size: "m"),
+                             backdropURL: artwork(content.fanart ?? lookup?.fanart, category: "fanart", size: "w"))
+        // Do not add a TMDB alias here: multiple parts can share that catalog entry.
+        item.simklAnimeID = content.ids?.animeID ?? lookup?.ids?.animeID
+        return item
+    }
+
+    private static func artwork(_ raw: String?, category: String, size: String) -> URL? {
+        // The API returns a CDN path/hash. Never turn remote fields into arbitrary URLs.
+        guard let raw, !raw.isEmpty,
+              raw.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({
+                  !$0.isEmpty && $0.utf8.allSatisfy { $0 == 45 || (48...57).contains($0) || (65...90).contains($0) || $0 == 95 || (97...122).contains($0) }
+              }) else { return nil }
+        return URL(string: "https://simkl.in/\(category)/\(raw)_\(size).webp")
+    }
+
+    private func resolveMissingAnimeIDs(in anime: [LibraryItem]) async -> [Int: Content] {
+        var seen = Set<Int>()
+        let ids = anime.compactMap { row -> Int? in
+            guard let ids = Self.animeContent(row)?.ids, ids.verifiedIMDb == nil,
+                  let id = ids.animeID, seen.insert(id).inserted else { return nil }
+            return id
+        }
+        // Keep traversal and concurrent requests bounded on very large libraries.
+        var results: [Int: Content] = [:]
+        let limit = min(ids.count, 24)
+        for start in stride(from: 0, to: limit, by: 4) {
+            guard !Task.isCancelled else { break }
+            let batch = ids[start..<min(start + 4, limit)]
+            await withTaskGroup(of: (Int, Content?).self) { group in
+                for id in batch {
+                    group.addTask { [self] in
+                        do {
+                            let url = try URL.build("\(base)/anime/\(id)", query: required)
+                            let response = try await http.json(Content.self, "GET", url,
+                                headers: ["simkl-api-key": Self.clientID], cacheFor: 86_400, timeout: 7)
+                            if let returned = response.ids?.animeID, returned != id { return (id, nil) }
+                            return (id, response)
+                        } catch { return (id, nil) }
+                    }
+                }
+                for await (id, result) in group { results[id] = result }
+            }
+        }
+        return results
+    }
+
+    /// A regular episode position in TVDB's numbering, which is not assumed to be TMDB's.
+    public struct AnimeTVDBEpisode: Hashable, Sendable {
+        public let season: Int
+        public let episode: Int
+    }
+
+    /// Simkl's relative episode numbers for one part mapped to explicit TVDB coordinates.
+    /// A caller must confirm the target provider uses this numbering before using it.
+    public func animeEpisodeMap(simklID: Int) async throws -> [Int: AnimeTVDBEpisode] {
+        guard simklID > 0 else { return [:] }
+        let url = try URL.build("\(base)/anime/episodes/\(simklID)", query: required)
+        let rows = try await http.json([AnimeEpisodeRecord].self, "GET", url,
+            headers: ["simkl-api-key": Self.clientID], cacheFor: 86_400, timeout: 7)
+        return Self.animeEpisodeMap(rows)
+    }
+
+    struct AnimeEpisodeRecord: Decodable {
+        struct Coordinate: Decodable {
+            let season: FlexibleString?
+            let episode: FlexibleString?
+        }
+        let type: String?
+        let episode: FlexibleString?
+        let tvdb: Coordinate?
+    }
+
+    static func animeEpisodeMap(_ rows: [AnimeEpisodeRecord]) -> [Int: AnimeTVDBEpisode] {
+        var accepted: [Int: AnimeTVDBEpisode] = [:]
+        var conflicts = Set<Int>()
+        for row in rows {
+            guard row.type?.lowercased() != "special", let number = row.episode.flatMap({ Int($0.value) }), number > 0,
+                  let season = row.tvdb?.season.flatMap({ Int($0.value) }), season > 0,
+                  let episode = row.tvdb?.episode.flatMap({ Int($0.value) }), episode > 0 else { continue }
+            let coordinate = AnimeTVDBEpisode(season: season, episode: episode)
+            if let existing = accepted[number], existing != coordinate { conflicts.insert(number) }
+            accepted[number] = coordinate
+        }
+        return accepted.filter { !conflicts.contains($0.key) }
     }
 
     // MARK: Watchlist

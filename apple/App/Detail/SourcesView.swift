@@ -1,5 +1,8 @@
 import SwiftUI
 import NextupKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// What tapping a source does: play it now, or save it to the device.
 enum SourceIntent: Hashable { case play, download }
@@ -228,6 +231,22 @@ struct SourcesView: View {
                             .disabled(resolvingID != nil)
                             .contextMenu {
                                 Button { Task { await open(stream) } } label: { Label("Play", systemImage: "play") }
+                                #if os(iOS)
+                                if target.intent == .play, let url = stream.externalPlaybackURL {
+                                    ForEach(ExternalPlayer.options(for: url).filter {
+                                        $0.name != "Browser" && UIApplication.shared.canOpenURL($0.url)
+                                    }) { option in
+                                        Button {
+                                            error = nil
+                                            openURL(option.url) { accepted in
+                                                if !accepted { error = String(localized: "Couldn’t open \(option.name).") }
+                                            }
+                                        } label: {
+                                            Label("Play in \(option.name) Once", systemImage: "play.rectangle")
+                                        }
+                                    }
+                                }
+                                #endif
                                 if let magnet = stream.magnet {
                                     Button { Clipboard.copy(magnet) } label: { Label("Copy Magnet Link", systemImage: "link") }
                                 }
@@ -370,6 +389,18 @@ private struct StreamRow: View {
                 .foregroundStyle(.secondary)
                 .labelStyle(.titleAndIcon)
                 .lineLimit(1)
+                if traits.hasPortugueseAudio || traits.hasPortugueseSubtitles {
+                    HStack(spacing: 10) {
+                        if traits.hasPortugueseAudio {
+                            Label("Portuguese audio", systemImage: "waveform")
+                        }
+                        if traits.hasPortugueseSubtitles {
+                            Label("Portuguese subtitles", systemImage: "captions.bubble")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
                 if let group = traits.group {
                     Text(group).font(.caption2).foregroundStyle(.tertiary)
                 }

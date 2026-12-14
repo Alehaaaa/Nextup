@@ -20,6 +20,8 @@ public struct MediaItem: Identifiable, Hashable, Codable, Sendable {
     public var posterURL: URL?
     public var backdropURL: URL?
     public var rating: Double?
+    /// Provenance for catalog reads; not a canonical playback or tracker key.
+    public var simklAnimeID: Int?
 
     public init(
         kind: MediaKind, tmdbID: Int? = nil, imdbID: String? = nil, title: String, year: Int? = nil,

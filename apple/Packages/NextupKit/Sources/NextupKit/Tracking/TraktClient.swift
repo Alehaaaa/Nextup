@@ -151,21 +151,27 @@ public final class TraktClient: @unchecked Sendable {
         public var first_aired: Date?
         public var episode: EpisodeRef
         public var show: Title
+
+        private enum CodingKeys: String, CodingKey { case first_aired, episode, show }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            first_aired = (try? values.decode(String.self, forKey: .first_aired))
+                .flatMap { ISO8601DateFormatter.flexible.date(from: $0) }
+            episode = try values.decode(EpisodeRef.self, forKey: .episode)
+            show = try values.decode(Title.self, forKey: .show)
+        }
     }
 
     /// Episodes of the shows you follow airing from `start` for `days` days (Trakt's calendar).
     public func calendar(from start: Date = Date(), days: Int = 14) async throws -> [CalendarEntry] {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { d in
-            let s = try d.singleValueContainer().decode(String.self)
-            return ISO8601DateFormatter.flexible.date(from: s) ?? Date()
-        }
+        // The API takes a UTC date; captions use the viewer’s calendar.
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
         day.timeZone = TimeZone(identifier: "UTC")
         day.dateFormat = "yyyy-MM-dd"
         let url = try URL.build("\(base)/calendars/my/shows/\(day.string(from: start))/\(max(1, min(days, 31)))")
-        return try await http.json([CalendarEntry].self, "GET", url, headers: try await headers(), decoder: decoder)
+        return try await http.json([CalendarEntry].self, "GET", url, headers: try await headers())
     }
 
     /// Adds a movie or show to the Trakt watchlist, or removes it.

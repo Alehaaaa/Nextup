@@ -118,6 +118,7 @@ extension AppModel {
         preparingPlayback = PlaybackPreparation(item: item, logoURL: logoURL, subtitle: subtitle,
                                                 message: canResume ? "Opening the same source as last time…" : "Finding the best source…")
         preparingTask = Task {
+            let started = ContinuousClock.now
             do {
                 let found: (resolved: ResolvedStream, label: String?)?
                 if automatic {
@@ -127,10 +128,12 @@ extension AppModel {
                     found = await self.reopenSource(for: target).map { ($0.resolved, $0.label) }
                 }
                 guard !Task.isCancelled else { return }
+                PlaybackTiming.elapsed(found == nil ? "source_preparation_no_match" : "source_preparation_succeeded", since: started)
                 preparingPlayback = nil
                 if let found { play?.callAsFunction(request(found.resolved.url, found.label)) } else { pick(target, false) }
             } catch {
                 guard !Task.isCancelled else { return }
+                PlaybackTiming.elapsed("source_preparation_failed", since: started)
                 Log.info("Best source: none opened (\(Log.describe(error)))", "sources")
                 preparingPlayback = nil
                 pick(target, true)

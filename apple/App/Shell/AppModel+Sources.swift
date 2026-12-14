@@ -2,6 +2,15 @@ import Foundation
 import NextupKit
 
 /// Finding a title's sources (addons, then providers) and turning one into a playable URL.
+/// Local, monotonic diagnostics. The phase names and elapsed time are the entire payload.
+enum PlaybackTiming {
+    static func elapsed(_ phase: String, since start: ContinuousClock.Instant) {
+        let duration = start.duration(to: .now).components
+        let milliseconds = duration.seconds * 1_000 + duration.attoseconds / 1_000_000_000_000_000
+        Log.info("\(phase) elapsed_ms=\(milliseconds)", "playback-timing")
+    }
+}
+
 extension AppModel {
     /// Updates the picker as sources arrive, including while an add-on is still responding.
     func streams(for target: SourceTarget,
@@ -128,11 +137,14 @@ extension AppModel {
 
     /// Turns one addon stream into a URL the player or the downloader can open.
     func resolve(_ stream: StremioStream, for target: SourceTarget) async throws -> ResolvedStream {
+        let started = ContinuousClock.now
         do {
             let resolved = try await resolveStream(stream, for: target)
+            PlaybackTiming.elapsed("source_resolve_succeeded", since: started)
             Log.info("Resolved \(stream.headline) → \(Log.redact(resolved.url))", "sources")
             return resolved
         } catch {
+            if !Task.isCancelled { PlaybackTiming.elapsed("source_resolve_failed", since: started) }
             Log.error("Could not open \(stream.headline): \(Log.describe(error))", "sources")
             throw error
         }

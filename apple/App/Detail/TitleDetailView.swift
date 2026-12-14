@@ -12,6 +12,9 @@ struct TitleDetailView: View {
     @State var detail: MediaDetail?
     @State var addonEpisodes: [Episode] = []
     @State var season: Int = 1
+    let focusedEpisode: Episode?
+    @State private var didFocusEpisodeRail = false
+    private enum FocusAnchor: Hashable { case episodeRail }
     @State var seasonEpisodes: [SeasonEpisodeKey: [Episode]] = [:]
     @State var failedEpisodeRequest: SeasonEpisodeKey?
     @State var episodeLoadAttempt = 0
@@ -21,6 +24,7 @@ struct TitleDetailView: View {
     /// Episodes whose spoilers were shown with Show Spoilers, by "S1E2", for as long as the page is open.
     @State var revealedSpoilers: Set<String> = []
     @State var sourceTarget: SourceTarget?
+    @State var episodeDetailsTarget: Episode?
     @State var pendingPlayback: PlaybackRequest?
     @State var downloadMessage: String?
     @Environment(\.play) var play
@@ -45,7 +49,13 @@ struct TitleDetailView: View {
     @State private var arrivedWith: URL?
 
     init(item: MediaItem, handoff: HeroHandoff? = nil,
-         animateHandoff: Bool = true, matchedArtwork: URL? = nil) {
+         animateHandoff: Bool = true, matchedArtwork: URL? = nil, focusedEpisode: Episode? = nil) {
+        self.focusedEpisode = focusedEpisode
+        if let focusedEpisode {
+            _season = State(initialValue: focusedEpisode.season)
+            _episodeScroll = State(initialValue: focusedEpisode.id)
+            _didChooseSeason = State(initialValue: true)
+        }
         _arrivedWith = State(initialValue: matchedArtwork)
         guard let handoff, handoff.item == item else {
             _item = State(initialValue: item)
@@ -60,7 +70,7 @@ struct TitleDetailView: View {
         _arriving = State(initialValue: animateHandoff)
         if let ready = handoff.ready {
             _ratings = State(initialValue: ready.ratings)
-            _season = State(initialValue: ready.season)
+            if focusedEpisode == nil { _season = State(initialValue: ready.season) }
             if let tmdbID = seeded.tmdbID, !handoff.detail.seasons.isEmpty, !ready.episodes.isEmpty {
                 _seasonEpisodes = State(initialValue: [SeasonEpisodeKey(tmdbID: tmdbID, season: ready.season): ready.episodes])
             }
@@ -69,52 +79,61 @@ struct TitleDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                header
-                    .padding(.bottom, -headerOverlap)
-                Group {
-                if let downloadMessage {
-                    Text(downloadMessage).font(.footnote).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                }
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary).padding(.horizontal, Theme.gutter)
-                }
-                if item.kind == .series {
-                    downloadedSection
-                    episodesSection
-                }
-                if let detail, !(detail.cast.isEmpty && detail.creatorRefs.isEmpty) { CastRail(detail: detail, kind: item.kind) }
-                if let collection, collection.parts.count > 1 {
-                    PosterRail(title: collection.ref.name, items: collection.parts, seeAll: .collection(collection.ref)) { part in
-                        NavigationLink(value: part) { PosterCard(item: part, caption: part.year.map(String.init)) }
-                            .buttonStyle(.plain)
-                            .titleContextMenu(for: part) { TitleContextMenu(item: part) }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    header
+                        .padding(.bottom, -headerOverlap)
+                    Group {
+                    if let downloadMessage {
+                        Text(downloadMessage).font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
                     }
-                }
-                if let providers, !providers.isEmpty {
-                    WhereToWatchSection(providers: providers).padding(.horizontal, Theme.gutter)
-                }
-                if let detail { AboutTitleSection(item: item, detail: detail).padding(.horizontal, Theme.gutter) }
-                if let similar = detail?.similar, !similar.isEmpty {
-                    PosterRail(title: "More Like This", items: similar) { other in
-                        NavigationLink(value: other) { PosterCard(item: other) }.buttonStyle(.plain)
-                            .titleContextMenu(for: other) { TitleContextMenu(item: other) }
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary).padding(.horizontal, Theme.gutter)
                     }
+                    if item.kind == .series {
+                        downloadedSection
+                        episodesSection.id(FocusAnchor.episodeRail)
+                    }
+                    if let detail, !(detail.cast.isEmpty && detail.creatorRefs.isEmpty) { CastRail(detail: detail, kind: item.kind) }
+                    if let collection, collection.parts.count > 1 {
+                        PosterRail(title: collection.ref.name, items: collection.parts, seeAll: .collection(collection.ref)) { part in
+                            NavigationLink(value: part) { PosterCard(item: part, caption: part.year.map(String.init)) }
+                                .buttonStyle(.plain)
+                                .titleContextMenu(for: part) { TitleContextMenu(item: part) }
+                        }
+                    }
+                    if let providers, !providers.isEmpty {
+                        WhereToWatchSection(providers: providers).padding(.horizontal, Theme.gutter)
+                    }
+                    if let detail { AboutTitleSection(item: item, detail: detail).padding(.horizontal, Theme.gutter) }
+                    if let similar = detail?.similar, !similar.isEmpty {
+                        PosterRail(title: "More Like This", items: similar) { other in
+                            NavigationLink(value: other) { PosterCard(item: other) }.buttonStyle(.plain)
+                                .titleContextMenu(for: other) { TitleContextMenu(item: other) }
+                        }
+                    }
+                    }
+                    .opacity(arriving ? 0 : 1)
+                    .animation(.easeOut(duration: 0.16), value: arriving)
+                    .offset(y: arriving ? 44 : 0)
                 }
-                }
-                .opacity(arriving ? 0 : 1)
-                .animation(.easeOut(duration: 0.16), value: arriving)
-                .offset(y: arriving ? 44 : 0)
+                .padding(.bottom, 40)
             }
-            .padding(.bottom, 40)
-        }
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .ignoresSafeArea(edges: .top)
-        .onGeometryChange(for: CGSize.self, of: { $0.size }) {
-            viewportHeight = $0.height
-            viewportWidth = $0.width
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .ignoresSafeArea(edges: .top)
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) {
+                viewportHeight = $0.height
+                viewportWidth = $0.width
+            }
+            .task(id: viewportHeight > 0) {
+                guard focusedEpisode != nil, viewportHeight > 0, !didFocusEpisodeRail else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                didFocusEpisodeRail = true
+                proxy.scrollTo(FocusAnchor.episodeRail, anchor: .top)
+            }
         }
         #if os(macOS)
         // The art runs up under the tabs, as in the TV app.
@@ -148,6 +167,13 @@ struct TitleDetailView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(trailerMessage ?? "")
+        }
+        .sheet(item: $episodeDetailsTarget) { episode in
+            EpisodeDetailsSheet(episode: episodeDetailsMetadata(for: episode),
+                                showTitle: item.title,
+                                showBackdropURL: item.backdropURL,
+                                hidesSpoilers: hidesSpoilers(episode))
+                .id(episode.id)
         }
         .sheet(item: $sourceTarget, onDismiss: startPendingPlayback) { target in
             SourcesView(target: target) { pendingPlayback = $0 }
@@ -228,8 +254,13 @@ struct TitleDetailView: View {
     }
 
     var seasonNumbers: [Int] {
-        if let seasons = detail?.seasons, !seasons.isEmpty { return seasons.map(\.number) }
-        return Array(Set(addonEpisodes.map(\.season))).sorted()
+        var numbers = detail?.seasons.map(\.number) ?? []
+        if numbers.isEmpty { numbers = Array(Set(addonEpisodes.map(\.season))).sorted() }
+        if let focusedEpisode, !numbers.contains(focusedEpisode.season) {
+            numbers.append(focusedEpisode.season)
+            numbers.sort()
+        }
+        return numbers
     }
 
     /// The player opens after the sources sheet has gone, so two presentations never overlap.
@@ -246,9 +277,20 @@ struct TitleDetailView: View {
         let tmdb = model.tmdb
         do {
             if tmdb.isConfigured {
-                if item.tmdbID == nil, let imdb = item.imdbID, let found = try await tmdb.find(imdbID: imdb) {
-                    item.tmdbID = found.tmdbID
-                    if item.backdropURL == nil { item.backdropURL = found.backdropURL }
+                if item.tmdbID == nil, let imdb = item.imdbID {
+                    if item.simklAnimeID != nil {
+                        // A shared TMDB record can point back to a different anime part.
+                        // Only the reciprocal IMDb identity can authorize this alias.
+                        if let found = try? await tmdb.find(imdbID: imdb), found.kind == item.kind,
+                           let id = found.tmdbID,
+                           (try? await tmdb.externalIMDbID(kind: item.kind, tmdbID: id)) == imdb {
+                            item.tmdbID = id
+                            if item.backdropURL == nil { item.backdropURL = found.backdropURL }
+                        }
+                    } else if let found = try await tmdb.find(imdbID: imdb) {
+                        item.tmdbID = found.tmdbID
+                        if item.backdropURL == nil { item.backdropURL = found.backdropURL }
+                    }
                 }
                 if let id = item.tmdbID {
                     let loaded = try await tmdb.detail(kind: item.kind, tmdbID: id)
@@ -261,8 +303,10 @@ struct TitleDetailView: View {
                     providers = try? await tmdb.watchProviders(kind: item.kind, tmdbID: id,
                                                                region: Locale.current.region?.identifier ?? "US")
                     let keepIMDb = item.imdbID
+                    let keepSimklAnime = item.simklAnimeID
                     item = loaded.item
-                    if item.imdbID == nil { item.imdbID = keepIMDb }
+                    item.simklAnimeID = keepSimklAnime
+                    if item.imdbID == nil || keepSimklAnime != nil { item.imdbID = keepIMDb }
                     if let arrivedWith,
                        item.backdropURL.map({ TMDBArtworkRendition.canUpgrade(arrivedWith, to: $0) }) != true {
                         item.backdropURL = arrivedWith

@@ -27,6 +27,12 @@ struct TraktPausedEntry: Identifiable, Hashable {
     }
 }
 
+/// Navigate to a specific episode in the title’s season rail without starting playback.
+struct EpisodeTitleRoute: Hashable {
+    var item: MediaItem
+    var episode: Episode
+}
+
 /// An upcoming episode from the Trakt calendar.
 struct CalendarItem: Identifiable, Hashable {
     var item: MediaItem
@@ -36,13 +42,39 @@ struct CalendarItem: Identifiable, Hashable {
     var airDate: Date?
     var id: String { item.playbackKey(season: season, episode: episode) }
     var episodeArtwork: EpisodeArtworkRequest? { EpisodeArtworkRequest(season: season, number: episode) }
+    var destination: EpisodeTitleRoute {
+        EpisodeTitleRoute(item: item, episode: Episode(season: season, number: episode,
+                                                     title: episodeTitle ?? "", airDate: airDate))
+    }
+
+    static func upcoming(_ entries: [TraktClient.CalendarEntry], after now: Date) -> [CalendarItem] {
+        var seen = Set<String>()
+        return entries.compactMap { entry -> (TraktClient.CalendarEntry, Date)? in
+            guard let date = entry.first_aired, date > now else { return nil }
+            return (entry, date)
+        }
+        .sorted { lhs, rhs in
+            if lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
+            if lhs.0.episode.season != rhs.0.episode.season { return lhs.0.episode.season < rhs.0.episode.season }
+            return lhs.0.episode.number < rhs.0.episode.number
+        }
+        .compactMap { pair in
+            let (entry, date) = pair
+            let show = MediaItem(kind: .series, tmdbID: entry.show.ids.tmdb, imdbID: entry.show.ids.imdb,
+                                 title: entry.show.title, year: entry.show.year)
+            let showKey = entry.show.ids.trakt.map { "trakt:\($0)" } ?? show.id
+            guard seen.insert(showKey).inserted else { return nil }
+            return CalendarItem(item: show, season: entry.episode.season, episode: entry.episode.number,
+                                episodeTitle: entry.episode.title, airDate: date)
+        }
+    }
 
     var caption: String {
         var parts = [Episode.formatCode(season: season, episode: episode)]
         if let airDate {
             let calendar = Calendar.current
-            if calendar.isDateInToday(airDate) { parts.append("Today") }
-            else if calendar.isDateInTomorrow(airDate) { parts.append("Tomorrow") }
+            if calendar.isDateInToday(airDate) { parts.append(String(localized: "Today")) }
+            else if calendar.isDateInTomorrow(airDate) { parts.append(String(localized: "Tomorrow")) }
             else { parts.append(airDate.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))) }
         }
         return parts.joined(separator: " · ")
@@ -54,17 +86,12 @@ extension AppModel {
     /// episode of each show is kept.
     func traktCalendar() async throws -> [CalendarItem] {
         guard trakt.isSignedIn else { return [] }
-        var seen = Set<String>()
-        var items: [CalendarItem] = try await trakt.calendar()
-            .sorted { ($0.first_aired ?? .distantFuture) < ($1.first_aired ?? .distantFuture) }
-            .compactMap { entry in
-                let show = MediaItem(kind: .series, tmdbID: entry.show.ids.tmdb, imdbID: entry.show.ids.imdb,
-                                     title: entry.show.title, year: entry.show.year)
-                guard seen.insert(show.id).inserted else { return nil }
-                return CalendarItem(item: show, season: entry.episode.season, episode: entry.episode.number,
-                                    episodeTitle: entry.episode.title, airDate: entry.first_aired)
-            }
+        let revision = accountsRevision
+        let entries = try await trakt.calendar()
+        guard !Task.isCancelled, accountsRevision == revision else { throw CancellationError() }
+        var items = CalendarItem.upcoming(entries, after: Date())
         let withArt = await tmdb.withArtwork(items.map(\.item))
+        guard !Task.isCancelled, accountsRevision == revision else { throw CancellationError() }
         for index in items.indices { items[index].item = withArt[index] }
         return items
     }

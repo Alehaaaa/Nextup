@@ -187,6 +187,9 @@ struct SectionStack: View {
                 }
             }
             #endif
+            .navigationDestination(for: EpisodeTitleRoute.self) { route in
+                TitleDetailView(item: route.item, focusedEpisode: route.episode)
+            }
             .navigationDestination(for: AppPage.self) { AppPageView(page: $0) }
             .navigationDestination(for: BrowseSource.self) { source in
                 switch source {

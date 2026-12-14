@@ -113,10 +113,11 @@ extension TitleDetailView {
                         .font(.subheadline)
                 }
                 .padding(.horizontal, Theme.gutter)
-            } else if let key, seasonEpisodes[key] == nil {
+            }
+            if let key, seasonEpisodes[key] == nil, episodes.isEmpty, failedEpisodeRequest != key {
                 LoadingCardRail(width: isCompact ? 260 : 300, aspect: Theme.wideAspect,
                                 descriptionLines: 4, spacing: 20)
-            } else {
+            } else if !episodes.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 20) {
                         ForEach(episodes) { episode in
@@ -230,8 +231,20 @@ extension TitleDetailView {
         }
     }
 
+    func episodeDetailsMetadata(for episode: Episode) -> Episode {
+        let candidates = [
+            episodes(for: episode.season).first { $0.number == episode.number },
+            downloadedEpisodeInfo[episode.id],
+            addonEpisodes.first { $0.season == episode.season && $0.number == episode.number },
+        ].compactMap { $0 }
+        return EpisodeDetailsMetadata.complete(episode, from: candidates)
+    }
+
     @ViewBuilder
     func episodeMenu(_ episode: Episode) -> some View {
+        Button { episodeDetailsTarget = episode } label: {
+            Label("Episode Details", systemImage: "text.alignleft")
+        }
         Button { openSources(for: episode) } label: { Label("Play", systemImage: "play") }
         if model.preferences.playMode == .automatic {
             Button {
@@ -313,8 +326,19 @@ extension TitleDetailView {
     var episodes: [Episode] { episodes(for: season) }
 
     private func episodes(for number: Int) -> [Episode] {
-        if let key = episodeKey(for: number) { return seasonEpisodes[key] ?? [] }
-        return addonEpisodes.filter { $0.season == number }
+        var list: [Episode]
+        if let key = episodeKey(for: number) { list = seasonEpisodes[key] ?? [] }
+        else { list = addonEpisodes.filter { $0.season == number } }
+        guard let focusedEpisode, focusedEpisode.season == number else { return list }
+        if let index = list.firstIndex(where: { $0.number == focusedEpisode.number }) {
+            // Trakt’s exact airtime is more precise than a date-only episode record.
+            if let airDate = focusedEpisode.airDate { list[index].airDate = airDate }
+            if list[index].title.isEmpty { list[index].title = focusedEpisode.title }
+        } else {
+            list.append(focusedEpisode)
+            list.sort { $0.number < $1.number }
+        }
+        return list
     }
 
     func selectEpisodeSeason(_ number: Int) {
@@ -345,6 +369,8 @@ extension TitleDetailView {
     /// The next episode leads its season's rail; other seasons start at their first episode.
     private func scrollTarget(for number: Int) -> String? {
         let list = episodes(for: number)
+        if let focusedEpisode, focusedEpisode.season == number,
+           list.contains(where: { $0.id == focusedEpisode.id }) { return focusedEpisode.id }
         if let next = nextUp, next.season == number,
            let episode = list.first(where: { $0.number == next.episode }) {
             return episode.id
