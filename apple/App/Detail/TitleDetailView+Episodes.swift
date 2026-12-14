@@ -64,7 +64,7 @@ extension TitleDetailView {
                                 let saved = self.episode(for: record)
                                 Button { openSources(for: saved) } label: {
                                     EpisodeCard(episode: saved, progress: progress(for: saved), watched: isWatched(saved),
-                                                hidesSpoilers: model.hidesSpoilers(item, season: saved.season, episode: saved.number),
+                                                hidesSpoilers: hidesSpoilers(saved),
                                                 width: isCompact ? 220 : 300, download: record, showsSeason: true)
                                 }
                                 .buttonStyle(.plain)
@@ -95,38 +95,28 @@ extension TitleDetailView {
                         ForEach(episodes) { episode in
                             Button { openSources(for: episode) } label: {
                                 EpisodeCard(episode: episode, progress: progress(for: episode), watched: isWatched(episode),
-                                            hidesSpoilers: model.hidesSpoilers(item, season: episode.season, episode: episode.number),
+                                            hidesSpoilers: hidesSpoilers(episode),
                                             width: isCompact ? 260 : 300, download: downloadRecord(for: episode))
                             }
                             .buttonStyle(.plain)
                             .contextMenu { episodeMenu(episode) }
                         }
                     }
-                    .padding(.horizontal, Theme.gutter)
                     .scrollTargetLayout()
                 }
+                // Margins rather than padding, so a card scrolled to lines up with the season row.
+                .contentMargins(.horizontal, Theme.gutter, for: .scrollContent)
                 .scrollClipDisabled()
                 .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $episodeScroll, anchor: .leading)
             }
         }
         .task(id: season) { await loadEpisodes() }
     }
 
-    @ViewBuilder
+    /// The season row; holding (or right-clicking) a season has its Play, Mark and Download options.
     var seasonMenu: some View {
-        HStack(alignment: .firstTextBaseline) {
-            seasonPicker
-            Spacer()
-            if !episodes.isEmpty {
-                let allWatched = episodes.allSatisfy(isWatched)
-                Menu { seasonMenuItems(season) } label: {
-                    Image(systemName: allWatched ? "checkmark.circle.fill" : "checkmark.circle")
-                }
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel(allWatched ? "Season watched" : "Mark season")
-            }
-        }
+        seasonPicker.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The TV app's season row: every season as a capsule, the chosen one filled.
@@ -157,7 +147,7 @@ extension TitleDetailView {
         }
     }
 
-    /// A season's menu: right-click or hold its button, or the check mark at the end of the row.
+    /// A season's menu: right-click or hold its button.
     @ViewBuilder
     func seasonMenuItems(_ number: Int) -> some View {
         let name = number == 0 ? "Specials" : "Season"
@@ -236,6 +226,15 @@ extension TitleDetailView {
             } label: { Label("Download", systemImage: "arrow.down.circle") }
             Button { openSources(for: episode, intent: .download) } label: { Label("Download From…", systemImage: "list.bullet") }
         }
+        if hidesSpoilers(episode) {
+            Button { withAnimation(.smooth) { _ = revealedSpoilers.insert(episode.id) } } label: {
+                Label("Show Spoilers", systemImage: "eye")
+            }
+        } else if revealedSpoilers.contains(episode.id) {
+            Button { withAnimation(.smooth) { _ = revealedSpoilers.remove(episode.id) } } label: {
+                Label("Hide Spoilers", systemImage: "eye.slash")
+            }
+        }
         if isWatched(episode) {
             Button { model.setWatched(false, item: item, season: episode.season, episodes: [episode.number]) } label: {
                 Label("Mark as Unwatched", systemImage: "eye.slash")
@@ -258,6 +257,11 @@ extension TitleDetailView {
         open(SourceTarget(item: item, season: episode.season, episode: episode.number, episodeTitle: episode.title, intent: intent))
     }
 
+    /// Hide Spoilers applies, and Show Spoilers hasn't been chosen for this episode.
+    func hidesSpoilers(_ episode: Episode) -> Bool {
+        !revealedSpoilers.contains(episode.id) && model.hidesSpoilers(item, season: episode.season, episode: episode.number)
+    }
+
     /// Finished, or before the episode Continue Watching is on.
     func isWatched(_ episode: Episode) -> Bool {
         model.isEpisodeWatched(item, season: episode.season, episode: episode.number)
@@ -271,6 +275,7 @@ extension TitleDetailView {
     func loadEpisodes() async {
         if detail?.seasons.isEmpty ?? true {
             episodes = addonEpisodes.filter { $0.season == season }
+            scrollToNextUp()
             return
         }
         guard let id = item.tmdbID else { return }
@@ -278,6 +283,18 @@ extension TitleDetailView {
         loadingEpisodes = episodes.first?.season != season
         defer { loadingEpisodes = false }
         episodes = (try? await model.tmdb.season(tmdbID: id, number: season)) ?? []
+        scrollToNextUp()
+    }
+
+    /// Brings the next episode to watch to the front of the rail when its season is shown;
+    /// any other season starts at its first episode.
+    func scrollToNextUp() {
+        var target = episodes.first?.id
+        if let next = nextUp, next.season == season,
+           let episode = episodes.first(where: { $0.number == next.episode }) {
+            target = episode.id
+        }
+        episodeScroll = target
     }
 }
 

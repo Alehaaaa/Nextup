@@ -14,6 +14,10 @@ struct TitleDetailView: View {
     @State var season: Int = 1
     @State var episodes: [Episode] = []
     @State var loadingEpisodes = false
+    /// The episode the rail is scrolled to: the next one to watch when the page opens.
+    @State var episodeScroll: String?
+    /// Episodes whose spoilers were shown with Show Spoilers, by "S1E2", for as long as the page is open.
+    @State var revealedSpoilers: Set<String> = []
     @State var sourceTarget: SourceTarget?
     @State var pendingPlayback: PlaybackRequest?
     @State var downloadMessage: String?
