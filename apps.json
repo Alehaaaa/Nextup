@@ -3,7 +3,7 @@
   "identifier": "io.github.alehaaaa.nextup.native.commits",
   "subtitle": "The native SwiftUI Nextup for iPhone and iPad, built from every commit.",
   "description": "Nextup is an independent, unofficial fork of Debrify with a Reels feed, Continue Watching synced across Trakt, Simkl and MDBList, offline-first downloads and a reworked glass interface.\n\nEvery commit to swift in Alehaaaa/nextup is built automatically and published here with a changelog of what changed since the previous build, so updates show up right in SideStore or AltStore. The source keeps the last few builds, so you can always roll back.\n\nNot affiliated with or endorsed by the official Debrify project.",
-  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/bfd2973dcf05f3cd87aa3887182067453974d745/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/6c8c7a77afb9957acf12897e99a8c566db2ab248/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
   "website": "https://github.com/Alehaaaa/nextup",
   "tintColor": "#7C4DFF",
   "featuredApps": [
@@ -16,11 +16,20 @@
       "developerName": "Alehaaaa",
       "subtitle": "Native beta of Nextup for iPhone and iPad.",
       "localizedDescription": "A native SwiftUI rebuild of Nextup, shared with the Mac app. It is in early development and does not yet have every feature of the main app.\n\n• TMDB home rows, search and title pages\n• Stremio addons for catalogs and streams\n• Real-Debrid and TorBox playback\n• Trakt sign-in, scrobbling, paused items and watchlist\n• Continue Watching on this device\n\nNextup doesn't host or provide any content; you connect the services you already use.\n\nThese are untested builds of every commit, made by GitHub Actions. SideStore or AltStore re-signs them with your own certificate on install. Nextup is an independent fork of Debrify and isn't affiliated with the official project.",
-      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/bfd2973dcf05f3cd87aa3887182067453974d745/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/6c8c7a77afb9957acf12897e99a8c566db2ab248/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
       "tintColor": "#7C4DFF",
       "category": "entertainment",
       "screenshots": {},
       "versions": [
+        {
+          "version": "0.1.130",
+          "buildVersion": "202612141613",
+          "date": "2026-12-14T16:22:40Z",
+          "localizedDescription": "What's new:\n• Restore the native iOS long-press menu and show multilingual track hints (6c8c7a77)\n\nBuild 202612141613 from swift@6c8c7a7\nhttps://github.com/Alehaaaa/nextup/compare/bfd2973...6c8c7a7",
+          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-130-6c8c7a7/nextup-native-ios-130-6c8c7a7.ipa",
+          "size": 18684200,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "0.1.129",
           "buildVersion": "202612141530",
@@ -100,15 +109,6 @@
           "localizedDescription": "What's new:\n• Hide the system menu bar during fullscreen playback\n\nBuild 202612132245 from swift@3063c24\nhttps://github.com/Alehaaaa/nextup/commit/3063c241978d0a2accb297322eba73f9e68f4336",
           "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-121-3063c24/nextup-native-ios-121-3063c24.ipa",
           "size": 18317770,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.120",
-          "buildVersion": "202612132235",
-          "date": "2026-12-13T22:44:06Z",
-          "localizedDescription": "What's new:\n• Improve first play and refine native fullscreen controls (c27deb6a)\n• Restore native macOS playback and interface work (962705a5)\n\nBuild 202612132235 from swift@c27deb6\nhttps://github.com/Alehaaaa/nextup/compare/641b612...c27deb6",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-120-c27deb6/nextup-native-ios-120-c27deb6.ipa",
-          "size": 18317718,
           "minOSVersion": "26.0"
         }
       ],
