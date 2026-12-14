@@ -107,20 +107,21 @@ struct HomeView: View {
         }
     }
 
-    private func openDetails(_ item: MediaItem) {
+    private func openDetails(_ item: MediaItem, geometry: HeroGeometry) {
         guard !openingHero else { return }
-        let handoff = heroInfo[item.id]?.detail.map {
-            HeroHandoff(item: item, detail: $0, viewport: viewport, ready: stage.ready[item.id])
-        }
         #if os(iOS)
-        // Spotlight art already fills the screen. Match its first frame instead of
-        // asking NavigationStack to zoom the entire destination out of that backdrop.
-        let inPlace = !reduceMotion && handoff?.hasMeasuredViewport == true
-        if inPlace { prepareSpotlightDeparture() }
+        let handoff = heroInfo[item.id]?.detail.map {
+            HeroHandoff(item: item, detail: $0, viewport: viewport, ready: stage.ready[item.id],
+                        geometry: geometry.relativeToArtwork(),
+                        artSnapshot: HeroImageSnapshot.capture(item.backdropURL, preview: true),
+                        logoSnapshot: HeroImageSnapshot.capture($0.logoURL))
+        }
+        // Keep the source layout intact so the destination starts from the visible card.
+        let inPlace = !reduceMotion && handoff?.hasMeasuredViewport == true && geometry.isMeasured
         openSpotlightTitle(SpotlightTitleRoute(item: item, handoff: handoff, inPlace: inPlace))
         #else
-        if let handoff {
-            model.heroHandoff = handoff
+        if let detail = heroInfo[item.id]?.detail {
+            model.heroHandoff = HeroHandoff(item: item, detail: detail, viewport: viewport, ready: stage.ready[item.id])
             prepareSpotlightDeparture()
         }
         openInPlace(item)
@@ -229,12 +230,41 @@ final class HeroStage {
     @ObservationIgnored var ready: [String: HeroHandoff.Ready] = [:]
 }
 
+/// Frames of the actual visible Spotlight content, measured in window coordinates.
+struct HeroGeometry {
+    var art = CGRect.zero
+    var logo = CGRect.zero
+    var facts = CGRect.zero
+    var overview = CGRect.zero
+    var actions = CGRect.zero
+
+    var isMeasured: Bool { !art.isEmpty && !logo.isEmpty && !facts.isEmpty && !actions.isEmpty }
+
+    func inHeader(at origin: CGPoint) -> Self {
+        var result = self
+        result.art = art.offsetBy(dx: -origin.x, dy: -origin.y)
+        return result
+    }
+
+    func relativeToArtwork() -> Self {
+        var result = self
+        result.logo = logo.offsetBy(dx: -art.minX, dy: -art.minY)
+        result.facts = facts.offsetBy(dx: -art.minX, dy: -art.minY)
+        result.overview = overview.offsetBy(dx: -art.minX, dy: -art.minY)
+        result.actions = actions.offsetBy(dx: -art.minX, dy: -art.minY)
+        return result
+    }
+}
+
 /// What the spotlight hands to the page it opens: the title as drawn, and the window's size.
 struct HeroHandoff {
     var item: MediaItem
     var detail: MediaDetail
     var viewport: CGSize
     var ready: Ready?
+    var geometry: HeroGeometry? = nil
+    var artSnapshot: HeroImageSnapshot? = nil
+    var logoSnapshot: HeroImageSnapshot? = nil
 
     var hasMeasuredViewport: Bool { viewport.width > 0 && viewport.height > 0 }
 
@@ -258,7 +288,7 @@ private struct HeroCarousel: View {
     let width: CGFloat
     let opening: Bool
     let stage: HeroStage
-    let open: (MediaItem) -> Void
+    let open: (MediaItem, HeroGeometry) -> Void
     let shown: (MediaItem) async -> Void
     @Environment(AppModel.self) private var model
     /// Counts on past the last title and back before the first, so the titles go round for ever.
@@ -329,7 +359,7 @@ private struct HeroCarousel: View {
     private func heroPage(_ number: Int) -> some View {
         let item = items[position(number)]
         return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), height: height, width: width,
-                        stage: stage) { open(item) }
+                        stage: stage) { open(item, $0) }
     }
 
     @ViewBuilder
@@ -366,7 +396,8 @@ struct HeroPage: View {
     let height: CGFloat
     let width: CGFloat
     let stage: HeroStage
-    let open: () -> Void
+    let open: (HeroGeometry) -> Void
+    @State private var geometry = HeroGeometry()
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.isCompactWidth) private var isCompact
     @State private var sourceTarget: SourceTarget?
@@ -397,6 +428,8 @@ struct HeroPage: View {
     /// On an upright iPhone the title card is centred under the art, as on the title's page.
     private var centered: Bool { isCompact && verticalSize != .compact }
 
+    private func openDetails() { open(geometry) }
+
     var body: some View {
         let scale = HeroScale.factor(for: CGSize(width: width, height: height / 0.8))
         let centered = centered
@@ -419,7 +452,7 @@ struct HeroPage: View {
             ], startPoint: .top, endPoint: .bottom)
             // A click on the art opens the title too, down to where the first row lies over it.
             VStack(spacing: 0) {
-                Color.clear.contentShape(.rect).onTapGesture(perform: open)
+                Color.clear.contentShape(.rect).onTapGesture(perform: openDetails)
                     #if os(iOS)
                     .titleContextMenu(for: item, detail: info.detail) { TitleContextMenu(item: item) }
                     #endif
@@ -428,7 +461,13 @@ struct HeroPage: View {
             .accessibilityHidden(true)
             VStack(alignment: centered ? .center : .leading, spacing: 10 * scale) {
                 HeroLogo(url: info.logoURL, title: item.title, centered: centered)
+                    #if os(iOS)
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.logo = $0 }
+                    #endif
                 HeroFacts(item: item, info: info)
+                    #if os(iOS)
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.facts = $0 }
+                    #endif
                 // Where the page has its ratings.
                 if stage.returning { Color.clear.frame(width: 1, height: 19 * scale) }
                 if !item.overview.isEmpty {
@@ -439,6 +478,9 @@ struct HeroPage: View {
                         .multilineTextAlignment(centered ? .center : .leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .heroFrame(maxWidth: 560, alignment: centered ? .center : .leading)
+                        #if os(iOS)
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.overview = $0 }
+                        #endif
                 }
                 GlassEffectContainer(spacing: 10 * scale) {
                     HStack(spacing: 10 * scale) {
@@ -458,7 +500,7 @@ struct HeroPage: View {
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .circle)
                         .accessibilityLabel(model.isOnWatchlist(item) ? "Remove from Watchlist" : "Add to Watchlist")
-                        Button(action: open) {
+                        Button(action: openDetails) {
                             HeroIcon(systemName: "info")
                         }
                         .buttonStyle(.plain)
@@ -468,6 +510,9 @@ struct HeroPage: View {
                 }
                 .controlSize(.large)
                 .padding(.top, 6 * scale)
+                #if os(iOS)
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.actions = $0 }
+                #endif
             }
             .heroScaled(scale)
             .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
@@ -476,6 +521,9 @@ struct HeroPage: View {
             .padding(.trailing, Theme.gutter)
             .padding(.bottom, (stage.returning ? 36 : 56) + Self.overlap)
         }
+        #if os(iOS)
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.art = $0 }
+        #endif
         .sheet(item: $sourceTarget, onDismiss: startPendingPlayback) { target in
             SourcesView(target: target) { pendingPlayback = $0 }
                 .environment(model)
@@ -518,15 +566,18 @@ struct HeroPage: View {
 struct HeroFacts: View {
     let item: MediaItem
     let info: HeroInfo
+    var detailLine: String? = nil
     @Environment(\.heroScale) private var scale
 
     var body: some View {
         HStack(spacing: 6 * scale) {
-            Text(([item.kind == .movie ? "Movie" : "TV Show"] + info.genres + (item.year.map { [String($0)] } ?? []))
+            Text(detailLine ?? ([item.kind == .movie ? "Movie" : "TV Show"] + info.genres + (item.year.map { [String($0)] } ?? []))
                 .joined(separator: " · "))
-            if let rating = item.rating {
+                .contentTransition(.identity)
+            if detailLine == nil, let rating = item.rating {
                 Text("·")
                 Label(String(format: "%.1f", rating), systemImage: "star.fill").labelStyle(.titleAndIcon)
+                    .transition(.identity)
             }
             if let certification = info.certification {
                 CertificationBadge(text: certification)

@@ -6,7 +6,11 @@ extension TitleDetailView {
     /// The TV app's row: a white Play (or Resume S1E3) capsule, then untinted glass circles for
     /// Watchlist, Download and the trailer. Favorites, Random and the rest live in the ⋯ menu.
     var actions: some View {
+        #if os(iOS)
+        let spacing = 10 * HeroScale.factor(for: headerViewport)
+        #else
         let spacing = 10 * HeroScale.factor(for: CGSize(width: viewportWidth, height: viewportHeight))
+        #endif
         return GlassEffectContainer(spacing: spacing) {
             HStack(spacing: spacing) {
                 Button { playPrimary() } label: {
@@ -21,7 +25,11 @@ extension TitleDetailView {
                 }
                 .heroPlayStyle()
                 .controlSize(.large)
+                #if os(iOS)
+                .disabled(!arriving && item.imdbID == nil)
+                #else
                 .disabled(item.imdbID == nil)
+                #endif
 
                 actionButton(model.isOnWatchlist(item) ? "Remove from Watchlist" : "Add to Watchlist",
                              symbol: model.isOnWatchlist(item) ? "checkmark" : "plus") {
@@ -37,6 +45,14 @@ extension TitleDetailView {
         }
     }
 
+    private var spotlightArriving: Bool {
+        #if os(iOS)
+        arriving && spotlightHandoff != nil
+        #else
+        false
+        #endif
+    }
+
     var movieDownload: DownloadRecord? { model.downloads.record(for: item.id) }
 
     /// This show's episodes still arriving.
@@ -47,7 +63,7 @@ extension TitleDetailView {
     @ViewBuilder
     var downloadButton: some View {
         if item.kind == .movie {
-            switch movieDownload?.state {
+            switch spotlightArriving ? nil : movieDownload?.state {
             case .finished?:
                 // Tap to remove the file, after confirming.
                 actionButton("Downloaded", symbol: "arrow.down.circle.fill") { confirmingDeleteDownload = true }
@@ -60,7 +76,7 @@ extension TitleDetailView {
                              ?? "You can download it again later.")
                     }
             case nil:
-                actionButton("Download", symbol: arriving ? "info" : "arrow.down.circle") { download(SourceTarget(item: item, intent: .download)) }
+                actionButton(spotlightArriving ? "Details" : "Download", symbol: arriving ? "info" : "arrow.down.circle") { download(SourceTarget(item: item, intent: .download)) }
             case let state?:
                 // A ring fills around the icon as the file arrives; tap pauses or resumes.
                 let record = movieDownload!
@@ -68,7 +84,7 @@ extension TitleDetailView {
                     if state == .downloading || state == .queued { model.downloads.pause(record.id) } else { model.downloads.resume(record.id) }
                 }
             }
-        } else if !activeEpisodeDownloads.isEmpty {
+        } else if !spotlightArriving && !activeEpisodeDownloads.isEmpty {
             let active = activeEpisodeDownloads
             let running = active.contains { $0.state == .downloading || $0.state == .queued }
             dialButton(fraction: active.count == 1 ? active[0].fraction : active.combinedFraction, running: running) {
@@ -78,8 +94,8 @@ extension TitleDetailView {
                 }
             }
         } else {
-            actionButton(seriesDownloadTitle, symbol: arriving ? "info" : "arrow.down.circle") { downloadSeries() }
-                .disabled(episodes.isEmpty)
+            actionButton(spotlightArriving ? "Details" : seriesDownloadTitle, symbol: arriving ? "info" : "arrow.down.circle") { downloadSeries() }
+                .disabled(!spotlightArriving && episodes.isEmpty)
         }
     }
 

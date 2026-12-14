@@ -120,6 +120,20 @@ final class HeroImageStore {
     }
 }
 
+/// The artwork visible when a Spotlight card is opened. Keep a cold placeholder or a
+/// decoded image stable until the measured navigation animation has settled.
+enum HeroImageSnapshot {
+    case picture(CGImage)
+    case placeholder
+
+    @MainActor static func capture(_ url: URL?, preview: Bool = false) -> Self {
+        guard let url else { return .placeholder }
+        let exact = HeroImageStore.shared.image(url)
+        let variant = preview ? HeroImageStore.shared.preview(url) : nil
+        let image = [exact, variant].compactMap { $0 }.max { $0.width * $0.height < $1.width * $1.height }
+        return image.map(Self.picture) ?? .placeholder
+    }
+}
 /// Display a cached image immediately; otherwise keep the placeholder behind the fade, so
 /// the artwork does not change size or flash the background when its request completes.
 struct HeroImage<Placeholder: View>: View {
@@ -128,6 +142,7 @@ struct HeroImage<Placeholder: View>: View {
     var contentMode: ContentMode = .fill
     var showsCachedPreview = false
     var previewURL: URL? = nil
+    var frozen: HeroImageSnapshot? = nil
     @ViewBuilder var placeholder: (Bool) -> Placeholder
     private struct Frame {
         let url: URL
@@ -150,16 +165,22 @@ struct HeroImage<Placeholder: View>: View {
     @State private var failedURL: URL?
 
     var body: some View {
-        let active: CGImage? = url.flatMap { target in
-            if let displayed, displayed.url == target { return displayed.image }
-            // Let the task stage even a warm upgrade if a lower-resolution frame is visible.
-            if let displayed, HeroImageStore.shared.representsSameArtwork(displayed.url, as: target) {
+        let active: CGImage? = {
+            if let frozen {
+                if case .picture(let image) = frozen { return image }
                 return nil
             }
-            return bestReadyImage(for: target)
-        }
-        let underlying = handoff?.url == url ? handoff?.preview :
-            (active == nil ? url.flatMap { preview(for: $0) } : nil)
+            return url.flatMap { target in
+                if let displayed, displayed.url == target { return displayed.image }
+                // Let the task stage even a warm upgrade if a lower-resolution frame is visible.
+                if let displayed, HeroImageStore.shared.representsSameArtwork(displayed.url, as: target) {
+                    return nil
+                }
+                return bestReadyImage(for: target)
+            }
+        }()
+        let underlying = frozen != nil ? nil : (handoff?.url == url ? handoff?.preview :
+            (active == nil ? url.flatMap { preview(for: $0) } : nil))
         ZStack {
             // Reserve the placeholder's size when there is no image, and when its fade begins.
             if active == nil || showsCachedPreview {
@@ -176,8 +197,14 @@ struct HeroImage<Placeholder: View>: View {
                 picture(active).transition(.opacity)
             }
         }
-        .task(id: url) {
+        .task(id: LoadKey(url: url, frozen: frozen != nil)) {
             guard !Task.isCancelled else { return }
+            if let frozen {
+                if case .picture(let image) = frozen, let url {
+                    displayed = Frame(url: url, image: image)
+                }
+                return
+            }
             handoff = nil
             failedURL = nil
             guard let url else { displayed = nil; return }
@@ -215,6 +242,11 @@ struct HeroImage<Placeholder: View>: View {
         }
     }
 
+    private struct LoadKey: Hashable {
+        let url: URL?
+        let frozen: Bool
+    }
+
     /// An exact cache hit can still be lower-quality than the image already on screen.
     private func bestReadyImage(for target: URL) -> CGImage? {
         let store = HeroImageStore.shared
@@ -250,10 +282,11 @@ struct HeroImage<Placeholder: View>: View {
 /// Full-width art that takes exactly the size it is offered.
 struct HeroArt: View {
     let url: URL?
+    var frozen: HeroImageSnapshot? = nil
 
     var body: some View {
         Rectangle().fill(.clear)
-            .overlay { HeroImage(url: url, showsCachedPreview: true) { _ in ArtworkPlaceholder() } }
+            .overlay { HeroImage(url: url, showsCachedPreview: true, frozen: frozen) { _ in ArtworkPlaceholder() } }
             .clipped()
     }
 }
@@ -265,10 +298,11 @@ struct HeroLogo: View {
     let title: String
     /// Centred on the iPhone's title page, under the leading edge everywhere else.
     var centered = false
+    var frozen: HeroImageSnapshot? = nil
 
     var body: some View {
         if let url {
-            HeroImage(url: url, contentMode: .fit) { _ in name }
+            HeroImage(url: url, contentMode: .fit, frozen: frozen) { _ in name }
                 .heroFrame(maxWidth: isCompact ? 260 : 340, maxHeight: isCompact ? 90 : 110,
                            alignment: centered ? .bottom : .bottomLeading)
                 .accessibilityElement(children: .ignore)
