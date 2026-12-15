@@ -1,5 +1,8 @@
 import SwiftUI
 import NextupKit
+#if NEXTUP_MAC_TRIAL
+import AppKit
+#endif
 
 /// Shown once, on first launch. Home and Search already work without any account, so every step
 /// is optional: each opens the matching settings page, and "Start Watching" closes the sheet.
@@ -15,40 +18,84 @@ struct WelcomeView: View {
     var body: some View {
         let _ = model.accountsRevision
         NavigationStack {
-            Group {
-                #if NEXTUP_MAC_TRIAL
-                TabView(selection: $welcomeTab) {
-                    Tab("Trial", systemImage: "ticket", value: WelcomeTab.trial) {
-                        welcomePage {
-                            trialPanel
-                            if trialIsActive { startButton }
-                        }
-                    }
-                    Tab("Setup", systemImage: "slider.horizontal.3", value: WelcomeTab.setup) {
-                        welcomePage {
-                            setupOptions
-                            startButton
-                        }
-                    }
-                }
-                .tabViewStyle(.automatic)
-                #else
-                welcomePage {
-                    setupOptions
-                    startButton.keyboardShortcut(.defaultAction)
-                }
-                #endif
+            #if NEXTUP_MAC_TRIAL
+            compactTrialWelcome
+            #else
+            welcomePage {
+                setupOptions
+                startButton.keyboardShortcut(.defaultAction)
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Skip") { dismiss() }
                 }
             }
+            #endif
         }
-        #if os(macOS)
+        #if NEXTUP_MAC_TRIAL
+        .frame(width: 472, height: trialWelcomeHeight)
+        #elseif os(macOS)
         .frame(minWidth: 620, idealWidth: 640, minHeight: 640, idealHeight: 680)
         #endif
     }
+
+    #if NEXTUP_MAC_TRIAL
+    private var trialWelcomeHeight: CGFloat {
+        if welcomeTab == .setup { return 532 }
+        switch model.trialStatus {
+        case .notStarted, .needsInvite: return 408
+        case .active, .expired: return 328
+        }
+    }
+
+    /// The macOS window toolbar belongs to Home. A sheet uses the native segmented
+    /// control in its content, avoiding a second tab bar and framed tab container.
+    private var compactTrialWelcome: some View {
+        GeometryReader { available in
+            ScrollView {
+                VStack(spacing: 18) {
+                    VStack(spacing: 8) {
+                        Image(nsImage: NSApplication.shared.applicationIconImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: 56, height: 56)
+                            .accessibilityHidden(true)
+                        Text("Welcome to Nextup").font(.title2.bold())
+                    }
+
+                    Picker("Welcome options", selection: $welcomeTab) {
+                        Text("Trial").tag(WelcomeTab.trial)
+                        Text("Setup").tag(WelcomeTab.setup)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.large)
+                    .frame(width: 184)
+
+                    switch welcomeTab {
+                    case .trial:
+                        trialPanel
+                        if trialIsActive {
+                            startButton.keyboardShortcut(.defaultAction)
+                        } else {
+                            Button("Skip for Now", role: .cancel) { dismiss() }
+                                .buttonStyle(.borderless)
+                                .controlSize(.small)
+                        }
+                    case .setup:
+                        setupOptions
+                        startButton.keyboardShortcut(.defaultAction)
+                    }
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 22)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: available.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+    #endif
 
     private func welcomePage<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         ScrollView {
@@ -80,7 +127,11 @@ struct WelcomeView: View {
         Button {
             dismiss()
         } label: {
+            #if NEXTUP_MAC_TRIAL
+            Text("Start Watching").padding(.horizontal, 18)
+            #else
             Text("Start Watching").frame(maxWidth: 280)
+            #endif
         }
         .buttonStyle(.glassProminent)
         .controlSize(.large)
@@ -106,6 +157,16 @@ struct WelcomeView: View {
                 Text("After 30 days, connect your own provider.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+            case .needsInvite(let end):
+                Text("Resume your trial").font(.title2.bold())
+                Text("Ends \(end.formatted(date: .abbreviated, time: .omitted))")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if let client = model.trialInvite {
+                    InviteSetupView(client: client, inline: true)
+                } else {
+                    Text("Invite setup is unavailable.").foregroundStyle(.secondary)
+                }
             case .active(let end):
                 Label("Trial active", systemImage: "checkmark.circle.fill")
                     .font(.title2.bold())
@@ -117,8 +178,7 @@ struct WelcomeView: View {
             }
         }
         .multilineTextAlignment(.center)
-        .padding(.vertical, 16)
-        .frame(maxWidth: 460)
+        .frame(maxWidth: 360)
         .task { model.refreshTrial() }
     }
     #endif

@@ -72,9 +72,15 @@ public final class TrialInviteClient: Sendable {
               (1...2048).contains(seed.tmdb.utf8.count),
               seed.tmdb.range(of: #"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil
               else { throw Failure.unavailable }
-        let saved = activation == .notStarted
-            ? access.activate(allDebrid: seed.allDebrid, omdb: seed.omdb, tmdb: seed.tmdb)
-            : access.addTMDB(seed.tmdb)
+        let saved: Bool
+        switch activation {
+        case .notStarted, .needsInvite:
+            saved = access.activate(allDebrid: seed.allDebrid, omdb: seed.omdb, tmdb: seed.tmdb)
+        case .active:
+            saved = access.addTMDB(seed.tmdb)
+        case .expired:
+            throw Failure.invalidInvite
+        }
         guard saved else { throw Failure.keychain }
     }
 }

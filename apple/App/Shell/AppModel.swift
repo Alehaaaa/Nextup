@@ -9,7 +9,10 @@ final class AppModel {
     #if NEXTUP_MAC_TRIAL
     // Keep both namespaces isolated from the regular app and any other trial bundle.
     private static let trialKeychainPrefix = Bundle.main.bundleIdentifier ?? "com.alehaaaa.nextup.native.trial"
-    let trialAccess = TrialAccess(store: KeychainSecretStore(service: AppModel.trialKeychainPrefix + ".access.v1"))
+    static func makeTrialAccess() -> TrialAccess {
+        TrialAccess(store: KeychainSecretStore(service: trialKeychainPrefix + ".access.v1"))
+    }
+    let trialAccess = AppModel.makeTrialAccess()
     let trialInvite: TrialInviteClient? = {
         guard let origin = Bundle.main.object(forInfoDictionaryKey: "NXTrialInviteOrigin") as? String else { return nil }
         return TrialInviteClient(origin: origin)

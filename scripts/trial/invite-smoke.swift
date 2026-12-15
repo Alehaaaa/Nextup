@@ -44,13 +44,31 @@ enum InviteSmoke {
         try await client.redeem(invite, into: older)
         precondition(older.status == .active(until: start.addingTimeInterval(TrialAccess.duration)))
         precondition(older.tmdbToken() == "synthetic.fixture.jwt" && older.allDebridKey() == "existing_ad")
+        // A reset clears all locally stored access, but leaves the original date.
+        let originalEnd = start.addingTimeInterval(TrialAccess.duration)
+        precondition(access.resetAccess())
+        precondition(access.status == .needsInvite(until: originalEnd))
+        precondition(access.allDebridKey() == nil && access.omdbKey() == nil && access.tmdbToken() == nil)
+        precondition(store.string(for: "trial.receipt") == String(start.timeIntervalSince1970))
+        do {
+            try await client.redeem("PANOTTESTFIXTUREONLYWRONG", into: access)
+            fatalError("Reset trial redeemed a wrong invite")
+        } catch TrialInviteClient.Failure.invalidInvite {}
+        try await client.redeem(invite, into: access)
+        precondition(access.status == .active(until: originalEnd))
+        precondition(access.allDebridKey() == "synthetic_alldebrid" && access.tmdbToken() == "synthetic.fixture.jwt")
         clock.advance(TrialAccess.duration - 121)
         precondition(access.omdbKey() != nil)
         clock.advance(1)
         precondition(access.status == .expired)
         precondition(access.allDebridKey() == nil && access.omdbKey() == nil && access.tmdbToken() == nil)
         precondition(store.string(for: "trial.alldebrid") == nil && store.string(for: "trial.omdb") == nil && store.string(for: "trial.tmdb") == nil)
-        print("Single-code redemption, rejection, and 30-day expiry passed")
+        precondition(access.resetAccess() && access.status == .expired)
+        do {
+            try await client.redeem(invite, into: access)
+            fatalError("Reset changed an expired trial")
+        } catch TrialInviteClient.Failure.invalidInvite {}
+        print("Invite, credential reset, original deadline, and expiry passed")
     }
 
 }

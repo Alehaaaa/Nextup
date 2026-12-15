@@ -3,7 +3,7 @@ import Foundation
 /// A private, device-local pilot, not a licensing or distribution boundary.
 public final class TrialAccess: @unchecked Sendable {
     public enum Status: Equatable, Sendable {
-        case notStarted, active(until: Date), expired
+        case notStarted, needsInvite(until: Date), active(until: Date), expired
     }
 
     public static let duration: TimeInterval = 30 * 24 * 60 * 60
@@ -29,7 +29,10 @@ public final class TrialAccess: @unchecked Sendable {
     @discardableResult
     public func activate(allDebrid: String, omdb: String?, tmdb: String? = nil) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard check() == .notStarted else { return false }
+        switch check() {
+        case .notStarted, .needsInvite: break
+        case .active, .expired: return false
+        }
         let debrid = allDebrid.trimmingCharacters(in: .whitespacesAndNewlines)
         let rating = omdb?.trimmingCharacters(in: .whitespacesAndNewlines)
         let metadata = tmdb?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,10 +46,23 @@ public final class TrialAccess: @unchecked Sendable {
             clearCredentials()
             return false
         }
-        let stamp = String(now().timeIntervalSince1970)
-        store.set(stamp, for: Self.receipt)
-        guard store.string(for: Self.receipt) == stamp else { clearCredentials(); return false }
-        return true
+        if store.string(for: Self.receipt) == nil {
+            let stamp = String(now().timeIntervalSince1970)
+            store.set(stamp, for: Self.receipt)
+            guard store.string(for: Self.receipt) == stamp else { clearCredentials(); return false }
+        }
+        if case .active = check() { return true }
+        clearCredentials()
+        return false
+    }
+
+    /// Revoke this installation's access without touching the original trial clock.
+    /// The invite remains on the server and must be entered again.
+    public func resetAccess() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        _ = check()
+        clearCredentials()
+        return [Self.allDebrid, Self.omdb, Self.tmdb].allSatisfy { store.string(for: $0) == nil }
     }
 
     public func allDebridKey() -> String? { credential(Self.allDebrid) }
@@ -79,7 +95,10 @@ public final class TrialAccess: @unchecked Sendable {
             let start = Date(timeIntervalSince1970: stamp)
             let end = start.addingTimeInterval(Self.duration)
             let current = now()
-            if current >= start && current < end { return .active(until: end) }
+            if current >= start && current < end {
+                return store.string(for: Self.allDebrid)?.isEmpty == false
+                    ? .active(until: end) : .needsInvite(until: end)
+            }
             // Mark permanently expired before cleanup; a subsequent clock change cannot revive it.
             store.set("1", for: Self.expired)
         }

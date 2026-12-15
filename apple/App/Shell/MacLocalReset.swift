@@ -33,6 +33,11 @@ enum MacLocalReset {
             }
             return target
         }
+        #if NEXTUP_MAC_TRIAL
+        guard AppModel.makeTrialAccess().resetAccess() else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        #endif
         try AppModel.personalKeychain().removeAll()
         for url in targets where fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }
         URLCache.shared.removeAllCachedResponses()

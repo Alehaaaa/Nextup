@@ -139,7 +139,11 @@ struct CacheSection: View {
                         }
                     }
                 } message: {
-                    Text("This removes saved connections, settings, watch history, cache and downloads stored in Nextup on this Mac. Remote accounts and the trial’s end date are unchanged.")
+                    #if NEXTUP_MAC_TRIAL
+                    Text("This removes saved connections, settings, watch history, cache and downloads stored in Nextup on this Mac. Enter the same invite again to resume the trial. Its end date and your remote accounts are unchanged.")
+                    #else
+                    Text("This removes saved connections, settings, watch history, cache and downloads stored in Nextup on this Mac. Remote accounts are unchanged.")
+                    #endif
                 }
                 .alert("Couldn’t Reopen Nextup", isPresented: $restartError) {
                     Button("OK", role: .cancel) {}

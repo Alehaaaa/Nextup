@@ -43,6 +43,13 @@ struct TrialAccessSection: View {
                 } else {
                     Text("Invite activation isn’t configured in this build.").foregroundStyle(.secondary)
                 }
+            case .needsInvite(let end):
+                Text("Resume your trial").font(.headline)
+                Text("Ends \(end.formatted(date: .abbreviated, time: .omitted))")
+                    .foregroundStyle(.secondary)
+                if model.trialInvite != nil {
+                    Button("Enter Invite…") { showingSetup = true }
+                }
             case .active(let end):
                 Text("Trial ends \(end.formatted(date: .abbreviated, time: .shortened))").font(.headline)
                 if !model.hasTrialTMDB, model.trialInvite != nil {
