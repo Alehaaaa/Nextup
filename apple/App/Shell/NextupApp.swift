@@ -50,6 +50,16 @@ struct NextupApp: App {
         CrashReports.shared.start()
         #endif
         let model = AppModel()
+        #if NEXTUP_MAC_TRIAL
+        // Upgrade path for installs that activated before Welcome saved completion itself.
+        // Reset clears this flag and leaves the trial needing the original invite, not active.
+        if !UserDefaults.standard.bool(forKey: RootView.welcomeCompletedKey) {
+            model.refreshTrial()
+            if case .active = model.trialStatus {
+                UserDefaults.standard.set(true, forKey: RootView.welcomeCompletedKey)
+            }
+        }
+        #endif
         _model = State(initialValue: model)
         _sync = State(initialValue: SyncController(model: model))
         XRayFeature.register(model: model)

@@ -9,7 +9,7 @@ import AppKit
 struct WelcomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(SyncController.self) private var sync
-    @Environment(\.dismiss) private var dismiss
+    let onFinish: () -> Void
     #if NEXTUP_MAC_TRIAL
     private enum WelcomeTab: Hashable { case trial, setup }
     @State private var welcomeTab: WelcomeTab = .trial
@@ -27,7 +27,7 @@ struct WelcomeView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Skip") { dismiss() }
+                    Button("Skip") { onFinish() }
                 }
             }
             #endif
@@ -92,7 +92,7 @@ struct WelcomeView: View {
                 if welcomeTab == .setup {
                     startButton.keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Skip for Now", role: .cancel) { dismiss() }
+                    Button("Skip for Now", role: .cancel) { onFinish() }
                         .buttonStyle(.borderless)
                         .controlSize(.small)
                 }
@@ -139,7 +139,7 @@ struct WelcomeView: View {
 
     private var startButton: some View {
         Button {
-            dismiss()
+            onFinish()
         } label: {
             #if NEXTUP_MAC_TRIAL
             Text("Start Watching").padding(.horizontal, 18)

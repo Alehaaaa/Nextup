@@ -41,7 +41,8 @@ struct RootView: View {
     /// The pages open in each tab.
     @State private var paths: [AppSection: NavigationPath] = [:]
     /// First launch shows the welcome setup once.
-    @AppStorage("hasSeenWelcome") private var hasSeenWelcome = false
+    static let welcomeCompletedKey = "hasSeenWelcome"
+    @AppStorage(Self.welcomeCompletedKey) private var hasSeenWelcome = false
 
     var body: some View {
         TabView(selection: tab) {
@@ -104,7 +105,7 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.25), value: model.preparingPlayback)
         .sheet(isPresented: Binding(get: { !hasSeenWelcome }, set: { if !$0 { hasSeenWelcome = true } })) {
-            WelcomeView()
+            WelcomeView(onFinish: { hasSeenWelcome = true })
                 .environment(model)
                 .environment(sync)
         }
