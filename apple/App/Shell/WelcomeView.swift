@@ -15,54 +15,29 @@ struct WelcomeView: View {
     var body: some View {
         let _ = model.accountsRevision
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 28) {
-                    VStack(spacing: 10) {
-                        Image(systemName: "play.tv.fill")
-                            .font(.system(size: 52))
-                            .foregroundStyle(Theme.accent)
-                        Text("Welcome to Nextup")
-                            .font(.largeTitle.bold())
-                        #if !NEXTUP_MAC_TRIAL
-                        Text("Browse and search right away. Connect the services you use to play, track and sync. You can do all of this later in Settings.")
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: 460)
-                        #endif
-                    }
-                    .padding(.top, 24)
-
-                    #if NEXTUP_MAC_TRIAL
-                    GlassEffectContainer(spacing: 10) {
-                        HStack(spacing: 10) {
-                            welcomeTabButton(.trial, title: "Trial", icon: "ticket")
-                            welcomeTabButton(.setup, title: "Setup", icon: "slider.horizontal.3")
+            Group {
+                #if NEXTUP_MAC_TRIAL
+                TabView(selection: $welcomeTab) {
+                    Tab("Trial", systemImage: "ticket", value: WelcomeTab.trial) {
+                        welcomePage {
+                            trialPanel
+                            if trialIsActive { startButton }
                         }
-                        .controlSize(.large)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("Welcome options")
                     }
-
-                    switch welcomeTab {
-                    case .trial: trialPanel
-                    case .setup: setupOptions
+                    Tab("Setup", systemImage: "slider.horizontal.3", value: WelcomeTab.setup) {
+                        welcomePage {
+                            setupOptions
+                            startButton
+                        }
                     }
-                    #else
-                    setupOptions
-                    #endif
-
-                    #if NEXTUP_MAC_TRIAL
-                    if welcomeTab == .setup || trialIsActive {
-                        startButton
-                    }
-                    #else
-                    startButton.keyboardShortcut(.defaultAction)
-                    #endif
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, Theme.gutter)
-                .padding(.bottom, 28)
+                .tabViewStyle(.automatic)
+                #else
+                welcomePage {
+                    setupOptions
+                    startButton.keyboardShortcut(.defaultAction)
+                }
+                #endif
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -73,6 +48,32 @@ struct WelcomeView: View {
         #if os(macOS)
         .frame(minWidth: 620, idealWidth: 640, minHeight: 640, idealHeight: 680)
         #endif
+    }
+
+    private func welcomePage<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(spacing: 28) {
+                VStack(spacing: 10) {
+                    Image(systemName: "play.tv.fill")
+                        .font(.system(size: 52))
+                        .foregroundStyle(Theme.accent)
+                        .accessibilityHidden(true)
+                    Text("Welcome to Nextup").font(.largeTitle.bold())
+                    #if !NEXTUP_MAC_TRIAL
+                    Text("Browse and search right away. Connect the services you use to play, track and sync. You can do all of this later in Settings.")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 460)
+                    #endif
+                }
+                .padding(.top, 24)
+                content()
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Theme.gutter)
+            .padding(.bottom, 28)
+        }
     }
 
     private var startButton: some View {
@@ -86,24 +87,6 @@ struct WelcomeView: View {
     }
 
     #if NEXTUP_MAC_TRIAL
-    @ViewBuilder
-    private func welcomeTabButton(_ tab: WelcomeTab, title: LocalizedStringKey, icon: String) -> some View {
-        let button = Button {
-            welcomeTab = tab
-        } label: {
-            Label(title, systemImage: icon)
-                .font(.headline)
-                .frame(minWidth: 112)
-        }
-        .accessibilityAddTraits(welcomeTab == tab ? .isSelected : [])
-
-        if welcomeTab == tab {
-            button.buttonStyle(.glassProminent)
-        } else {
-            button.buttonStyle(.glass)
-        }
-    }
-
     private var trialIsActive: Bool {
         if case .active = model.trialStatus { return true }
         return false

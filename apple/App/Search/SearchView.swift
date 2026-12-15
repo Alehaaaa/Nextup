@@ -1,12 +1,12 @@
 import SwiftUI
 import NextupKit
+#if os(macOS)
+import AppKit
+#endif
 
 struct SearchView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
-    #if os(macOS)
-    @State private var presentsSearch = false
-    #endif
     @State private var results: [MediaItem] = []
     @State private var people: [TMDBRef] = []
     @State private var isSearching = false
@@ -42,8 +42,15 @@ struct SearchView: View {
         .toolbar { SettingsToolbarItem() }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: scope.prompt)
         #else
-        .searchable(text: $query, isPresented: $presentsSearch, placement: .toolbar, prompt: scope.prompt)
-        .task { presentsSearch = true }
+        // A system AppKit field in the page keeps the native toolbar and its centered
+        // tabs independent of the search field's width.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            MacTitleSearchField(query: $query)
+                .frame(maxWidth: 380)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Theme.gutter)
+                .padding(.vertical, 12)
+        }
         #endif
         #if os(iOS)
         .searchScopes($scope) {
@@ -311,6 +318,53 @@ struct SearchView: View {
         }
     }
 }
+
+#if os(macOS)
+private struct MacTitleSearchField: NSViewRepresentable {
+    @Binding var query: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(query: $query) }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = AutoFocusSearchField()
+        field.placeholderString = String(localized: "Search Nextup")
+        field.setAccessibilityLabel(String(localized: "Search Nextup"))
+        field.controlSize = .large
+        field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large))
+        field.sendsSearchStringImmediately = true
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.query = $query
+        if field.stringValue != query { field.stringValue = query }
+    }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var query: Binding<String>
+        init(query: Binding<String>) { self.query = query }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSSearchField else { return }
+            if query.wrappedValue != field.stringValue { query.wrappedValue = field.stringValue }
+        }
+    }
+
+    private final class AutoFocusSearchField: NSSearchField {
+        private var focused = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, !focused else { return }
+            Task { @MainActor [weak self, weak window] in
+                guard let self, let window, self.window === window, !self.focused else { return }
+                self.focused = window.makeFirstResponder(self)
+            }
+        }
+    }
+}
+#endif
 
 enum SearchScope: String, CaseIterable, Identifiable {
     case titles, torrents
