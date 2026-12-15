@@ -5,8 +5,7 @@ import UIKit
 #endif
 
 extension View {
-    /// Keep a tile's existing menu actions and navigation; on iOS, the system shows a
-    /// separate preview beside the actions without installing another gesture or sheet.
+    /// Keep the tile's menu actions and navigation, with the platform's native preview presentation.
     @MainActor
     func titleContextMenu<Actions: View>(
         for item: MediaItem,
@@ -22,6 +21,9 @@ private struct TitleContextPresentation<Actions: View>: ViewModifier {
     let item: MediaItem
     let detail: MediaDetail?
     let actions: Actions
+    #if os(macOS)
+    @State private var previewID: String?
+    #endif
 
     func body(content: Content) -> some View {
         #if os(iOS)
@@ -32,16 +34,34 @@ private struct TitleContextPresentation<Actions: View>: ViewModifier {
                 .environment(model)
         }
         #else
-        content.contextMenu { actions }
+        // macOS ignores custom context-menu previews; a transient native popover
+        // preserves the menu (and normal click) without a custom overlay.
+        let preview = Binding(
+            get: { previewID == item.id },
+            set: { if !$0 { previewID = nil } }
+        )
+        content
+            .contextMenu {
+                Button("Preview", systemImage: "eye") { previewID = item.id }
+                Divider()
+                actions
+            }
+            .accessibilityAction(named: Text("Preview")) { previewID = item.id }
+            .popover(isPresented: preview, arrowEdge: .trailing) {
+                TitleContextPreview(item: item, initialDetail: detail)
+                    .environment(model)
+            }
+            .onChange(of: item.id) { previewID = nil }
         #endif
     }
 }
 
-#if os(iOS)
 private struct TitleContextPreview: View {
     @Environment(AppModel.self) private var model
+    #if os(iOS)
     @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.verticalSizeClass) private var heightClass
+    #endif
     @Environment(\.dynamicTypeSize) private var typeSize
     let item: MediaItem
     let initialDetail: MediaDetail?
@@ -61,7 +81,11 @@ private struct TitleContextPreview: View {
     }
 
     var body: some View {
+        #if os(iOS)
         let width: CGFloat = heightClass == .compact ? 268 : (widthClass == .regular ? 368 : 320)
+        #else
+        let width: CGFloat = 360
+        #endif
         VStack(alignment: .leading, spacing: 0) {
             if let artwork = title.backdropURL ?? title.posterURL {
                 HeroArt(url: artwork)
@@ -97,7 +121,9 @@ private struct TitleContextPreview: View {
         }
         // Width is a preference; the system owns positioning, corner treatment and dismissal.
         .frame(width: width)
+        #if os(iOS)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
+        #endif
         // Only a presented preview loads metadata. Browsing huge lazy grids remains unchanged.
         .task(id: item.id) { await enrich() }
     }
@@ -159,4 +185,3 @@ private struct TitleContextPreview: View {
         update = Update(itemID: item.id, detail: loaded, ratings: ratings)
     }
 }
-#endif

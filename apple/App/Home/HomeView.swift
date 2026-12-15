@@ -15,15 +15,8 @@ struct HomeView: View {
     #endif
     /// The visible height, so the spotlight fills most of the window and grows with it.
     @State private var viewport = CGSize.zero
-    /// A spotlight title's page is opening over this one, or has just closed: everything but the
-    /// art and the title card is out of the way.
-    @State private var openingHero = false
     @State private var stage = HeroStage()
-    @Environment(\.pageDepth) private var pageDepth
-    @Environment(\.openInPlace) private var openInPlace
-    #if os(iOS)
     @Environment(\.openSpotlightTitle) private var openSpotlightTitle
-    #endif
 
     var body: some View {
         let rows = model.homeRows
@@ -34,7 +27,7 @@ struct HomeView: View {
             HomeStack {
                 if showHero {
                     HeroCarousel(items: heroes, info: heroInfo, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
-                                 opening: openingHero, stage: stage, open: openDetails, shown: prepareDetails)
+                                 open: openDetails, shown: prepareDetails)
                         // The art runs on under the first row, which draws on top of it.
                         .padding(.bottom, 16 - HeroPage.overlap)
                         .transition(.opacity)
@@ -46,9 +39,6 @@ struct HomeView: View {
                 ForEach(rows) { row in
                     HomeRowView(row: row, refresh: refresh)
                 }
-                .opacity(openingHero ? 0 : 1)
-                .animation(.easeOut(duration: 0.16), value: openingHero)
-                .offset(y: openingHero ? 28 : 0)
                 if !model.hasTMDB && model.browsableCatalogs.isEmpty {
                     GetStartedCard()
                         .frame(maxWidth: .infinity)
@@ -65,13 +55,6 @@ struct HomeView: View {
         .scrollEdgeEffectStyle(.soft, for: .top)
         .ignoresSafeArea(edges: showHero || waitingForHero ? .top : [])
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { viewport = $0 }
-        .onChange(of: pageDepth) { _, depth in
-            guard depth == 0, openingHero else { return }
-            withAnimation(HeroHandoff.spring) {
-                openingHero = false
-                stage.returning = false
-            }
-        }
         #if os(macOS)
         // The art runs up under the tabs, as in the TV app.
         .toolbarBackgroundVisibility(showHero ? .hidden : .automatic, for: .windowToolbar)
@@ -108,8 +91,6 @@ struct HomeView: View {
     }
 
     private func openDetails(_ item: MediaItem, geometry: HeroGeometry) {
-        guard !openingHero else { return }
-        #if os(iOS)
         let handoff = heroInfo[item.id]?.detail.map {
             HeroHandoff(item: item, detail: $0, viewport: viewport, ready: stage.ready[item.id],
                         geometry: geometry.relativeToArtwork(),
@@ -119,22 +100,6 @@ struct HomeView: View {
         // Keep the source layout intact so the destination starts from the visible card.
         let inPlace = !reduceMotion && handoff?.hasMeasuredViewport == true && geometry.isMeasured
         openSpotlightTitle(SpotlightTitleRoute(item: item, handoff: handoff, inPlace: inPlace))
-        #else
-        if let detail = heroInfo[item.id]?.detail {
-            model.heroHandoff = HeroHandoff(item: item, detail: detail, viewport: viewport, ready: stage.ready[item.id])
-            prepareSpotlightDeparture()
-        }
-        openInPlace(item)
-        #endif
-    }
-
-    private func prepareSpotlightDeparture() {
-        var still = Transaction()
-        still.disablesAnimations = true
-        withTransaction(still) {
-            openingHero = true
-            stage.returning = true
-        }
     }
 
     /// Looks up what the page adds to the title in view, so it is all there on the click.
@@ -226,7 +191,6 @@ struct HeroInfo: Hashable {
 @MainActor @Observable
 final class HeroStage {
     /// Back from a page: the title card starts where the page left it.
-    var returning = false
     @ObservationIgnored var ready: [String: HeroHandoff.Ready] = [:]
 }
 
@@ -275,8 +239,6 @@ struct HeroHandoff {
         var episodes: [Episode] = []
     }
 
-    /// Quick, with a touch of bounce, both ways.
-    static let spring = Animation.spring(duration: 0.3, bounce: 0.18)
 }
 
 /// Full-bleed spotlight in the style of the TV app: the artwork fills the width, the title card
@@ -286,8 +248,6 @@ private struct HeroCarousel: View {
     let info: [String: HeroInfo]
     let height: CGFloat
     let width: CGFloat
-    let opening: Bool
-    let stage: HeroStage
     let open: (MediaItem, HeroGeometry) -> Void
     let shown: (MediaItem) async -> Void
     @Environment(AppModel.self) private var model
@@ -330,7 +290,6 @@ private struct HeroCarousel: View {
                 .glassEffect(.regular, in: .capsule)
                 .animation(.snappy, value: page)
                 .padding(.bottom, 20 + HeroPage.overlap)
-                .opacity(opening ? 0 : 1)
                 .accessibilityHidden(true)
             }
             // Keeps the title's buttons reachable one by one, beside the swipe between titles.
@@ -358,15 +317,14 @@ private struct HeroCarousel: View {
 
     private func heroPage(_ number: Int) -> some View {
         let item = items[position(number)]
-        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), height: height, width: width,
-                        stage: stage) { open(item, $0) }
+        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), height: height, width: width) { open(item, $0) }
     }
 
     @ViewBuilder
     private var pager: some View {
         #if os(macOS)
         SnapPager(axis: .horizontal, index: $page, swipeHeight: height,
-                  isActive: model.nowPlaying == nil && model.preparingPlayback == nil && !opening, reach: 2,
+                  isActive: model.nowPlaying == nil && model.preparingPlayback == nil, reach: 2,
                   content: [AnyHashable(items), AnyHashable(info), AnyHashable(height), AnyHashable(width)]) { heroPage($0) }
         #else
         ScrollView(.horizontal, showsIndicators: false) {
@@ -395,7 +353,6 @@ struct HeroPage: View {
     let info: HeroInfo
     let height: CGFloat
     let width: CGFloat
-    let stage: HeroStage
     let open: (HeroGeometry) -> Void
     @State private var geometry = HeroGeometry()
     @Environment(\.verticalSizeClass) private var verticalSize
@@ -453,23 +410,15 @@ struct HeroPage: View {
             // A click on the art opens the title too, down to where the first row lies over it.
             VStack(spacing: 0) {
                 Color.clear.contentShape(.rect).onTapGesture(perform: openDetails)
-                    #if os(iOS)
                     .titleContextMenu(for: item, detail: info.detail) { TitleContextMenu(item: item) }
-                    #endif
                 Color.clear.frame(height: Self.overlap).allowsHitTesting(false)
             }
             .accessibilityHidden(true)
             VStack(alignment: centered ? .center : .leading, spacing: 10 * scale) {
                 HeroLogo(url: info.logoURL, title: item.title, centered: centered)
-                    #if os(iOS)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.logo = $0 }
-                    #endif
                 HeroFacts(item: item, info: info)
-                    #if os(iOS)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.facts = $0 }
-                    #endif
-                // Where the page has its ratings.
-                if stage.returning { Color.clear.frame(width: 1, height: 19 * scale) }
                 if !item.overview.isEmpty {
                     Text(item.overview)
                         .heroFont(.subheadline)
@@ -478,9 +427,7 @@ struct HeroPage: View {
                         .multilineTextAlignment(centered ? .center : .leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .heroFrame(maxWidth: 560, alignment: centered ? .center : .leading)
-                        #if os(iOS)
                         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.overview = $0 }
-                        #endif
                 }
                 GlassEffectContainer(spacing: 10 * scale) {
                     HStack(spacing: 10 * scale) {
@@ -510,20 +457,16 @@ struct HeroPage: View {
                 }
                 .controlSize(.large)
                 .padding(.top, 6 * scale)
-                #if os(iOS)
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.actions = $0 }
-                #endif
             }
             .heroScaled(scale)
             .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
             // The page runs under the notch in landscape; keep the text clear of it.
             .padding(.leading, verticalSize == .compact ? 72 : Theme.gutter + (centered ? 0 : 12))
             .padding(.trailing, Theme.gutter)
-            .padding(.bottom, (stage.returning ? 36 : 56) + Self.overlap)
+            .padding(.bottom, 56 + Self.overlap)
         }
-        #if os(iOS)
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.art = $0 }
-        #endif
         .sheet(item: $sourceTarget, onDismiss: startPendingPlayback) { target in
             SourcesView(target: target) { pendingPlayback = $0 }
                 .environment(model)

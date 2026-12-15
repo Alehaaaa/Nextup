@@ -4,6 +4,12 @@ import NextupKit
 extension AppModel {
     var omdb: OMDbClient {
         let secrets = self.secrets
+        #if NEXTUP_MAC_TRIAL
+        if secrets.string(for: SecretKey.omdbKey)?.isEmpty ?? true {
+            let trial = trialAccess
+            return OMDbClient(http: TrialNetwork.http) { trial.omdbKey() }
+        }
+        #endif
         return OMDbClient { secrets.string(for: SecretKey.omdbKey) }
     }
 

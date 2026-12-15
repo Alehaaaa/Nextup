@@ -1,0 +1,77 @@
+name: Nextup Mac candidate
+on:
+  push:
+    branches: ["mac/nextup-parity-candidate"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-parity-candidate
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: macos-26-intel
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: apple
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode and generate the project
+        run: |
+          set -euo pipefail
+          XCODE="$(ls -d /Applications/Xcode*.app | grep -vi beta | sort -V | tail -n 1)"
+          sudo xcode-select --switch "$XCODE/Contents/Developer"
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Run NextupKit tests without credentials
+        run: swift test --package-path Packages/NextupKit
+
+      - name: Compile the shared app for iPhone
+        run: |
+          set -euo pipefail
+          xcodebuild -project Nextup.xcodeproj -scheme Nextup-iOS -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/ios \
+            CODE_SIGNING_ALLOWED=NO TMDB_READ_ACCESS_TOKEN= build | tee build-ios.log
+
+      - name: Build and verify both Mac apps without embedded secrets
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for scheme in Nextup-macOS Nextup-macOS-Trial; do
+            name=Nextup
+            bundle=com.alehaaaa.nextup.native
+            if [[ "$scheme" == *-Trial ]]; then
+              name='Nextup Trial'
+              bundle=com.alehaaaa.nextup.native.trial
+            fi
+            xcodebuild -project Nextup.xcodeproj -scheme "$scheme" -configuration Release \
+              -destination 'generic/platform=macOS' -derivedDataPath "build/$scheme" \
+              CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=- \
+              ARCHS=arm64 TMDB_READ_ACCESS_TOKEN= build | tee "build-$scheme.log"
+            app="build/$scheme/Build/Products/Release/$name.app"
+            test -d "$app"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = "$bundle"
+            test -z "$(/usr/libexec/PlistBuddy -c 'Print :NXTMDBToken' "$app/Contents/Info.plist" 2>/dev/null || true)"
+            codesign --verify --deep --strict "$app"
+            ditto -c -k --sequesterRsrc --keepParent "$app" "out/$scheme-arm64.zip"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nextup-Mac-candidates
+          path: apple/out/*.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-build-logs
+          path: apple/build-*.log

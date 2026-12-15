@@ -424,6 +424,11 @@ private struct PersonHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
+            #if os(macOS)
+            let portraitWidth: CGFloat = 120
+            #else
+            let portraitWidth: CGFloat = 100
+            #endif
             let layout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
                 : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
@@ -435,7 +440,7 @@ private struct PersonHeader: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .frame(width: 100, height: 100 / Theme.posterAspect)
+                .frame(width: portraitWidth, height: portraitWidth / Theme.posterAspect)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.corner))
                 .accessibilityHidden(true)
 
@@ -448,13 +453,13 @@ private struct PersonHeader: View {
                     }
                     if let detail {
                         if let birthday = detail.birthday {
-                            fact("Born " + birthday.formatted(date: .long, time: .omitted), symbol: "calendar")
+                            fact(String(localized: "Born \(birthday.formatted(date: .long, time: .omitted))"), symbol: "calendar")
                         }
                         if let place = detail.placeOfBirth, !place.isEmpty {
                             fact(place, symbol: "mappin")
                         }
                         if let deathday = detail.deathday {
-                            fact("Died " + deathday.formatted(date: .long, time: .omitted), symbol: "calendar")
+                            fact(String(localized: "Died \(deathday.formatted(date: .long, time: .omitted))"), symbol: "calendar")
                         }
                     }
                 }

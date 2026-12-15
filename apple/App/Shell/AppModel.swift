@@ -6,6 +6,15 @@ import NextupKit
 @MainActor
 @Observable
 final class AppModel {
+    #if NEXTUP_MAC_TRIAL
+    let trialAccess = TrialAccess(store: KeychainSecretStore(service: "com.alehaaaa.nextup.mac.private-trial.v1"))
+    private(set) var trialStatus: TrialAccess.Status = .notStarted
+
+    func refreshTrial() {
+        trialStatus = trialAccess.status
+    }
+    #endif
+
     let secrets: SecretStoring
     let defaults: DefaultsStore
     let progress: WatchProgressStore
@@ -36,8 +45,6 @@ final class AppModel {
     @ObservationIgnored var historyWrites: Task<Void, Never>?
     @ObservationIgnored var historyRefresh: Task<Void, Never>?
     /// Trakt's Up Next and hidden shows, worked out once per history change.
-    /// The spotlight title being opened, so its page starts from what is already on screen.
-    @ObservationIgnored var heroHandoff: HeroHandoff?
     /// What follows each finished episode in Continue Watching, by the finished one's key.
     var nextEpisodes: [String: NextEpisode] = [:]
     @ObservationIgnored var upNextCache: (activity: String, entries: [TraktPausedEntry])?
@@ -217,7 +224,11 @@ final class AppModel {
     var activeDebrid: DebridProvider? {
         let configured = configuredDebrid
         let service = preferredDebrid.flatMap { configured.contains($0) ? $0 : nil } ?? configured.first
-        return service.flatMap { DebridFactory.provider($0, secrets: secrets) }
+        if let service { return DebridFactory.provider(service, secrets: secrets) }
+        #if NEXTUP_MAC_TRIAL
+        if trialAccess.allDebridKey() != nil { return TrialDebrid(access: trialAccess) }
+        #endif
+        return nil
     }
 
     // MARK: Addons

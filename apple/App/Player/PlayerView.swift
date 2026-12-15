@@ -126,18 +126,22 @@ struct InlinePlayer: View {
             if let session {
                 MPVPlayerScreen(session: session) { close() }
             } else {
-                Color.black
+                Color.black.onExitCommand(perform: close)
             }
         }
         .ignoresSafeArea()
-        .onAppear {
-            if session == nil { session = MPVSession(request: request, model: model) }
+        .task(id: request.id) {
+            // Give the native window a chance to present the player shell first.
+            await Task.yield()
+            guard !Task.isCancelled, session == nil, model.nowPlaying?.id == request.id else { return }
+            session = MPVSession(request: request, model: model)
         }
         .onDisappear { session?.close() }
     }
 
     private func close() {
-        session?.close()
+        guard model.nowPlaying?.id == request.id else { return }
+        // Keep the last frame through the dismissal. onDisappear tears down mpv.
         model.nowPlaying = nil
     }
 }

@@ -27,6 +27,11 @@ struct WelcomeView: View {
                     }
                     .padding(.top, 24)
 
+                    #if NEXTUP_MAC_TRIAL
+                    TrialAccessSection()
+                        .frame(maxWidth: 520)
+                    #endif
+
                     VStack(spacing: 12) {
                         step(symbol: "arrow.triangle.2.circlepath", title: "Sync from another device",
                              detail: "Sign in to your WebDAV account to bring over settings, accounts and progress.",

@@ -110,6 +110,31 @@ targets:
       base:
         COMBINE_HIDPI_IMAGES: YES
 
+  Nextup-macOS-Trial:
+    templates: [NextupApp]
+    platform: macOS
+    info:
+      path: Generated/Info-macOS-Trial.plist
+      properties:
+        CFBundleDisplayName: Nextup Trial
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.entertainment
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    entitlements:
+      path: Generated/Nextup-macOS-Trial.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.files.user-selected.read-write: true
+    settings:
+      base:
+        PRODUCT_NAME: Nextup Trial
+        PRODUCT_BUNDLE_IDENTIFIER: com.alehaaaa.nextup.native.trial
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NEXTUP_MAC_TRIAL"
+        COMBINE_HIDPI_IMAGES: YES
+
 schemes:
   Nextup-iOS:
     build:
@@ -119,3 +144,8 @@ schemes:
     build:
       targets:
         Nextup-macOS: all
+
+  Nextup-macOS-Trial:
+    build:
+      targets:
+        Nextup-macOS-Trial: all

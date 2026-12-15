@@ -46,11 +46,9 @@ struct TitleDetailView: View {
 
     /// Opened from the spotlight and still drawn like it; the rest of the page comes in from here.
     @State var arriving = false
-    #if os(iOS)
     var spotlightHandoff: HeroHandoff?
     @State var spotlightTransitionComplete = true
     @State var spotlightProgress: CGFloat = 1
-    #endif
     /// The source viewport stays authoritative until the hero switches to detail layout.
     private var handoffViewport: CGSize?
     var headerViewport: CGSize {
@@ -79,16 +77,12 @@ struct TitleDetailView: View {
         _detail = State(initialValue: handoff.detail)
         _viewportHeight = State(initialValue: handoff.viewport.height)
         _viewportWidth = State(initialValue: handoff.viewport.width)
-        #if os(iOS)
         if animateHandoff && handoff.hasMeasuredViewport && handoff.geometry?.isMeasured == true {
             spotlightHandoff = handoff
             _arriving = State(initialValue: true)
             _spotlightProgress = State(initialValue: 0)
             _spotlightTransitionComplete = State(initialValue: false)
         }
-        #else
-        _arriving = State(initialValue: animateHandoff)
-        #endif
         handoffViewport = handoff.hasMeasuredViewport ? handoff.viewport : nil
         if let ready = handoff.ready {
             _ratings = State(initialValue: ready.ratings)
@@ -101,11 +95,7 @@ struct TitleDetailView: View {
     }
 
     private var spotlightRatingsPhase: String {
-        #if os(iOS)
-        return spotlightTransitionComplete ? "|ready" : "|waiting"
-        #else
-        return ""
-        #endif
+        spotlightTransitionComplete ? "|ready" : "|waiting"
     }
 
     var body: some View {
@@ -148,10 +138,8 @@ struct TitleDetailView: View {
                     .opacity(arriving ? 0 : 1)
                     .animation(.easeOut(duration: 0.16), value: arriving)
                     .offset(y: arriving ? 44 : 0)
-                    #if os(iOS)
                     .allowsHitTesting(spotlightTransitionComplete)
                     .accessibilityHidden(!spotlightTransitionComplete)
-                    #endif
                 }
                 .padding(.bottom, 40)
             }
@@ -181,7 +169,6 @@ struct TitleDetailView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) { moreMenu }
         }
-        #if os(iOS)
         .task {
             guard spotlightHandoff != nil, !spotlightTransitionComplete else { return }
             // Give the unanimated navigation push a rendered source frame before revealing detail.
@@ -198,21 +185,11 @@ struct TitleDetailView: View {
         .task(id: spotlightTransitionComplete) {
             if spotlightTransitionComplete { await load() }
         }
-        #else
-        .onAppear {
-            guard arriving else { return }
-            model.heroHandoff = nil
-            withAnimation(HeroHandoff.spring) { arriving = false }
-        }
-        .task { await load() }
-        #endif
         // The bookmark also shows titles on Trakt's, Simkl's or MDBList's watchlist.
         .task(id: model.accountsRevision) { await model.refreshRemoteWatchlists() }
         .task(id: downloadedSeasonsKey) { await loadDownloadedEpisodeInfo() }
         .task(id: ratingsKey + spotlightRatingsPhase) {
-            #if os(iOS)
             guard spotlightTransitionComplete else { return }
-            #endif
             let found = await model.ratings(for: item)
             if found != ratings { withAnimation(.snappy(duration: 0.25)) { ratings = found } }
         }

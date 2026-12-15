@@ -34,6 +34,9 @@ struct RootView: View {
     @Environment(SyncController.self) private var sync
     @Environment(\.openURL) private var openURL
     @State private var selection: AppSection = .home
+    #if os(macOS)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
     /// The pages open in each tab.
     @State private var paths: [AppSection: NavigationPath] = [:]
     /// First launch shows the welcome setup once.
@@ -76,7 +79,9 @@ struct RootView: View {
         #endif
         .environment(\.play, playAction)
         #if os(macOS)
-        // The player takes over the main window, as in the TV app, instead of opening its own.
+        // Playback takes over the window; the title beneath stays mounted for a smooth return.
+        .allowsHitTesting(model.nowPlaying == nil && model.preparingPlayback == nil)
+        .accessibilityHidden(model.nowPlaying != nil || model.preparingPlayback != nil)
         .overlay {
             if let request = model.nowPlaying {
                 InlinePlayer(request: request)
@@ -85,7 +90,7 @@ struct RootView: View {
             }
         }
         .toolbar(model.nowPlaying == nil && model.preparingPlayback == nil ? .automatic : .hidden, for: .windowToolbar)
-        .animation(.easeInOut(duration: 0.25), value: model.nowPlaying?.id)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.nowPlaying != nil)
         #endif
         .overlay {
             if let preparing = model.preparingPlayback {
@@ -150,12 +155,11 @@ struct RootView: View {
 
 /// A navigation stack per section, with the shared title destination.
 struct SectionStack: View {
-    @Environment(AppModel.self) private var model
     let section: AppSection
     @Binding var path: NavigationPath
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     @Namespace private var titleArtworkNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #endif
 
     var body: some View {
@@ -170,11 +174,7 @@ struct SectionStack: View {
                 }
             }
             .navigationDestination(for: MediaItem.self) { item in
-                #if os(macOS)
-                TitleDetailView(item: item, handoff: model.heroHandoff)
-                #else
                 TitleDetailView(item: item)
-                #endif
             }
             #if os(iOS)
             .navigationDestination(for: ArtworkTitleRoute.self) { route in
@@ -185,11 +185,11 @@ struct SectionStack: View {
                     page
                 }
             }
+            #endif
             .navigationDestination(for: SpotlightTitleRoute.self) { route in
                 TitleDetailView(item: route.item, handoff: route.handoff,
                                 animateHandoff: route.inPlace && !reduceMotion, matchedArtwork: route.item.backdropURL)
             }
-            #endif
             .navigationDestination(for: EpisodeTitleRoute.self) { route in
                 TitleDetailView(item: route.item, focusedEpisode: route.episode)
             }
@@ -205,7 +205,9 @@ struct SectionStack: View {
         .environment(\.pageDepth, path.count)
         #if os(iOS)
         .environment(\.titleArtworkNamespace, reduceMotion ? nil : titleArtworkNamespace)
+        #endif
         .environment(\.openSpotlightTitle) { route in
+            guard path.isEmpty else { return }
             guard route.inPlace, !reduceMotion else {
                 path.append(route)
                 return
@@ -214,23 +216,15 @@ struct SectionStack: View {
             still.disablesAnimations = true
             withTransaction(still) { path.append(route) }
         }
-        #endif
-        .environment(\.openInPlace) { item in
-            var still = Transaction()
-            still.disablesAnimations = true
-            withTransaction(still) { path.append(item) }
-        }
     }
 }
 
 extension EnvironmentValues {
     /// How many pages are open over this tab's first one.
     @Entry var pageDepth = 0
-    /// Opens a title's page in place, without the system's push: the page animates itself.
-    @Entry var openInPlace: (MediaItem) -> Void = { _ in }
+    @Entry var openSpotlightTitle: (SpotlightTitleRoute) -> Void = { _ in }
     #if os(iOS)
     @Entry var titleArtworkNamespace: Namespace.ID? = nil
-    @Entry var openSpotlightTitle: (SpotlightTitleRoute) -> Void = { _ in }
     #endif
 }
 
@@ -247,6 +241,7 @@ struct ArtworkTitleRoute: Hashable {
     let item: MediaItem
     let source: TitleArtworkSource?
 }
+#endif
 
 /// A separate route keeps Spotlight's preloaded frame out of the card zoom path.
 struct SpotlightTitleRoute: Hashable {
@@ -263,7 +258,6 @@ struct SpotlightTitleRoute: Hashable {
         hasher.combine(inPlace)
     }
 }
-#endif
 
 extension View {
     func titleArtworkSource(_ source: TitleArtworkSource?) -> some View {

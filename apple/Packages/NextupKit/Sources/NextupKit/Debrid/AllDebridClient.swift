@@ -5,15 +5,17 @@ import Foundation
 public struct AllDebridClient: DebridProvider {
     public let service = DebridService.allDebrid
     private let base = "https://api.alldebrid.com/v4"
-    private let apiKey: String
+    private let apiKey: @Sendable () -> String?
     private let http: HTTPClient
 
     public init(apiKey: String, http: HTTPClient = .shared) {
-        self.apiKey = apiKey
-        self.http = http
+        self.init(keyProvider: { apiKey }, http: http)
     }
 
-    private var auth: [String: String] { ["Authorization": "Bearer \(apiKey)"] }
+    public init(keyProvider: @escaping @Sendable () -> String?, http: HTTPClient = .shared) {
+        self.apiKey = keyProvider
+        self.http = http
+    }
 
     struct Envelope<T: Decodable>: Decodable {
         struct Failure: Decodable { let code: String?; let message: String? }
@@ -24,6 +26,10 @@ public struct AllDebridClient: DebridProvider {
 
     private func call<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, form: [String: String] = [:],
                                     version: String = "v4") async throws -> T {
+        guard let key = apiKey(), !key.isEmpty else {
+            throw DebridError.provider("AllDebrid access is no longer available.")
+        }
+        let auth = ["Authorization": "Bearer \(key)"]
         let root = base.replacingOccurrences(of: "/v4", with: "/\(version)")
         let (data, response) = try await http.data(method, try URL.build("\(root)/\(path)"), headers: auth,
                                                    body: form.isEmpty ? .none : .form(form), timeout: 30)

@@ -27,15 +27,12 @@ extension TitleDetailView {
 
     @ViewBuilder
     var header: some View {
-        #if os(iOS)
         if let geometry = spotlightHandoff?.geometry {
             spotlightHeader(geometry: geometry)
         } else {
             standardHeader
         }
-        #else
-        standardHeader
-        #endif
+
     }
 
     private var standardHeader: some View {
@@ -102,18 +99,28 @@ extension TitleDetailView {
         .frame(maxWidth: .infinity)
     }
 
-    #if os(iOS)
     private func spotlightHeader(geometry: HeroGeometry) -> some View {
         let targetViewport = CGSize(width: viewportWidth, height: viewportHeight)
         let targetScale = HeroScale.factor(for: targetViewport)
         let targetHeight = max(isCompact ? 480 : 460, (targetViewport.height * (isCompact ? 0.72 : 0.8)).rounded())
         let targetOverlap: CGFloat = isCompact ? 140 : HeroPage.overlap
         let centered = centersHeader
+        #if os(iOS)
         let leading = detailVerticalSize == .compact ? CGFloat(72) : Theme.gutter + (centered ? 0 : 12)
+        #else
+        let leading = Theme.gutter + (centered ? 0 : 12)
+        #endif
         let cardItem = arriving ? (spotlightHandoff?.item ?? item) : item
         let totalHeight = targetHeight + targetOverlap
         return GeometryReader { proxy in
-            SpotlightHeaderLayout(source: geometry.inHeader(at: proxy.frame(in: .global).origin),
+            #if os(macOS)
+            // SnapPager hosts each page in its own NSHostingView, so only the frames
+            // relative to the visible artwork transfer to the destination hosting tree.
+            let source = geometry.inHeader(at: geometry.art.origin)
+            #else
+            let source = geometry.inHeader(at: proxy.frame(in: .global).origin)
+            #endif
+            SpotlightHeaderLayout(source: source,
                                   progress: spotlightProgress, targetHeight: totalHeight,
                                   bottom: 36 + targetOverlap, spacing: 10 * targetScale,
                                   leading: leading, trailing: Theme.gutter, centered: centered) {
@@ -161,7 +168,6 @@ extension TitleDetailView {
         .allowsHitTesting(spotlightTransitionComplete)
         .accessibilityHidden(!spotlightTransitionComplete)
     }
-    #endif
 
     var facts: String {
         var parts: [String] = [item.kind == .movie ? "Movie" : "TV Show"]
@@ -179,7 +185,6 @@ extension TitleDetailView {
 }
 
 
-#if os(iOS)
 /// The ratings occupy only their interpolated space while the card rearranges.
 private struct SpotlightClippedSlot: Layout {
     let centered: Bool
@@ -254,4 +259,3 @@ private struct SpotlightHeaderLayout: Layout {
                width: max(0, mix(start.width, end.width)), height: max(0, mix(start.height, end.height)))
     }
 }
-#endif

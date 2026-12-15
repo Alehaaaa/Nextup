@@ -82,6 +82,7 @@ struct ProvidersSettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("Providers")
         .onAppear(perform: refresh)
+        .onChange(of: model.providersRevision) { _, _ in installed = model.providers.installed() }
         .task { await loadCatalog() }
         .refreshable { await loadCatalog() }
     }

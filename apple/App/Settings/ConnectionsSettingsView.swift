@@ -10,6 +10,13 @@ struct ConnectionsSettingsView: View {
         @Bindable var model = model
         let _ = model.accountsRevision
         Form {
+            #if NEXTUP_MAC_TRIAL
+            Section {
+                TrialAccessSection()
+            } header: {
+                Text("Private Mac Trial")
+            }
+            #endif
             Section {
                 ForEach(DebridService.allCases) { service in
                     ServiceLink(title: service.displayName, connected: !model.secret(service.secretKey).isEmpty) {

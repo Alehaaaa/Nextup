@@ -6,11 +6,7 @@ extension TitleDetailView {
     /// The TV app's row: a white Play (or Resume S1E3) capsule, then untinted glass circles for
     /// Watchlist, Download and the trailer. Favorites, Random and the rest live in the ⋯ menu.
     var actions: some View {
-        #if os(iOS)
         let spacing = 10 * HeroScale.factor(for: headerViewport)
-        #else
-        let spacing = 10 * HeroScale.factor(for: CGSize(width: viewportWidth, height: viewportHeight))
-        #endif
         return GlassEffectContainer(spacing: spacing) {
             HStack(spacing: spacing) {
                 Button { playPrimary() } label: {
@@ -25,11 +21,7 @@ extension TitleDetailView {
                 }
                 .heroPlayStyle()
                 .controlSize(.large)
-                #if os(iOS)
                 .disabled(!arriving && item.imdbID == nil)
-                #else
-                .disabled(item.imdbID == nil)
-                #endif
 
                 actionButton(model.isOnWatchlist(item) ? "Remove from Watchlist" : "Add to Watchlist",
                              symbol: model.isOnWatchlist(item) ? "checkmark" : "plus") {
@@ -46,11 +38,7 @@ extension TitleDetailView {
     }
 
     private var spotlightArriving: Bool {
-        #if os(iOS)
         arriving && spotlightHandoff != nil
-        #else
-        false
-        #endif
     }
 
     var movieDownload: DownloadRecord? { model.downloads.record(for: item.id) }

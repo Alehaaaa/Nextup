@@ -1,0 +1,13 @@
+# Nextup Trial for Mac: private pilot only
+
+From `apple/`, run `xcodegen generate` and build/run the **Nextup-macOS-Trial** scheme on macOS 26. It has its own bundle identifier, app name and preferences container. Do not pass secrets as build settings. This target does not consume the ordinary build's TMDB token setting; connect a personal TMDB account in Settings if needed for metadata. Release/CI schemes are unchanged.
+
+The owner provisions their own pilot credentials using **Set Up Trial Access…** in Welcome or Settings → Connections. The secure fields write only to a dedicated local Keychain service, not the normal settings, bundle, logs, or WebDAV sync. Use dedicated, owner-controlled keys within each service's terms; do not give the owner’s keys or configured Keychain to anyone else. Existing personal debrid services and OMDb keys take precedence. The AllDebrid fallback resolves links but exposes no cloud library or account page.
+
+The window is 30 × 24 hours from activation. The app checks before credential use and again while open/on foregrounding; at expiry it denies new trial requests and deletes the local pilot keys. It does not revoke an account or provider key, delete downloads, or forcibly stop playback using an already resolved link. If the app isn't running, local cleanup waits until next launch. Device-local time and a Keychain item are not a tamper-proof licensing system.
+
+**Native verification before delivery:** build both Mac schemes in Xcode, launch the Trial app, check Welcome and Connections, exercise activation and personal-key precedence on an approved test account, verify expiry/personal-key preservation on a disposable test environment, and inspect the built plist/entitlements and signed bundle. Run `swift test --package-path Packages/NextupKit --filter TrialAccessTests` on macOS for deterministic time/expiry checks.
+
+## If this ever becomes a public trial
+
+Do not ship this private provisioning workflow as a shared-account promotion. First obtain explicit provider authorization for a delegated entitlement or use per-user provider authorization. If the providers authorize a server integration, keep upstream credentials only in the server's secret manager; issue per-user, narrowly scoped entitlements that expire after 30 days according to server time, with rate/usage limits, revocation, and abuse controls. Use fixed audited operations, no arbitrary upstream requests and no shared cloud library. Bearer access and playback URLs should be short-lived and not appear in telemetry. If the providers do not authorize delegated access, the public edition must be bring-your-own-account. No public endpoint is included here.
