@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import AppKit
 import NextupKit
 
 /// The Mac Settings window, laid out like System Settings: a sidebar of panes, each a grouped
@@ -120,13 +121,108 @@ enum SettingsWindow {
     static let id = "settings"
 }
 
-/// Opens the Settings window (⌘,), in place of SettingsLink now that Settings is a regular window.
+/// Keep the system-owned SwiftUI Settings scene, but scope its stacking to the
+/// Nextup window that opened it. Neither window is made globally floating.
+@MainActor
+final class SettingsWindowLink: NSObject {
+    static let shared = SettingsWindowLink()
+    private let mainWindows = NSHashTable<NSWindow>.weakObjects()
+    private weak var opener: NSWindow?
+    private weak var settingsWindow: NSWindow?
+
+    func registerMain(_ window: NSWindow) {
+        mainWindows.add(window)
+        // Covers restoration order without making an unrelated window a parent.
+        if opener == nil, settingsWindow != nil { _ = selectParent(window) }
+    }
+
+    func registerSettings(_ window: NSWindow) {
+        settingsWindow = window
+        // Settings should not restore as an unattached utility window.
+        window.isRestorable = false
+        if let opener { attach(window, to: opener) }
+        else { _ = selectParent(nil) }
+    }
+
+    @discardableResult
+    func selectParent(_ requested: NSWindow?) -> Bool {
+        let front = [requested, NSApp.keyWindow, NSApp.mainWindow, opener]
+            .compactMap { $0 }
+            .first { mainWindows.contains($0) }
+        guard let parent = front ?? NSApp.orderedWindows.first(where: { mainWindows.contains($0) }) else { return false }
+        if opener !== parent {
+            if let opener {
+                NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: opener)
+            }
+            opener = parent
+            NotificationCenter.default.addObserver(self, selector: #selector(parentWillClose(_:)),
+                                                   name: NSWindow.willCloseNotification, object: parent)
+        }
+        if let settingsWindow { attach(settingsWindow, to: parent) }
+        return true
+    }
+
+    private func attach(_ child: NSWindow, to parent: NSWindow) {
+        guard child !== parent, child.parent !== parent else { return }
+        child.parent?.removeChildWindow(child)
+        parent.addChildWindow(child, ordered: .above)
+    }
+
+    @objc private func parentWillClose(_ notification: Notification) {
+        guard let parent = notification.object as? NSWindow, parent === opener else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: parent)
+        mainWindows.remove(parent)
+        opener = nil
+        guard let child = settingsWindow, child.parent === parent else { return }
+        parent.removeChildWindow(child)
+        child.close()
+        settingsWindow = nil
+    }
+}
+
+@MainActor
+struct NextupWindowReader: NSViewRepresentable {
+    let resolve: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.resolve = resolve
+        return view
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.resolve = resolve
+    }
+
+    final class Probe: NSView {
+        var resolve: ((NSWindow) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { resolve?(window) }
+        }
+    }
+}
+
+@MainActor
+private final class SettingsWindowAnchor {
+    weak var window: NSWindow?
+}
+
 struct OpenSettingsButton<Label: View>: View {
     @Environment(\.openWindow) private var openWindow
+    @State private var anchor = SettingsWindowAnchor()
     @ViewBuilder var label: Label
 
     var body: some View {
-        Button { openWindow(id: SettingsWindow.id) } label: { label }
+        Button {
+            if SettingsWindowLink.shared.selectParent(anchor.window) { openWindow(id: SettingsWindow.id) }
+        } label: { label }
+        .background {
+            NextupWindowReader { anchor.window = $0 }
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -134,8 +230,10 @@ struct OpenSettingsCommand: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button("Settings…") { openWindow(id: SettingsWindow.id) }
-            .keyboardShortcut(",", modifiers: .command)
+        Button("Settings…") {
+            if SettingsWindowLink.shared.selectParent(nil) { openWindow(id: SettingsWindow.id) }
+        }
+        .keyboardShortcut(",", modifiers: .command)
     }
 }
 #endif

@@ -204,7 +204,7 @@ private struct AddPlaylistView: View {
             Form {
                 #if os(macOS)
                 LabeledContent("Type") {
-                    MacGlassSegmentedPicker(selection: $xtream, options: [false, true], title: "Type", segmentWidth: 112) {
+                    MacGlassSegmentedPicker(selection: $xtream, options: [false, true], title: "Type", segmentWidth: 112, compact: true) {
                         if $0 { Text("Xtream Codes") }
                         else { Text("M3U") }
                     }

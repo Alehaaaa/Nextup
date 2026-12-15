@@ -152,6 +152,7 @@ struct MacGlassSegmentedPicker<Option: Hashable, SegmentLabel: View>: View {
     let options: [Option]
     let title: LocalizedStringKey
     var segmentWidth: CGFloat = 88
+    var compact = false
     @ViewBuilder let label: (Option) -> SegmentLabel
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.isEnabled) private var isEnabled
@@ -161,22 +162,23 @@ struct MacGlassSegmentedPicker<Option: Hashable, SegmentLabel: View>: View {
 
     var body: some View {
         let highlighted = dragged ?? selection
-        HStack(spacing: 3) {
+        HStack(spacing: spacing) {
             ForEach(options, id: \.self) { option in
                 Button {
                     if isEnabled { selection = option }
                 } label: {
                     label(option)
-                        .font(.subheadline.weight(.semibold))
+                        .font(compact ? .body : .subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .padding(.horizontal, 4)
-                        .frame(width: segmentWidth, height: 28)
+                        .frame(width: segmentWidth, height: compact ? 22 : 28)
                         .contentShape(.capsule)
                         .background {
                             if highlighted == option {
                                 Capsule()
-                                    .fill(Theme.accent.opacity(0.73))
+                                    .fill(Theme.accent.opacity(compact ? 0.38 : 0.73))
                                     .matchedGeometryEffect(id: "selection", in: thumb)
                             }
                         }
@@ -185,9 +187,9 @@ struct MacGlassSegmentedPicker<Option: Hashable, SegmentLabel: View>: View {
                 .accessibilityAddTraits(selection == option ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(inset)
         .contentShape(.capsule)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffect((compact ? Glass.clear : Glass.regular).interactive(), in: .capsule)
         .coordinateSpace(.named(thumb))
         .simultaneousGesture(
             DragGesture(minimumDistance: 4, coordinateSpace: .named(thumb))
@@ -204,9 +206,12 @@ struct MacGlassSegmentedPicker<Option: Hashable, SegmentLabel: View>: View {
         .accessibilityLabel(title)
     }
 
+    private var inset: CGFloat { compact ? 2 : 4 }
+    private var spacing: CGFloat { compact ? 1 : 3 }
+
     private func option(at x: CGFloat) -> Option? {
         guard !options.isEmpty else { return nil }
-        let raw = Int(((x - 4) / (segmentWidth + 3)).rounded(.down))
+        let raw = Int(((x - inset) / (segmentWidth + spacing)).rounded(.down))
         let visible = min(max(raw, 0), options.count - 1)
         let index = layoutDirection == .rightToLeft ? options.count - 1 - visible : visible
         return options[index]

@@ -136,8 +136,11 @@ struct HomeAppearanceSection: View {
         Section("Appearance") {
             Toggle("Featured Carousel", isOn: $model.preferences.showHero)
             #if os(macOS)
-            LabeledContent("Artwork") {
-                MacGlassSegmentedPicker(selection: $model.preferences.landscapeCards, options: [false, true], title: "Artwork", segmentWidth: 96) {
+            HStack(alignment: .center) {
+                Text("Artwork")
+                Spacer(minLength: 12)
+                MacGlassSegmentedPicker(selection: $model.preferences.landscapeCards, options: [false, true],
+                                        title: "Artwork", segmentWidth: 88, compact: true) {
                     if $0 { Text("Landscape") }
                     else { Text("Posters") }
                 }

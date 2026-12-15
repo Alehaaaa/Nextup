@@ -131,6 +131,11 @@ struct NextupApp: App {
                 }
                 #endif
                 #if os(macOS)
+                .background {
+                    NextupWindowReader { SettingsWindowLink.shared.registerMain($0) }
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
                 .alert("Reset Incomplete", isPresented: $resetLaunchWarning) {
                     Button("OK", role: .cancel) {}
                 } message: {
@@ -155,6 +160,11 @@ struct NextupApp: App {
         // toolbar put the back button of inner pages on a row of its own.
         Window("Settings", id: SettingsWindow.id) {
             MacSettingsView()
+                .background {
+                    NextupWindowReader { SettingsWindowLink.shared.registerSettings($0) }
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
                 .environment(model)
                 .environment(sync)
                 .preferredColorScheme(.dark)
