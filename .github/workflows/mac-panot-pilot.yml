@@ -1,0 +1,99 @@
+name: Nextup Mac Panot pilot
+on:
+  push:
+    branches: ["mac/panot-pilot"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-panot-pilot
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Mac trial
+    if: github.ref == 'refs/heads/mac/panot-pilot'
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check activation and expiry with synthetic credentials
+        run: bash scripts/trial/test-invite.sh
+      - name: Build and verify the arm64 trial
+        working-directory: apple
+        env:
+          INVITE_ORIGIN: https://nextup-trial.alehaaaa.workers.dev
+        run: |
+          set -euo pipefail
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+          xcodebuild -version
+          xcodebuild -project Nextup.xcodeproj -scheme Nextup-macOS-Trial -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build/panot \
+            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=- ARCHS=arm64 \
+            TMDB_READ_ACCESS_TOKEN= NEXTUP_TRIAL_INVITE_ORIGIN="$INVITE_ORIGIN" build | tee build-panot.log
+          app="build/panot/Build/Products/Release/Nextup Trial.app"
+          plist="$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.alehaaaa.nextup.native.trial
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NXTrialInviteOrigin' "$plist")" = "$INVITE_ORIGIN"
+          test -z "$(/usr/libexec/PlistBuddy -c 'Print :NXTMDBToken' "$plist" 2>/dev/null || true)"
+          codesign --verify --deep --strict "$app"
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent "$app" out/Nextup-Panot-Trial-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nextup-Panot-Trial-arm64
+          path: apple/out/Nextup-Panot-Trial-arm64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-trial-build-log
+          path: apple/build-panot.log
+          if-no-files-found: ignore
+
+  deploy:
+    name: Deploy only with configured GitHub environment secrets
+    if: github.ref == 'refs/heads/mac/panot-pilot'
+    environment: nextup-trial
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Provision encrypted Worker secrets and deploy
+        working-directory: workers/nextup-owner-invite
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          ALLDEBRID_TRIAL_KEY: ${{ secrets.ALLDEBRID_TRIAL_KEY }}
+          OMDB_TRIAL_KEY: ${{ secrets.OMDB_TRIAL_KEY }}
+          NEXTUP_OWNER_APPROVAL: ${{ secrets.NEXTUP_OWNER_APPROVAL }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$ALLDEBRID_TRIAL_KEY" || -z "$OMDB_TRIAL_KEY" ]]; then
+            echo "::notice::Cloudflare token, account ID, or provider secrets not configured. No deployment was made."
+            exit 0
+          fi
+          umask 077
+          secret_file="$(mktemp "$RUNNER_TEMP/nextup-trial.XXXXXXXX")"
+          trap 'rm -f "$secret_file"' EXIT
+          node -e '
+            const [ad, omdb, approval] = ["ALLDEBRID_TRIAL_KEY", "OMDB_TRIAL_KEY", "NEXTUP_OWNER_APPROVAL"].map(k => process.env[k]);
+            if (!/^[A-Za-z0-9_-]{1,160}$/.test(ad) || !/^[A-Za-z0-9_-]{1,64}$/.test(omdb)) process.exit(1);
+            if (approval && !/^[a-f0-9]{64}:[0-9]{10}$/.test(approval)) process.exit(1);
+            require("fs").writeFileSync(process.argv[1], JSON.stringify({
+              ALLDEBRID_TRIAL_KEY: ad, OMDB_TRIAL_KEY: omdb, NEXTUP_OWNER_APPROVAL: approval || "disabled"
+            }));
+          ' "$secret_file"
+          env -u ALLDEBRID_TRIAL_KEY -u OMDB_TRIAL_KEY -u NEXTUP_OWNER_APPROVAL \
+            npx --yes wrangler@4.119.0 deploy --secrets-file "$secret_file"
+          curl -fsS --retry 4 --retry-all-errors https://nextup-trial.alehaaaa.workers.dev/healthz | jq -e '.version == 1'

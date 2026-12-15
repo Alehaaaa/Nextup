@@ -117,6 +117,7 @@ targets:
       path: Generated/Info-macOS-Trial.plist
       properties:
         CFBundleDisplayName: Nextup Trial
+        NXTrialInviteOrigin: "$(NEXTUP_TRIAL_INVITE_ORIGIN)"
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.entertainment

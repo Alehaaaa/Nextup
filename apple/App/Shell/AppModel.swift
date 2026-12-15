@@ -8,6 +8,10 @@ import NextupKit
 final class AppModel {
     #if NEXTUP_MAC_TRIAL
     let trialAccess = TrialAccess(store: KeychainSecretStore(service: "com.alehaaaa.nextup.mac.private-trial.v1"))
+    let trialInvite: TrialInviteClient? = {
+        guard let origin = Bundle.main.object(forInfoDictionaryKey: "NXTrialInviteOrigin") as? String else { return nil }
+        return TrialInviteClient(origin: origin)
+    }()
     private(set) var trialStatus: TrialAccess.Status = .notStarted
 
     func refreshTrial() {

@@ -38,7 +38,11 @@ struct TrialAccessSection: View {
             case .notStarted:
                 Text("30-day private trial").font(.headline)
                 Text("Private pilot access includes AllDebrid and can include OMDb ratings.")
-                Button("Set Up Trial Access…") { showingSetup = true }
+                if model.trialInvite != nil {
+                    Button("Redeem Invite…") { showingSetup = true }
+                } else {
+                    Text("Invite activation isn’t configured in this build.").foregroundStyle(.secondary)
+                }
             case .active(let end):
                 Text("Trial ends \(end.formatted(date: .abbreviated, time: .shortened))").font(.headline)
             case .expired:
@@ -48,41 +52,82 @@ struct TrialAccessSection: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
-        .sheet(isPresented: $showingSetup) { TrialSetupView() }
+        .sheet(isPresented: $showingSetup) {
+            if let client = model.trialInvite {
+                InviteSetupView(client: client)
+            }
+        }
         .task { model.refreshTrial() }
     }
 }
 
-private struct TrialSetupView: View {
+private struct InviteSetupView: View {
+    let client: TrialInviteClient
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var debrid = ""
-    @State private var omdb = ""
-    @State private var failed = false
+    @State private var code = ""
+    @State private var verification: TrialInviteClient.Verification?
+    @State private var pending = false
+    @State private var failure: TrialInviteClient.Failure?
 
     var body: some View {
         Form {
-            SecureField("Pilot AllDebrid key", text: $debrid)
-            SecureField("Pilot OMDb key (optional)", text: $omdb)
-            if failed {
-                Text("Trial access could not be saved. Make sure your Keychain is available.")
-                    .foregroundStyle(.red)
+            if let verification {
+                Text("Send this pairing code privately to the person who set up your trial. Keep this window open until they’ve approved this Mac.")
+                Text(verification.pairingCode).font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+            } else {
+                SecureField("Invite code", text: $code)
+                Text("This private pilot requires approval for this Mac.").foregroundStyle(.secondary)
+            }
+            if let failure {
+                switch failure {
+                case .invalidInvite: Text("That invite code isn’t valid.").foregroundStyle(.red)
+                case .needsApproval: Text("This Mac hasn’t been approved yet, or the approval expired.").foregroundStyle(.red)
+                case .keychain: Text("The trial could not be saved to your Keychain.").foregroundStyle(.red)
+                case .unavailable: Text("Trial setup is temporarily unavailable. Try again later.").foregroundStyle(.red)
+                }
             }
             HStack {
-                Button("Cancel", role: .cancel) { dismiss() }
-                Button("Start 30-Day Trial") {
-                    let activated = model.trialAccess.activate(allDebrid: debrid, omdb: omdb)
-                    debrid = ""
-                    omdb = ""
-                    model.refreshTrial()
-                    if activated { dismiss() } else { failed = true }
+                Button("Cancel", role: .cancel) { dismiss() }.disabled(pending)
+                if let verification {
+                    Button("Activate Trial") { redeem(verification) }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(pending)
+                } else {
+                    Button("Continue") {
+                        do {
+                            let session = try client.begin(code)
+                            verification = session
+                            code = ""
+                            failure = nil
+                        } catch {
+                            failure = error as? TrialInviteClient.Failure ?? .unavailable
+                        }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(debrid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(24)
         .frame(minWidth: 480)
+        .interactiveDismissDisabled(pending)
+    }
+
+    private func redeem(_ verification: TrialInviteClient.Verification) {
+        pending = true
+        failure = nil
+        Task {
+            defer { pending = false }
+            do {
+                try await client.redeem(verification, into: model.trialAccess)
+                model.refreshTrial()
+                dismiss()
+            } catch {
+                failure = error as? TrialInviteClient.Failure ?? .unavailable
+            }
+        }
     }
 }
 #endif
