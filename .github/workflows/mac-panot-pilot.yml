@@ -87,12 +87,18 @@ jobs:
           secret_file="$(mktemp "$RUNNER_TEMP/nextup-trial.XXXXXXXX")"
           trap 'rm -f "$secret_file"' EXIT
           node -e '
-            const [ad, omdb, code] = ["ALLDEBRID_TRIAL_KEY", "OMDB_TRIAL_KEY", "NEXTUP_TRIAL_INVITE_CODE"].map(k => process.env[k]);
-            if (!/^[A-Za-z0-9_-]{1,160}$/.test(ad) || !/^[A-Za-z0-9_-]{1,64}$/.test(omdb)) process.exit(1);
-            if (!/^[A-Z]{24,64}$/.test(code)) process.exit(1);
-            require("fs").writeFileSync(process.argv[1], JSON.stringify({
-              ALLDEBRID_TRIAL_KEY: ad, OMDB_TRIAL_KEY: omdb, NEXTUP_TRIAL_INVITE_CODE: code
-            }));
+            const rules = {
+              ALLDEBRID_TRIAL_KEY: /^[A-Za-z0-9_-]{1,160}$/,
+              OMDB_TRIAL_KEY: /^[A-Za-z0-9_-]{1,64}$/,
+              NEXTUP_TRIAL_INVITE_CODE: /^[A-Z]{24,64}$/
+            };
+            const bindings = {};
+            for (const [name, pattern] of Object.entries(rules)) {
+              const value = (process.env[name] || "").trim();
+              if (!pattern.test(value)) { console.error("Invalid format: " + name); process.exit(1); }
+              bindings[name] = value;
+            }
+            require("node:fs").writeFileSync(process.argv[1], JSON.stringify(bindings));
           ' "$secret_file"
           env -u ALLDEBRID_TRIAL_KEY -u OMDB_TRIAL_KEY -u NEXTUP_TRIAL_INVITE_CODE \
             npx --yes wrangler@4.119.0 deploy --secrets-file "$secret_file"

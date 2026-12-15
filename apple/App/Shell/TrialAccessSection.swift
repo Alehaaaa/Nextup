@@ -66,6 +66,7 @@ struct InviteSetupView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var code = ""
+    @FocusState private var codeFocused: Bool
     @State private var pending = false
     @State private var failure: TrialInviteClient.Failure?
     var inline = false
@@ -73,12 +74,22 @@ struct InviteSetupView: View {
     var body: some View {
         VStack(spacing: 16) {
             TextField("Invite code", text: $code)
-                .font(.system(.title3, design: .monospaced))
+                .font(.system(.title2, design: .monospaced))
                 .multilineTextAlignment(.center)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .accessibilityLabel("Invite code")
+                .focused($codeFocused)
                 .disabled(pending)
+                .padding(.horizontal, 18)
+                .frame(minHeight: 56)
+                .background(.background, in: .rect(cornerRadius: 12))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(codeFocused ? Color.accentColor : Color.secondary.opacity(0.25),
+                                      lineWidth: codeFocused ? 2 : 1)
+                        .allowsHitTesting(false)
+                }
                 .onSubmit { if canSubmit { redeem() } }
             if let failure {
                 Text(errorMessage(failure))
@@ -99,8 +110,8 @@ struct InviteSetupView: View {
                 Button("Cancel", role: .cancel) { dismiss() }.disabled(pending)
             }
         }
-        .frame(maxWidth: 340)
-        .padding(24)
+        .frame(maxWidth: 400)
+        .padding(inline ? 8 : 24)
         .interactiveDismissDisabled(pending)
     }
 
