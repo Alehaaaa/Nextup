@@ -1,10 +1,9 @@
-# Nextup Panot pilot
+# Nextup Mac trial
+This private owner pilot uses a regular free Cloudflare Worker. No Zero Trust, card, custom domain, or provider traffic proxy.
 
-This private pilot uses a regular Workers Free endpoint. It does not use Zero Trust, a custom domain, D1, or a proxy to playback or ratings providers.
-
-Use the `nextup-trial` GitHub Actions environment on the `mac/panot-pilot` branch:
+GitHub Actions environment: `nextup-trial`; branch: `mac/panot-pilot`.
 - Environment variable: `CLOUDFLARE_ACCOUNT_ID`.
-- Encrypted environment secrets: `CLOUDFLARE_API_TOKEN`, `ALLDEBRID_TRIAL_KEY`, `OMDB_TRIAL_KEY`. The Cloudflare token needs Workers Scripts Edit for the intended account; don't use a Global API Key.
-- Optional encrypted environment secret: `NEXTUP_OWNER_APPROVAL`. Leave it unset until approving this pilot's Mac. The owner provides the app's pairing value, not its verifier. Set the secret to that 64-character lowercase hex value, a colon, and a UTC Unix expiry in seconds, no more than one hour ahead. Re-run the deployment job on a current trusted commit. Without that binding, even an exact Panot request can't retrieve the keys.
+- Encrypted environment secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts Edit), `ALLDEBRID_TRIAL_KEY`, `OMDB_TRIAL_KEY`, and `NEXTUP_TRIAL_INVITE_CODE` (uppercase exact match; never commit its value).
+- Optional encrypted environment secret: `NEXTUP_OWNER_APPROVAL`. After the owner opens the trial and shares the pairing digest from the app, set this to its 64 lowercase hex characters followed by a colon and UTC Unix expiry in seconds, no more than one hour ahead. Rerun the deployment job on a trusted current commit. Absent approval, the Worker returns no credentials.
 
-The native trial build gets only the Worker URL. Keys provisioned by Actions are encrypted Worker bindings and are never build inputs or artifacts. The activation window permits retry by the same installation. A successful app activation stores the keys in the local trial Keychain and removes them at day 30 (on the next launch if closed). This isn't provider-side revocation. A downloaded app cannot be trusted to enforce expiry outside itself. Use only disposable, private test keys and rotate them before a wider rollout.
+The native build receives only the Worker URL. During the approved window, the same installation can retry. After 30 days, the app removes the local trial Keychain copies; this does not revoke the keys at either provider. Rotate the private test credentials before any wider rollout.

@@ -1,5 +1,5 @@
 const MAX_BODY = 1024;
-const INVITE = "Panot";
+const INVITE = /^[A-Z]{1,64}(?![\s\S])/;
 const VERIFIER = /^[a-f0-9]{64}(?![\s\S])/;
 const WINDOW = 3600;
 const PROVIDER = /^[A-Za-z0-9_-]+(?![\s\S])/;
@@ -25,7 +25,7 @@ function output(status, value, more = {}) {
   });
 }
 
-async function readRequest(request) {
+async function readRequest(request, configuredCode) {
   if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json" ||
       !request.body || (request.headers.get("Content-Encoding") ?? "identity") !== "identity") {
     throw new Invalid(400, "invalid");
@@ -57,7 +57,7 @@ async function readRequest(request) {
   } catch {
     throw new Invalid(400, "invalid");
   }
-  if (body?.code !== INVITE || typeof body?.verifier !== "string" || !VERIFIER.test(body.verifier)) {
+  if (body?.code !== configuredCode || typeof body?.verifier !== "string" || !VERIFIER.test(body.verifier)) {
     throw new Invalid(401, "unknown");
   }
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(body.verifier)))]
@@ -79,7 +79,9 @@ export default {
       const allDebrid = env.ALLDEBRID_TRIAL_KEY;
       const omdb = env.OMDB_TRIAL_KEY;
       if (!provider(allDebrid, 160) || !provider(omdb, 64)) return output(503, {code: "unavailable"});
-      const challenge = await readRequest(request);
+      const code = env.NEXTUP_TRIAL_INVITE_CODE;
+      if (typeof code !== "string" || !INVITE.test(code)) return output(503, {code: "unavailable"});
+      const challenge = await readRequest(request, code);
       // Only an operator can authorize the installation, by setting the
       // SHA-256 of its ephemeral verifier and an expiry via a Worker secret.
       // Nothing exposed by this Worker can set or extend an approval.

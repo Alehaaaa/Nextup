@@ -2,7 +2,7 @@ import http from "node:http";
 import { writeFileSync } from "node:fs";
 import worker from "../../workers/nextup-owner-invite/src/worker.mjs";
 
-const env = { ALLDEBRID_TRIAL_KEY: "synthetic_alldebrid", OMDB_TRIAL_KEY: "synthetic_omdb" };
+const env = { NEXTUP_TRIAL_INVITE_CODE: "PANOT", ALLDEBRID_TRIAL_KEY: "synthetic_alldebrid", OMDB_TRIAL_KEY: "synthetic_omdb" };
 
 // Harness only: localhost HTTP transport is presented to the Worker as the
 // HTTPS edge request it would receive from Cloudflare. No internet is used.

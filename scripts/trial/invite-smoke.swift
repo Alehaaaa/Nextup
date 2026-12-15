@@ -24,10 +24,20 @@ enum InviteSmoke {
         let store = MemorySecretStore()
         let access = TrialAccess(store: store, now: { clock.now })
         do {
-            _ = try client.begin("PANOT", digest: digest)
-            fatalError("Uppercase variant accepted")
+            _ = try client.begin("Panot", digest: digest)
+            fatalError("Mixed-case variant accepted by the app")
         } catch TrialInviteClient.Failure.invalidInvite {}
-        let invite = try client.begin("Panot", digest: digest)
+        let invite = try client.begin("PANOT", digest: digest)
+        let endpoint = URL(string: CommandLine.arguments[1])!.appendingPathComponent("v1/activate")
+        var control = URLRequest(url: endpoint)
+        control.httpMethod = "POST"
+        control.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        control.httpBody = try JSONSerialization.data(withJSONObject: [
+            "code": "Panot", "verifier": String(repeating: "0", count: 64)
+        ])
+        let (controlBody, controlReply) = try await URLSession.shared.data(for: control)
+        precondition((controlReply as? HTTPURLResponse)?.statusCode == 401)
+        precondition(!String(decoding: controlBody, as: UTF8.self).contains("synthetic_"))
         do {
             try await client.redeem(invite, into: access)
             fatalError("Activation without owner approval accepted")
@@ -38,7 +48,7 @@ enum InviteSmoke {
             fatalError("Expired approval accepted")
         } catch TrialInviteClient.Failure.needsApproval {}
         try await approve(invite, offset: 600)
-        let other = try client.begin("Panot", digest: digest)
+        let other = try client.begin("PANOT", digest: digest)
         do {
             try await client.redeem(other, into: access)
             fatalError("Different verifier used someone else's approval")

@@ -16,6 +16,7 @@ public final class TrialInviteClient: Sendable {
     public struct Verification: Sendable {
         public let pairingCode: String
         fileprivate let verifier: String
+        fileprivate let code: String
     }
     private struct Seed: Decodable {
         let version: Int
@@ -65,12 +66,13 @@ public final class TrialInviteClient: Sendable {
     #endif
 
     func begin(_ code: String, digest: (Data) throws -> Data) throws -> Verification {
-        guard code.trimmingCharacters(in: .whitespacesAndNewlines) == "Panot" else { throw Failure.invalidInvite }
+        let value = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...64).contains(value.utf8.count), value.utf8.allSatisfy({ (65...90).contains($0) }) else { throw Failure.invalidInvite }
         var generator = SystemRandomNumberGenerator()
         let verifier = Self.hex((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
         let challenge = Self.hex(try digest(Data(verifier.utf8)))
         guard challenge.count == 64 else { throw Failure.unavailable }
-        return Verification(pairingCode: challenge, verifier: verifier)
+        return Verification(pairingCode: challenge, verifier: verifier, code: value)
     }
 
     private static func hex(_ bytes: some Sequence<UInt8>) -> String {
@@ -84,7 +86,7 @@ public final class TrialInviteClient: Sendable {
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpBody = try JSONEncoder().encode(Invite(code: "Panot", verifier: verification.verifier))
+        request.httpBody = try JSONEncoder().encode(Invite(code: verification.code, verifier: verification.verifier))
         let (data, reply) = try await session.data(for: request)
         guard let reply = reply as? HTTPURLResponse else { throw Failure.unavailable }
         if reply.statusCode == 403 { throw Failure.needsApproval }
