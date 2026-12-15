@@ -76,11 +76,10 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           ALLDEBRID_TRIAL_KEY: ${{ secrets.ALLDEBRID_TRIAL_KEY }}
           OMDB_TRIAL_KEY: ${{ secrets.OMDB_TRIAL_KEY }}
-          NEXTUP_TRIAL_INVITE_CODE: ${{ secrets.NEXTUP_TRIAL_INVITE_CODE }}
         run: |
           set -euo pipefail
-          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$ALLDEBRID_TRIAL_KEY" || -z "$OMDB_TRIAL_KEY" || -z "$NEXTUP_TRIAL_INVITE_CODE" ]]; then
-            echo "::error::Cloudflare token, account ID, provider secrets, or invite secret missing. No deployment was made."
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$ALLDEBRID_TRIAL_KEY" || -z "$OMDB_TRIAL_KEY" ]]; then
+            echo "::error::Cloudflare token, account ID, or provider secrets missing. No deployment was made."
             exit 1
           fi
           umask 077
@@ -89,8 +88,7 @@ jobs:
           node -e '
             const rules = {
               ALLDEBRID_TRIAL_KEY: /^[A-Za-z0-9_-]{1,160}$/,
-              OMDB_TRIAL_KEY: /^[A-Za-z0-9_-]{1,64}$/,
-              NEXTUP_TRIAL_INVITE_CODE: /^[A-Z]{24,64}$/
+              OMDB_TRIAL_KEY: /^[A-Za-z0-9_-]{1,64}$/
             };
             const bindings = {};
             for (const [name, pattern] of Object.entries(rules)) {
@@ -100,6 +98,12 @@ jobs:
             }
             require("node:fs").writeFileSync(process.argv[1], JSON.stringify(bindings));
           ' "$secret_file"
-          env -u ALLDEBRID_TRIAL_KEY -u OMDB_TRIAL_KEY -u NEXTUP_TRIAL_INVITE_CODE \
+          env -u ALLDEBRID_TRIAL_KEY -u OMDB_TRIAL_KEY \
             npx --yes wrangler@4.119.0 deploy --secrets-file "$secret_file"
           curl -fsS --retry 4 --retry-all-errors https://nextup-trial.alehaaaa.workers.dev/healthz | jq -e '.version == 2'
+          # Provider credentials are deployed from GitHub; the encrypted invite lives in Cloudflare.
+          status="$(curl -sS -o "$RUNNER_TEMP/nextup-activation-status.json" -w '%{http_code}' \
+            -H 'Content-Type: application/json' --data '{"code":"NOTAVALIDNEXTUPPILOTINVITECODE"}' \
+            https://nextup-trial.alehaaaa.workers.dev/v2/activate)"
+          test "$status" = 401
+          jq -e '.code == "unknown"' "$RUNNER_TEMP/nextup-activation-status.json" >/dev/null
