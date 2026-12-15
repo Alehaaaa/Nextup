@@ -55,6 +55,8 @@ struct TrialAccessSection: View {
                 if !model.hasTrialTMDB, model.trialInvite != nil {
                     Button("Enable TMDB Metadata…") { showingSetup = true }
                 }
+            case .locked:
+                TrialKeychainUnlockView()
             case .expired:
                 Text("Your trial has ended").font(.headline)
             }
@@ -71,6 +73,35 @@ struct TrialAccessSection: View {
     }
 }
 
+/// No Keychain operation that asks for authentication runs until the user presses this.
+struct TrialKeychainUnlockView: View {
+    @Environment(AppModel.self) private var model
+    @State private var working = false
+    @State private var declined = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text("Unlock trial access").font(.headline)
+            Text(declined ? "Trial access is still locked." : "macOS may ask once to unlock your trial.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Button(working ? "Unlocking…" : "Unlock Keychain") {
+                guard !working else { return }
+                working = true
+                let access = model.trialAccess
+                Task {
+                    let allowed = await Task.detached { access.unlockCredentials() }.value
+                    declined = !allowed
+                    model.refreshTrial()
+                    working = false
+                }
+            }
+            .disabled(working)
+            .buttonStyle(.glassProminent)
+        }
+    }
+}
+
 struct InviteSetupView: View {
     let client: TrialInviteClient
     @Environment(AppModel.self) private var model
@@ -84,7 +115,7 @@ struct InviteSetupView: View {
     var body: some View {
         VStack(spacing: 16) {
             TextField("Invite code", text: $code)
-                .font(.system(.title2, design: .monospaced))
+                .font(.title2)
                 .multilineTextAlignment(.center)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
@@ -101,12 +132,14 @@ struct InviteSetupView: View {
                         .allowsHitTesting(false)
                 }
                 .onSubmit { if canSubmit { redeem() } }
-            if let failure {
-                Text(errorMessage(failure))
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-            }
+            // Reserve two lines so feedback never moves the input or Continue.
+            Text(failure.map(errorMessage) ?? " ")
+                .font(.callout)
+                .foregroundStyle(.red)
+                .multilineTextAlignment(.center)
+                .lineLimit(2, reservesSpace: true)
+                .opacity(failure == nil ? 0 : 1)
+                .accessibilityHidden(failure == nil)
             Button(action: redeem) {
                 HStack(spacing: 8) {
                     if pending { ProgressView().controlSize(.small) }
@@ -122,6 +155,7 @@ struct InviteSetupView: View {
         }
         .frame(maxWidth: 400)
         .padding(inline ? 8 : 24)
+        .onChange(of: code) { _, _ in failure = nil }
         .interactiveDismissDisabled(pending)
     }
 

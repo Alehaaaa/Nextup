@@ -10,7 +10,8 @@ final class AppModel {
     // Keep both namespaces isolated from the regular app and any other trial bundle.
     private static let trialKeychainPrefix = Bundle.main.bundleIdentifier ?? "com.alehaaaa.nextup.native.trial"
     static func makeTrialAccess() -> TrialAccess {
-        TrialAccess(store: KeychainSecretStore(service: trialKeychainPrefix + ".access.v1"))
+        TrialAccess(store: MacTrialKeychainStore(service: trialKeychainPrefix + ".access.v2",
+                                                legacy: trialKeychainPrefix + ".access.v1"))
     }
     let trialAccess = AppModel.makeTrialAccess()
     let trialInvite: TrialInviteClient? = {
@@ -271,6 +272,34 @@ final class AppModel {
 
     // MARK: Addons
 
+    static let cinemetaURL = "https://v3-cinemeta.strem.io/manifest.json"
+
+    #if os(macOS)
+    @ObservationIgnored private var addingDefaultCinemeta = false
+    private static let cinemetaPrepared = "nextup.defaultCinemeta.v1"
+
+    func installCinemetaIfNeeded() async {
+        guard !addingDefaultCinemeta, !defaults.defaults.bool(forKey: Self.cinemetaPrepared) else { return }
+        if addons.contains(where: { $0.manifest.id == "com.linvo.cinemeta" }) {
+            defaults.defaults.set(true, forKey: Self.cinemetaPrepared)
+            return
+        }
+        addingDefaultCinemeta = true
+        defer { addingDefaultCinemeta = false }
+        guard var addon = try? await addonClient.install(Self.cinemetaURL),
+              addon.manifest.id == "com.linvo.cinemeta",
+              addon.manifestURL.host == "v3-cinemeta.strem.io",
+              !Task.isCancelled,
+              !UserDefaults.standard.bool(forKey: MacLocalReset.marker) else { return }
+        addon.manifest.resources.removeAll { $0.name != "catalog" && $0.name != "meta" }
+        guard !addon.manifest.catalogs.isEmpty else { return }
+        if !addons.contains(where: { $0.manifest.id == addon.manifest.id }) {
+            addons.append(addon)
+        }
+        defaults.defaults.set(true, forKey: Self.cinemetaPrepared)
+    }
+    #endif
+
     func install(addonURL: String) async throws {
         let addon = try await addonClient.install(addonURL)
         if let index = addons.firstIndex(where: { $0.manifest.id == addon.manifest.id }) {
@@ -281,6 +310,11 @@ final class AppModel {
     }
 
     func removeAddons(at offsets: IndexSet) {
+        #if os(macOS)
+        if offsets.contains(where: { addons.indices.contains($0) && addons[$0].manifest.id == "com.linvo.cinemeta" }) {
+            defaults.defaults.set(true, forKey: Self.cinemetaPrepared)
+        }
+        #endif
         addons.remove(atOffsets: offsets)
     }
 

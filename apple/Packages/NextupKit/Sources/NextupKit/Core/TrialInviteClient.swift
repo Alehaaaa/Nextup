@@ -52,6 +52,7 @@ public final class TrialInviteClient: Sendable {
     public func redeem(_ code: String, into access: TrialAccess) async throws {
         let value = code.trimmingCharacters(in: .whitespacesAndNewlines)
         let activation = access.status
+        guard activation != .locked else { throw Failure.keychain }
         guard activation != .expired, access.tmdbToken() == nil, (24...64).contains(value.utf8.count),
               value.utf8.allSatisfy({ (65...90).contains($0) }) else { throw Failure.invalidInvite }
         var request = URLRequest(url: endpoint)
@@ -80,6 +81,8 @@ public final class TrialInviteClient: Sendable {
             saved = access.addTMDB(seed.tmdb)
         case .expired:
             throw Failure.invalidInvite
+        case .locked:
+            throw Failure.keychain
         }
         guard saved else { throw Failure.keychain }
     }

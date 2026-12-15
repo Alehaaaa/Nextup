@@ -116,6 +116,35 @@ private struct ServiceLink<Page: View>: View {
     }
 }
 
+/// Keep secure entry native, and align its label and value like the other Mac settings rows.
+private struct SettingsCredentialField: View {
+    let title: LocalizedStringKey
+    let prompt: LocalizedStringKey
+    @Binding var text: String
+
+    init(_ title: LocalizedStringKey, prompt: LocalizedStringKey, text: Binding<String>) {
+        self.title = title
+        self.prompt = prompt
+        _text = text
+    }
+
+    var body: some View {
+        #if os(macOS)
+        LabeledContent(title) {
+            SecureField(title, text: $text, prompt: Text(prompt))
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .textContentType(.password)
+                .multilineTextAlignment(.trailing)
+                .frame(minWidth: 125)
+        }
+        .frame(minHeight: 30)
+        #else
+        SecureField(title, text: $text)
+        #endif
+    }
+}
+
 // MARK: Debrid
 
 struct DebridAccountRow: View {
@@ -127,7 +156,7 @@ struct DebridAccountRow: View {
 
     var body: some View {
         Section {
-            SecureField("API Key", text: $key)
+            SettingsCredentialField("API Key", prompt: "Paste API key", text: $key)
                 .textContentType(.password)
                 .autocorrectionDisabled()
                 .onSubmit { Task { await verify() } }
@@ -194,7 +223,7 @@ struct MetadataSection: View {
 
     var body: some View {
         Section {
-            SecureField("TMDB read access token", text: $token)
+            SettingsCredentialField("TMDB read access token", prompt: "Paste read token", text: $token)
                 .textContentType(.password)
                 .autocorrectionDisabled()
             HStack {
@@ -273,7 +302,7 @@ private struct APIKeySection: View {
 
     var body: some View {
         Section {
-            SecureField("API Key", text: $key)
+            SettingsCredentialField("API Key", prompt: "Paste API key", text: $key)
                 .autocorrectionDisabled()
                 .onSubmit(save)
             Button("Save") { save() }.disabled(key.trimmingCharacters(in: .whitespaces) == model.secret(secretKey))

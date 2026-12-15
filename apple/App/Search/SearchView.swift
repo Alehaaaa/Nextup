@@ -191,12 +191,19 @@ struct SearchView: View {
             HStack {
                 Text("Browse by Genre").font(.title3.weight(.bold))
                 Spacer()
+                #if os(macOS)
+                MacGlassSegmentedPicker(selection: $genreKind, options: [.movie, .series], title: "Type") {
+                    if $0 == .movie { Text("Movies") }
+                    else { Text("Shows") }
+                }
+                #else
                 Picker("Type", selection: $genreKind) {
                     Text("Movies").tag(MediaKind.movie)
                     Text("Shows").tag(MediaKind.series)
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
+                #endif
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
                 ForEach(genres) { GenreTile(genre: $0, kind: genreKind) }

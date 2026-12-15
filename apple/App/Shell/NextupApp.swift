@@ -75,6 +75,9 @@ struct NextupApp: App {
                 .environment(model)
                 .environment(sync)
                 .task { await prepareDefaultProviders() }
+                #if os(macOS)
+                .task { await model.installCinemetaIfNeeded() }
+                #endif
                 #if NEXTUP_MAC_TRIAL
                 .task {
                     while !Task.isCancelled {
@@ -105,6 +108,9 @@ struct NextupApp: App {
                     if phase == .active {
                         Task { await model.syncDownloadsFolder() }
                         Task { await prepareDefaultProviders() }
+                        #if os(macOS)
+                        Task { await model.installCinemetaIfNeeded() }
+                        #endif
                     }
                     #if os(iOS)
                     if phase == .active { Task { await model.updates.checkAutomatically() } }

@@ -110,6 +110,7 @@ struct CacheSection: View {
     @State private var confirmingReset = false
     @State private var restarting = false
     @State private var restartError = false
+    @State private var resetCredentialError = false
     #endif
 
     var body: some View {
@@ -131,6 +132,14 @@ struct CacheSection: View {
                     Button("Cancel", role: .cancel) {}
                     Button("Erase and Restart", role: .destructive) {
                         guard !sync.isSyncing else { return }
+                        #if NEXTUP_MAC_TRIAL
+                        guard model.trialAccess.resetAccess() else {
+                            model.refreshTrial()
+                            resetCredentialError = true
+                            return
+                        }
+                        model.refreshTrial()
+                        #endif
                         restarting = true
                         model.downloads.stopForLocalReset()
                         Task {
@@ -144,6 +153,11 @@ struct CacheSection: View {
                     #else
                     Text("This removes saved connections, settings, watch history, cache and downloads stored in Nextup on this Mac. Remote accounts are unchanged.")
                     #endif
+                }
+                .alert("Couldn’t Clear Trial Access", isPresented: $resetCredentialError) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("No app data was erased. Unlock trial access in Settings → Connections and try again. Older items protected by macOS may need to be removed in Keychain Access.")
                 }
                 .alert("Couldn’t Reopen Nextup", isPresented: $restartError) {
                     Button("OK", role: .cancel) {}

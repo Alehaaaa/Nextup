@@ -2,6 +2,9 @@ import Foundation
 #if canImport(Security)
 import Security
 #endif
+#if os(macOS)
+import LocalAuthentication
+#endif
 
 /// Where API keys and OAuth tokens live. The Keychain on Apple platforms,
 /// an in-memory dictionary elsewhere (tests on Linux).
@@ -140,3 +143,192 @@ public struct DefaultsStore: @unchecked Sendable {
 
     public func remove(_ key: String) { defaults.removeObject(forKey: key) }
 }
+
+/// A credential store that separates silent background access from a deliberate unlock.
+public protocol TrialCredentialControl: SecretStoring {
+    var isAvailable: Bool { get }
+    func unlock() -> Bool
+    func eraseCredentials(_ keys: [String]) -> Bool
+}
+
+#if os(macOS)
+/// The private Mac trial uses one login-Keychain item. Rebuilding an ad-hoc-signed
+/// app can invalidate its old Keychain ACL; do not prompt from a lookup or render.
+public final class MacTrialKeychainStore: TrialCredentialControl, @unchecked Sendable {
+    private enum Item { case record, oldExpiry, oldReceipt }
+    private enum Read { case found(Data), missing, blocked }
+    private let service: String
+    private let legacy: String
+    private let lock = NSLock()
+    private static let quietLock = NSLock()
+    private var values: [String: String]?
+    private var blocked: Item?
+    private var unlocking = false
+    private var persisted = false
+
+    public init(service: String, legacy: String) {
+        self.service = service
+        self.legacy = legacy
+    }
+
+    public var isAvailable: Bool {
+        lock.withLock {
+            loadQuietly()
+            return values != nil
+        }
+    }
+
+    public func string(for key: String) -> String? {
+        lock.withLock {
+            loadQuietly()
+            return values?[key]
+        }
+    }
+
+    public func set(_ value: String?, for key: String) {
+        lock.withLock {
+            loadQuietly()
+            guard var next = values else { return }
+            next[key] = (value?.isEmpty == true) ? nil : value
+            if next != values { _ = save(next) }
+        }
+    }
+
+    public func eraseCredentials(_ keys: [String]) -> Bool {
+        lock.withLock {
+            loadQuietly()
+            guard var next = values else { return false }
+            keys.forEach { next.removeValue(forKey: $0) }
+            if next != values, !save(next) { return false }
+            // Remove obsolete individual secrets, but keep the historical clock.
+            var removedAll = true
+            for key in keys {
+                let query = itemQuery(service: legacy, account: key)
+                let result = Self.quiet { SecItemDelete(query as CFDictionary) }
+                if result != errSecSuccess && result != errSecItemNotFound { removedAll = false }
+            }
+            return removedAll
+        }
+    }
+
+    /// The caller invokes this once per explicit click. At most one read in this
+    /// method allows macOS to show its password dialog.
+    public func unlock() -> Bool {
+        let target: Item? = lock.withLock {
+            loadQuietly()
+            guard values == nil, !unlocking, let blocked else { return nil }
+            unlocking = true
+            return blocked
+        }
+        guard let target else { return isAvailable }
+        let result = read(target, interactive: true)
+        return lock.withLock {
+            unlocking = false
+            switch result {
+            case .found(let data):
+                switch target {
+                case .record:
+                    if let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+                        values = decoded
+                        persisted = true
+                    }
+                case .oldExpiry:
+                    _ = save(["trial.expired": "1"])
+                case .oldReceipt:
+                    if let receipt = String(data: data, encoding: .utf8) {
+                        _ = save(["trial.receipt": receipt])
+                    }
+                }
+            case .missing:
+                blocked = nil
+                loadQuietly()
+            case .blocked:
+                break
+            }
+            if values != nil { blocked = nil }
+            return values != nil
+        }
+    }
+
+    private func loadQuietly() {
+        guard values == nil, blocked == nil, !unlocking else { return }
+        switch read(.record) {
+        case .found(let data):
+            values = try? JSONDecoder().decode([String: String].self, from: data)
+            persisted = values != nil
+            if values == nil { blocked = .record }
+            return
+        case .blocked: blocked = .record; return
+        case .missing: break
+        }
+        switch read(.oldExpiry) {
+        case .found:
+            if !save(["trial.expired": "1"]) { blocked = .oldExpiry }
+            return
+        case .blocked: blocked = .oldExpiry; return
+        case .missing: break
+        }
+        switch read(.oldReceipt) {
+        case .found(let data):
+            guard let receipt = String(data: data, encoding: .utf8),
+                  save(["trial.receipt": receipt]) else { blocked = .oldReceipt; return }
+        case .blocked: blocked = .oldReceipt
+        case .missing: values = [:]
+        }
+    }
+
+    private func itemQuery(service: String, account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    private func read(_ item: Item, interactive: Bool = false) -> Read {
+        var query: [String: Any]
+        switch item {
+        case .record: query = itemQuery(service: service, account: "trial.state")
+        case .oldExpiry: query = itemQuery(service: legacy, account: "trial.expired")
+        case .oldReceipt: query = itemQuery(service: legacy, account: "trial.receipt")
+        }
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        if !interactive {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext as String] = context
+        }
+        var result: CFTypeRef?
+        let operation = { SecItemCopyMatching(query as CFDictionary, &result) }
+        let status = interactive ? operation() : Self.quiet(operation)
+        if status == errSecItemNotFound { return .missing }
+        guard status == errSecSuccess, let data = result as? Data else { return .blocked }
+        return .found(data)
+    }
+
+    private func save(_ next: [String: String]) -> Bool {
+        guard let data = try? JSONEncoder().encode(next) else { return false }
+        let query = itemQuery(service: service, account: "trial.state")
+        let attributes = [kSecValueData as String: data]
+        let result = Self.quiet {
+            if persisted { return SecItemUpdate(query as CFDictionary, attributes as CFDictionary) }
+            return SecItemAdd(query.merging(attributes) { _, rhs in rhs } as CFDictionary, nil)
+        }
+        guard result == errSecSuccess else { return false }
+        values = next
+        persisted = true
+        return true
+    }
+
+    // Legacy login-Keychain items can ignore the per-query UI flag. Suppress UI
+    // around each short, serialized operation and restore the app's original setting.
+    private static func quiet(_ operation: () -> OSStatus) -> OSStatus {
+        quietLock.withLock {
+            var allowed: DarwinBoolean = true
+            guard SecKeychainGetUserInteractionAllowed(&allowed) == errSecSuccess,
+                  SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { return errSecInteractionNotAllowed }
+            defer { _ = SecKeychainSetUserInteractionAllowed(allowed.boolValue) }
+            return operation()
+        }
+    }
+}
+#endif

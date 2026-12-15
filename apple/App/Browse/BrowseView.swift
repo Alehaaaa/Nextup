@@ -163,11 +163,17 @@ struct BrowseView: View {
                     .accessibilityAddTraits(.isHeader)
                 if kindFilter != .all || (items.contains(where: { $0.kind == .movie })
                     && items.contains(where: { $0.kind == .series })) {
+                    #if os(macOS)
+                    MacGlassSegmentedPicker(selection: $kindFilter, options: Array(KindFilter.allCases), title: "Credit type") {
+                        Text($0.title)
+                    }
+                    #else
                     Picker("Credit type", selection: $kindFilter) {
                         ForEach(KindFilter.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 360)
+                    #endif
                 }
             }
         }

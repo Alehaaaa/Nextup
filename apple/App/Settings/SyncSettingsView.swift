@@ -42,40 +42,44 @@ struct SyncSettingsView: View {
                     .accessibilityHidden(true)
                 Text("Sync your devices").font(.title2.bold())
 
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
-                    GridRow {
-                        Text("Server").gridColumnAlignment(.trailing)
+                VStack(spacing: 0) {
+                    syncFieldRow("Server", symbol: "server.rack") {
                         Picker("Server", selection: $draft.preset) {
                             ForEach(WebDAVPreset.allCases) { Text($0.displayName).tag($0) }
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
+                        .controlSize(.regular)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     if draft.preset == .custom {
-                        GridRow {
-                            Text("Address")
-                            TextField("Server address", text: $draft.customURL)
+                        fieldDivider
+                        syncFieldRow("Address", symbol: "link") {
+                            TextField("Server address", text: $draft.customURL, prompt: Text("https://…"))
                                 .autocorrectionDisabled()
                         }
                     }
-                    GridRow {
-                        Text(draft.preset == .custom ? "Username" : "Email")
-                        TextField(draft.preset == .custom ? "Username" : "Email", text: $draft.username)
+                    fieldDivider
+                    syncFieldRow(draft.preset == .custom ? "Username" : "Email", symbol: "person.crop.circle") {
+                        TextField(draft.preset == .custom ? "Username" : "Email", text: $draft.username,
+                                  prompt: draft.preset == .custom ? Text("Enter username") : Text("name@example.com"))
                             .textContentType(.username)
                             .autocorrectionDisabled()
                     }
-                    GridRow {
-                        Text("Password")
-                        SecureField("Password", text: $password)
+                    fieldDivider
+                    syncFieldRow("Password", symbol: "lock") {
+                        SecureField("Password", text: $password, prompt: Text("Required"))
                             .textContentType(.password)
                     }
-                    GridRow {
-                        Text("Folder")
+                    fieldDivider
+                    syncFieldRow("Folder", symbol: "folder") {
                         TextField("Folder", text: $draft.folder).autocorrectionDisabled()
                     }
                 }
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 360)
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.trailing)
+                .frame(maxWidth: 414)
+                .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: Theme.corner))
                 .disabled(working)
 
                 if let message {
@@ -101,6 +105,25 @@ struct SyncSettingsView: View {
             .frame(maxWidth: 520)
             .frame(maxWidth: .infinity)
         }
+    }
+    private var fieldDivider: some View {
+        Divider().padding(.horizontal, 14)
+    }
+
+    private func syncFieldRow<Input: View>(_ title: LocalizedStringKey, symbol: String,
+                                           @ViewBuilder input: () -> Input) -> some View {
+        HStack(spacing: 12) {
+            Label(title, systemImage: symbol)
+                .symbolRenderingMode(.hierarchical)
+                .font(.subheadline.weight(.medium))
+                .frame(width: 108, alignment: .leading)
+                .accessibilityHidden(true)
+            input()
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
     }
     #endif
 

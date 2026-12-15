@@ -43,8 +43,8 @@ struct WelcomeView: View {
     private var trialWelcomeHeight: CGFloat {
         if welcomeTab == .setup { return 532 }
         switch model.trialStatus {
-        case .notStarted, .needsInvite: return 408
-        case .active, .expired: return 328
+        case .notStarted, .needsInvite: return 438
+        case .active, .expired, .locked: return 328
         }
     }
 
@@ -63,36 +63,49 @@ struct WelcomeView: View {
                         Text("Welcome to Nextup").font(.title2.bold())
                     }
 
-                    Picker("Welcome options", selection: $welcomeTab) {
-                        Text("Trial").tag(WelcomeTab.trial)
-                        Text("Setup").tag(WelcomeTab.setup)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.large)
-                    .frame(width: 184)
+                    welcomeGlassTabs
 
                     switch welcomeTab {
                     case .trial:
                         trialPanel
-                        if trialIsActive {
-                            startButton.keyboardShortcut(.defaultAction)
-                        } else {
-                            Button("Skip for Now", role: .cancel) { dismiss() }
-                                .buttonStyle(.borderless)
-                                .controlSize(.small)
-                        }
                     case .setup:
                         setupOptions
-                        startButton.keyboardShortcut(.defaultAction)
                     }
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, 22)
                 .frame(maxWidth: .infinity)
-                .frame(minHeight: available.size.height)
+                .frame(minHeight: welcomeTab == .setup ? 0 : max(0, available.size.height - 54))
             }
             .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                welcomeFooter
+            }
+        }
+    }
+
+    private var welcomeFooter: some View {
+        VStack(spacing: 0) {
+            if welcomeTab == .setup { Divider().opacity(0.55) }
+            Group {
+                if welcomeTab == .setup || trialIsActive {
+                    startButton.keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Skip for Now", role: .cancel) { dismiss() }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                }
+            }
+            .padding(.vertical, 11)
+        }
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+    }
+
+    private var welcomeGlassTabs: some View {
+        MacGlassSegmentedPicker(selection: $welcomeTab, options: [.trial, .setup], title: "Welcome options") { tab in
+            if tab == .trial { Text("Trial") }
+            else { Text("Setup") }
         }
     }
     #endif
@@ -172,6 +185,8 @@ struct WelcomeView: View {
                     .font(.title2.bold())
                 Text("Ends \(end.formatted(date: .abbreviated, time: .omitted))")
                     .foregroundStyle(.secondary)
+            case .locked:
+                TrialKeychainUnlockView()
             case .expired:
                 Text("Trial ended").font(.title2.bold())
                 Button("Open Setup") { welcomeTab = .setup }

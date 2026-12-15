@@ -3,7 +3,7 @@ import Foundation
 /// A private, device-local pilot, not a licensing or distribution boundary.
 public final class TrialAccess: @unchecked Sendable {
     public enum Status: Equatable, Sendable {
-        case notStarted, needsInvite(until: Date), active(until: Date), expired
+        case notStarted, needsInvite(until: Date), active(until: Date), expired, locked
     }
 
     public static let duration: TimeInterval = 30 * 24 * 60 * 60
@@ -31,7 +31,7 @@ public final class TrialAccess: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         switch check() {
         case .notStarted, .needsInvite: break
-        case .active, .expired: return false
+        case .active, .expired, .locked: return false
         }
         let debrid = allDebrid.trimmingCharacters(in: .whitespacesAndNewlines)
         let rating = omdb?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -56,13 +56,19 @@ public final class TrialAccess: @unchecked Sendable {
         return false
     }
 
+    public func unlockCredentials() -> Bool {
+        (store as? TrialCredentialControl)?.unlock() ?? true
+    }
+
     /// Revoke this installation's access without touching the original trial clock.
     /// The invite remains on the server and must be entered again.
     public func resetAccess() -> Bool {
         lock.lock(); defer { lock.unlock() }
-        _ = check()
+        guard check() != .locked else { return false }
+        let keys = [Self.allDebrid, Self.omdb, Self.tmdb]
+        if let managed = store as? TrialCredentialControl { return managed.eraseCredentials(keys) }
         clearCredentials()
-        return [Self.allDebrid, Self.omdb, Self.tmdb].allSatisfy { store.string(for: $0) == nil }
+        return keys.allSatisfy { store.string(for: $0) == nil }
     }
 
     public func allDebridKey() -> String? { credential(Self.allDebrid) }
@@ -86,6 +92,7 @@ public final class TrialAccess: @unchecked Sendable {
     }
 
     private func check() -> Status {
+        if let managed = store as? TrialCredentialControl, !managed.isAvailable { return .locked }
         if store.string(for: Self.expired) != nil {
             clearCredentials()
             return .expired

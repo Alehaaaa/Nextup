@@ -12,6 +12,21 @@ enum InviteSmoke {
         func advance(_ seconds: TimeInterval) { lock.withLock { value += seconds } }
     }
 
+    final class LockedStore: TrialCredentialControl, @unchecked Sendable {
+        private let storage = MemorySecretStore(["trial.receipt": "1800000000"])
+        private let lock = NSLock()
+        private var unlocked = false
+        var isAvailable: Bool { lock.withLock { unlocked } }
+        func unlock() -> Bool { lock.withLock { unlocked = true }; return true }
+        func string(for key: String) -> String? { isAvailable ? storage.string(for: key) : nil }
+        func set(_ value: String?, for key: String) { if isAvailable { storage.set(value, for: key) } }
+        func eraseCredentials(_ keys: [String]) -> Bool {
+            guard isAvailable else { return false }
+            keys.forEach { storage.set(nil, for: $0) }
+            return true
+        }
+    }
+
     static func main() async throws {
         let clock = Clock()
         guard CommandLine.arguments.count == 2,
@@ -20,6 +35,15 @@ enum InviteSmoke {
         }
         let store = MemorySecretStore()
         let access = TrialAccess(store: store, now: { clock.now })
+        let locked = TrialAccess(store: LockedStore(), now: { clock.now })
+        precondition(locked.status == .locked && !locked.resetAccess())
+        do {
+            try await client.redeem("PANOTTESTFIXTUREONLYINVITE", into: locked)
+            fatalError("Unavailable Keychain treated as a fresh trial")
+        } catch TrialInviteClient.Failure.keychain {}
+        precondition(locked.unlockCredentials())
+        precondition(locked.status == .needsInvite(until: clock.now.addingTimeInterval(TrialAccess.duration)))
+
         let invite = "PANOTTESTFIXTUREONLYINVITE"
         for rejected in ["Panot", "PANOT", "PANOTTESTFIXTUREONLYWRONG"] {
             do {
@@ -68,6 +92,27 @@ enum InviteSmoke {
             try await client.redeem(invite, into: access)
             fatalError("Reset changed an expired trial")
         } catch TrialInviteClient.Failure.invalidInvite {}
+        #if os(macOS)
+        if ProcessInfo.processInfo.environment["NEXTUP_KEYCHAIN_SMOKE"] == "1" {
+            // Only temporary synthetic items; never read or write the installed app’s service.
+            let prefix = "Nextup.smoke." + UUID().uuidString
+            let legacy = KeychainSecretStore(service: prefix + ".v1")
+            let cleanup = KeychainSecretStore(service: prefix + ".v2")
+            defer { try? legacy.removeAll(); try? cleanup.removeAll() }
+            legacy.set(String(start.timeIntervalSince1970), for: "trial.receipt")
+            legacy.set("synthetic_old_key", for: "trial.alldebrid")
+            let store = MacTrialKeychainStore(service: prefix + ".v2", legacy: prefix + ".v1")
+            let trial = TrialAccess(store: store, now: { start.addingTimeInterval(60) })
+            precondition(trial.status == .needsInvite(until: originalEnd))
+            try await client.redeem(invite, into: trial)
+            precondition(trial.status == .active(until: originalEnd))
+            precondition(trial.resetAccess())
+            precondition(legacy.string(for: "trial.alldebrid") == nil)
+            precondition(legacy.string(for: "trial.receipt") != nil)
+            precondition(trial.status == .needsInvite(until: originalEnd))
+            print("Synthetic login-Keychain migration and old-credential deletion passed")
+        }
+        #endif
         print("Invite, credential reset, original deadline, and expiry passed")
     }
 
