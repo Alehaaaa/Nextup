@@ -61,69 +61,73 @@ struct TrialAccessSection: View {
     }
 }
 
-private struct InviteSetupView: View {
+struct InviteSetupView: View {
     let client: TrialInviteClient
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var code = ""
-    @State private var verification: TrialInviteClient.Verification?
     @State private var pending = false
     @State private var failure: TrialInviteClient.Failure?
+    var inline = false
 
     var body: some View {
-        Form {
-            if let verification {
-                Text("Send this pairing code privately to the person who set up your trial. Keep this window open until they’ve approved this Mac.")
-                Text(verification.pairingCode).font(.system(.body, design: .monospaced))
-                    .textSelection(.enabled)
-            } else {
-                SecureField("Invite code", text: $code)
-                Text("This private pilot requires approval for this Mac.").foregroundStyle(.secondary)
-            }
+        VStack(spacing: 16) {
+            TextField("Invite code", text: $code)
+                .font(.system(.title3, design: .monospaced))
+                .multilineTextAlignment(.center)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
+                .accessibilityLabel("Invite code")
+                .disabled(pending)
+                .onSubmit { if canSubmit { redeem() } }
             if let failure {
-                switch failure {
-                case .invalidInvite: Text("That invite code isn’t valid.").foregroundStyle(.red)
-                case .needsApproval: Text("This Mac hasn’t been approved yet, or the approval expired.").foregroundStyle(.red)
-                case .keychain: Text("The trial could not be saved to your Keychain.").foregroundStyle(.red)
-                case .unavailable: Text("Trial setup is temporarily unavailable. Try again later.").foregroundStyle(.red)
+                Text(errorMessage(failure))
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+            }
+            Button(action: redeem) {
+                HStack(spacing: 8) {
+                    if pending { ProgressView().controlSize(.small) }
+                    Text("Continue").frame(maxWidth: .infinity)
                 }
             }
-            HStack {
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .disabled(!canSubmit)
+            if !inline {
                 Button("Cancel", role: .cancel) { dismiss() }.disabled(pending)
-                if let verification {
-                    Button("Activate Trial") { redeem(verification) }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(pending)
-                } else {
-                    Button("Continue") {
-                        do {
-                            let session = try client.begin(code)
-                            verification = session
-                            code = ""
-                            failure = nil
-                        } catch {
-                            failure = error as? TrialInviteClient.Failure ?? .unavailable
-                        }
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
             }
         }
+        .frame(maxWidth: 340)
         .padding(24)
-        .frame(minWidth: 480)
         .interactiveDismissDisabled(pending)
     }
 
-    private func redeem(_ verification: TrialInviteClient.Verification) {
+    private var canSubmit: Bool {
+        !pending && !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func errorMessage(_ failure: TrialInviteClient.Failure) -> LocalizedStringKey {
+        switch failure {
+        case .invalidInvite: "That invite code isn’t valid."
+        case .keychain: "The trial couldn’t be saved to your Keychain."
+        case .unavailable: "Trial setup is unavailable. Try again in a moment."
+        }
+    }
+
+    private func redeem() {
+        guard canSubmit else { return }
+        let enteredCode = code
         pending = true
         failure = nil
         Task {
             defer { pending = false }
             do {
-                try await client.redeem(verification, into: model.trialAccess)
+                try await client.redeem(enteredCode, into: model.trialAccess)
                 model.refreshTrial()
-                dismiss()
+                code = ""
+                if !inline { dismiss() }
             } catch {
                 failure = error as? TrialInviteClient.Failure ?? .unavailable
             }

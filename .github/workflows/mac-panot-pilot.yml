@@ -77,25 +77,23 @@ jobs:
           ALLDEBRID_TRIAL_KEY: ${{ secrets.ALLDEBRID_TRIAL_KEY }}
           OMDB_TRIAL_KEY: ${{ secrets.OMDB_TRIAL_KEY }}
           NEXTUP_TRIAL_INVITE_CODE: ${{ secrets.NEXTUP_TRIAL_INVITE_CODE }}
-          NEXTUP_OWNER_APPROVAL: ${{ secrets.NEXTUP_OWNER_APPROVAL }}
         run: |
           set -euo pipefail
           if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$ALLDEBRID_TRIAL_KEY" || -z "$OMDB_TRIAL_KEY" || -z "$NEXTUP_TRIAL_INVITE_CODE" ]]; then
-            echo "::notice::Cloudflare token, account ID, provider secrets, or invite variable not configured. No deployment was made."
-            exit 0
+            echo "::error::Cloudflare token, account ID, provider secrets, or invite secret missing. No deployment was made."
+            exit 1
           fi
           umask 077
           secret_file="$(mktemp "$RUNNER_TEMP/nextup-trial.XXXXXXXX")"
           trap 'rm -f "$secret_file"' EXIT
           node -e '
-            const [ad, omdb, approval, code] = ["ALLDEBRID_TRIAL_KEY", "OMDB_TRIAL_KEY", "NEXTUP_OWNER_APPROVAL", "NEXTUP_TRIAL_INVITE_CODE"].map(k => process.env[k]);
+            const [ad, omdb, code] = ["ALLDEBRID_TRIAL_KEY", "OMDB_TRIAL_KEY", "NEXTUP_TRIAL_INVITE_CODE"].map(k => process.env[k]);
             if (!/^[A-Za-z0-9_-]{1,160}$/.test(ad) || !/^[A-Za-z0-9_-]{1,64}$/.test(omdb)) process.exit(1);
-            if (!/^[A-Z]{1,64}$/.test(code)) process.exit(1);
-            if (approval && !/^[a-f0-9]{64}:[0-9]{10}$/.test(approval)) process.exit(1);
+            if (!/^[A-Z]{24,64}$/.test(code)) process.exit(1);
             require("fs").writeFileSync(process.argv[1], JSON.stringify({
-              ALLDEBRID_TRIAL_KEY: ad, OMDB_TRIAL_KEY: omdb, NEXTUP_TRIAL_INVITE_CODE: code, NEXTUP_OWNER_APPROVAL: approval || "disabled"
+              ALLDEBRID_TRIAL_KEY: ad, OMDB_TRIAL_KEY: omdb, NEXTUP_TRIAL_INVITE_CODE: code
             }));
           ' "$secret_file"
-          env -u ALLDEBRID_TRIAL_KEY -u OMDB_TRIAL_KEY -u NEXTUP_OWNER_APPROVAL -u NEXTUP_TRIAL_INVITE_CODE \
+          env -u ALLDEBRID_TRIAL_KEY -u OMDB_TRIAL_KEY -u NEXTUP_TRIAL_INVITE_CODE \
             npx --yes wrangler@4.119.0 deploy --secrets-file "$secret_file"
-          curl -fsS --retry 4 --retry-all-errors https://nextup-trial.alehaaaa.workers.dev/healthz | jq -e '.version == 1'
+          curl -fsS --retry 4 --retry-all-errors https://nextup-trial.alehaaaa.workers.dev/healthz | jq -e '.version == 2'

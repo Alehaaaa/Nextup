@@ -7,6 +7,10 @@ struct WelcomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(SyncController.self) private var sync
     @Environment(\.dismiss) private var dismiss
+    #if NEXTUP_MAC_TRIAL
+    private enum WelcomeTab: Hashable { case trial, setup }
+    @State private var welcomeTab: WelcomeTab = .trial
+    #endif
 
     var body: some View {
         let _ = model.accountsRevision
@@ -19,42 +23,32 @@ struct WelcomeView: View {
                             .foregroundStyle(Theme.accent)
                         Text("Welcome to Nextup")
                             .font(.largeTitle.bold())
+                        #if !NEXTUP_MAC_TRIAL
                         Text("Browse and search right away. Connect the services you use to play, track and sync. You can do all of this later in Settings.")
                             .font(.body)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: 460)
+                        #endif
                     }
                     .padding(.top, 24)
 
                     #if NEXTUP_MAC_TRIAL
-                    TrialAccessSection()
-                        .frame(maxWidth: 520)
-                    #endif
-
-                    VStack(spacing: 12) {
-                        step(symbol: "arrow.triangle.2.circlepath", title: "Sync from another device",
-                             detail: "Sign in to your WebDAV account to bring over settings, accounts and progress.",
-                             done: sync.isConnected) {
-                            SyncSettingsView()
-                        }
-                        step(symbol: "bolt.fill", title: "Connect a debrid service",
-                             detail: "Turns torrent sources into streams you can play and download.",
-                             done: !model.configuredDebrid.isEmpty) {
-                            ConnectionsSettingsView()
-                        }
-                        step(symbol: "puzzlepiece.extension.fill", title: "Install addons",
-                             detail: "Add catalogs to Home and more sources for every title.",
-                             done: !model.addons.isEmpty) {
-                            Form { AddonsSection() }.formStyle(.grouped).navigationTitle("Addons")
-                        }
-                        step(symbol: "checkmark.circle.fill", title: "Track what you watch",
-                             detail: "Trakt, Simkl or MDBList keep your history and watchlists in step.",
-                             done: model.trakt.isSignedIn || model.simkl.isSignedIn || model.mdblist.isConfigured) {
-                            ConnectionsSettingsView()
-                        }
+                    Picker("Welcome", selection: $welcomeTab) {
+                        Label("Trial", systemImage: "ticket").tag(WelcomeTab.trial)
+                        Label("Setup", systemImage: "slider.horizontal.3").tag(WelcomeTab.setup)
                     }
-                    .frame(maxWidth: 520)
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 340)
+
+                    switch welcomeTab {
+                    case .trial: trialPanel
+                    case .setup: setupOptions
+                    }
+                    #else
+                    setupOptions
+                    #endif
 
                     Button {
                         dismiss()
@@ -63,7 +57,9 @@ struct WelcomeView: View {
                     }
                     .buttonStyle(.glassProminent)
                     .controlSize(.large)
+                    #if !NEXTUP_MAC_TRIAL
                     .keyboardShortcut(.defaultAction)
+                    #endif
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, Theme.gutter)
@@ -78,6 +74,68 @@ struct WelcomeView: View {
         #if os(macOS)
         .frame(minWidth: 620, idealWidth: 640, minHeight: 640, idealHeight: 680)
         #endif
+    }
+
+    #if NEXTUP_MAC_TRIAL
+    private var trialPanel: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "ticket")
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+                .accessibilityHidden(true)
+            switch model.trialStatus {
+            case .notStarted:
+                Text("30-day trial").font(.title2.bold())
+                if let client = model.trialInvite {
+                    InviteSetupView(client: client, inline: true)
+                } else {
+                    Text("Invite setup is unavailable.").foregroundStyle(.secondary)
+                }
+                Text("After the trial, connect your own provider in Setup.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            case .active(let end):
+                Label("Trial active", systemImage: "checkmark.circle.fill")
+                    .font(.title2.bold())
+                Text("Ends \(end.formatted(date: .abbreviated, time: .omitted))")
+                    .foregroundStyle(.secondary)
+            case .expired:
+                Text("Trial ended").font(.title2.bold())
+                Button("Open Setup") { welcomeTab = .setup }
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(28)
+        .frame(maxWidth: 500)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: Theme.corner))
+        .task { model.refreshTrial() }
+    }
+    #endif
+
+    private var setupOptions: some View {
+        VStack(spacing: 12) {
+            step(symbol: "arrow.triangle.2.circlepath", title: "Sync from another device",
+                 detail: "Sign in to your WebDAV account to bring over settings, accounts and progress.",
+                 done: sync.isConnected) {
+                SyncSettingsView()
+            }
+            step(symbol: "bolt.fill", title: "Connect a debrid service",
+                 detail: "Turns torrent sources into streams you can play and download.",
+                 done: !model.configuredDebrid.isEmpty) {
+                ConnectionsSettingsView()
+            }
+            step(symbol: "puzzlepiece.extension.fill", title: "Install addons",
+                 detail: "Add catalogs to Home and more sources for every title.",
+                 done: !model.addons.isEmpty) {
+                Form { AddonsSection() }.formStyle(.grouped).navigationTitle("Addons")
+            }
+            step(symbol: "checkmark.circle.fill", title: "Track what you watch",
+                 detail: "Trakt, Simkl or MDBList keep your history and watchlists in step.",
+                 done: model.trakt.isSignedIn || model.simkl.isSignedIn || model.mdblist.isConfigured) {
+                ConnectionsSettingsView()
+            }
+        }
+        .frame(maxWidth: 520)
     }
 
     private func step<Destination: View>(symbol: String, title: String, detail: String, done: Bool,

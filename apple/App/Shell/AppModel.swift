@@ -7,7 +7,9 @@ import NextupKit
 @Observable
 final class AppModel {
     #if NEXTUP_MAC_TRIAL
-    let trialAccess = TrialAccess(store: KeychainSecretStore(service: "com.alehaaaa.nextup.mac.private-trial.v1"))
+    // Keep both namespaces isolated from the regular app and any other trial bundle.
+    private static let trialKeychainPrefix = Bundle.main.bundleIdentifier ?? "com.alehaaaa.nextup.native.trial"
+    let trialAccess = TrialAccess(store: KeychainSecretStore(service: AppModel.trialKeychainPrefix + ".access.v1"))
     let trialInvite: TrialInviteClient? = {
         guard let origin = Bundle.main.object(forInfoDictionaryKey: "NXTrialInviteOrigin") as? String else { return nil }
         return TrialInviteClient(origin: origin)
@@ -111,7 +113,12 @@ final class AppModel {
     /// A stream the system player could not open; Root shows a system alert offering other players.
     var playbackFailure: PlaybackFailure?
 
-    init(secrets: SecretStoring = KeychainSecretStore(), defaults: DefaultsStore = DefaultsStore()) {
+    init(secrets: SecretStoring? = nil, defaults: DefaultsStore = DefaultsStore()) {
+        #if NEXTUP_MAC_TRIAL
+        let secrets = secrets ?? KeychainSecretStore(service: Self.trialKeychainPrefix + ".personal.v1")
+        #else
+        let secrets = secrets ?? KeychainSecretStore()
+        #endif
         self.secrets = secrets
         self.defaults = defaults
         self.progress = WatchProgressStore(store: defaults)
