@@ -50,19 +50,18 @@ jobs:
             name=Nextup
             bundle=com.alehaaaa.nextup.native
             if [[ "$scheme" == *-Trial ]]; then
-              name='Nextup Trial'
               bundle=com.alehaaaa.nextup.native.trial
             fi
             xcodebuild -project Nextup.xcodeproj -scheme "$scheme" -configuration Release \
               -destination 'generic/platform=macOS' -derivedDataPath "build/$scheme" \
               CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=- \
-              ARCHS=arm64 TMDB_READ_ACCESS_TOKEN= build | tee "build-$scheme.log"
+              'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO TMDB_READ_ACCESS_TOKEN= build | tee "build-$scheme.log"
             app="build/$scheme/Build/Products/Release/$name.app"
             test -d "$app"
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = "$bundle"
             test -z "$(/usr/libexec/PlistBuddy -c 'Print :NXTMDBToken' "$app/Contents/Info.plist" 2>/dev/null || true)"
             codesign --verify --deep --strict "$app"
-            ditto -c -k --sequesterRsrc --keepParent "$app" "out/$scheme-arm64.zip"
+            ditto -c -k --sequesterRsrc --keepParent "$app" "out/$scheme-universal.zip"
           done
 
       - uses: actions/upload-artifact@v4

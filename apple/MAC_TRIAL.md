@@ -1,12 +1,20 @@
-# Nextup Trial for Mac: private pilot only
+# Nextup for Mac: private pilot
 
-From `apple/`, run `xcodegen generate` and build/run the **Nextup-macOS-Trial** scheme on macOS 26. It has its own bundle identifier, app name and preferences container. Do not pass secrets as build settings. This target does not consume the ordinary build's TMDB token setting; connect a personal TMDB account in Settings if needed for metadata. Release/CI schemes are unchanged.
+Build the **Nextup-macOS-Trial** scheme with `ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO`. Both architectures are built into **Nextup.app**. The app requires macOS 26 or newer, and uses its own bundle identifier and sandbox. The ordinary Mac edition and the iOS release are separate.
 
-The owner provisions their own pilot credentials using **Set Up Trial Access…** in Welcome or Settings → Connections. The secure fields write only to a dedicated local Keychain service, not the normal settings, bundle, logs, or WebDAV sync. Use dedicated, owner-controlled keys within each service's terms; do not give the owner’s keys or configured Keychain to anyone else. Existing personal debrid services and OMDb keys take precedence. The AllDebrid fallback resolves links but exposes no cloud library or account page.
+A clean install can browse with Cinemeta. **Setup** supports personal provider keys; **Trial** accepts the private invite and fetches its trial credentials over HTTPS. Do not pass keys as build settings or include a private invite in the app or disk image. Personal credentials take precedence. Trial credentials stay in their own local Keychain record, never in WebDAV sync or logs.
 
-The window is 30 × 24 hours from activation. The app checks before credential use and again while open/on foregrounding; at expiry it denies new trial requests and deletes the local pilot keys. It does not revoke an account or provider key, delete downloads, or forcibly stop playback using an already resolved link. If the app isn't running, local cleanup waits until next launch. Device-local time and a Keychain item are not a tamper-proof licensing system.
+Reset revokes the installation’s local access and keeps the original trial clock. A valid invite restores access only until that original deadline. Expiry deletes the local trial credentials, not provider accounts or downloads. This is a private device-local trial, not a tamper-proof licensing system.
 
-**Native verification before delivery:** build both Mac schemes in Xcode, launch the Trial app, check Welcome and Connections, exercise activation and personal-key precedence on an approved test account, verify expiry/personal-key preservation on a disposable test environment, and inspect the built plist/entitlements and signed bundle. Run `swift test --package-path Packages/NextupKit --filter TrialAccessTests` on macOS for deterministic time/expiry checks.
+## Disk image
+
+Use a verified universal Nextup.app signed for the intended build. With dmgbuild 1.6.7 and the matching dependencies in a temporary environment, run:
+
+```sh
+dmgbuild -s apple/Design/NextupDMGSettings.py -D app=/absolute/path/to/Nextup.app Nextup Nextup.dmg
+```
+
+Mount and verify the image, the signed app, the Applications link, and both executable architectures. Ad-hoc builds are private test artifacts and may require the recipient’s explicit Gatekeeper approval. For a public release, use a Developer ID signing certificate and Apple notarization. Never include a real invite or live credentials in the installer.
 
 ## If this ever becomes a public trial
 

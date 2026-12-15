@@ -16,7 +16,7 @@ struct ConnectionsSettingsView: View {
                 Section {
                     TrialAccessSection()
                 } header: {
-                    Text("Private Mac Trial")
+                    Text("Trial Access")
                 }
             #endif
             }

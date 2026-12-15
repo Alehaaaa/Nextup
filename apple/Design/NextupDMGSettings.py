@@ -1,0 +1,15 @@
+format = "UDZO"
+files = [defines["app"]]
+symlinks = {"Applications": "/Applications"}
+window_rect = ((160, 150), (560, 320))
+background = "builtin-arrow"
+default_view = "icon-view"
+arrange_by = None
+show_status_bar = False
+show_tab_view = False
+show_toolbar = False
+show_pathbar = False
+show_sidebar = False
+icon_size = 100
+text_size = 15
+icon_locations = {"Nextup.app": (145, 158), "Applications": (413, 158)}

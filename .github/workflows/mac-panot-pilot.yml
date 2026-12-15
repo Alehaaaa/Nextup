@@ -34,20 +34,22 @@ jobs:
           xcodebuild -version
           xcodebuild -project Nextup.xcodeproj -scheme Nextup-macOS-Trial -configuration Release \
             -destination 'generic/platform=macOS' -derivedDataPath build/panot \
-            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=- ARCHS=arm64 \
+            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=- 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
             TMDB_READ_ACCESS_TOKEN= NEXTUP_TRIAL_INVITE_ORIGIN="$INVITE_ORIGIN" build | tee build-panot.log
-          app="build/panot/Build/Products/Release/Nextup Trial.app"
+          app="build/panot/Build/Products/Release/Nextup.app"
           plist="$app/Contents/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.alehaaaa.nextup.native.trial
           test "$(/usr/libexec/PlistBuddy -c 'Print :NXTrialInviteOrigin' "$plist")" = "$INVITE_ORIGIN"
           test -z "$(/usr/libexec/PlistBuddy -c 'Print :NXTMDBToken' "$plist" 2>/dev/null || true)"
+          archs="$(xcrun lipo -archs "$app/Contents/MacOS/Nextup")"
+          [[ " $archs " == *' arm64 '* && " $archs " == *' x86_64 '* ]]
           codesign --verify --deep --strict "$app"
           mkdir -p out
-          ditto -c -k --sequesterRsrc --keepParent "$app" out/Nextup-Panot-Trial-arm64.zip
+          ditto -c -k --sequesterRsrc --keepParent "$app" out/Nextup-Mac-universal.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Nextup-Panot-Trial-arm64
-          path: apple/out/Nextup-Panot-Trial-arm64.zip
+          name: Nextup-Mac-universal
+          path: apple/out/Nextup-Mac-universal.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
