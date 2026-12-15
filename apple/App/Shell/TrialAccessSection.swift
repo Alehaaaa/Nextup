@@ -37,7 +37,7 @@ struct TrialAccessSection: View {
             switch model.trialStatus {
             case .notStarted:
                 Text("30-day private trial").font(.headline)
-                Text("Private pilot access includes AllDebrid and can include OMDb ratings.")
+                Text("Includes AllDebrid, TMDB metadata and OMDb ratings.")
                 if model.trialInvite != nil {
                     Button("Redeem Invite…") { showingSetup = true }
                 } else {
@@ -45,6 +45,9 @@ struct TrialAccessSection: View {
                 }
             case .active(let end):
                 Text("Trial ends \(end.formatted(date: .abbreviated, time: .shortened))").font(.headline)
+                if !model.hasTrialTMDB, model.trialInvite != nil {
+                    Button("Enable TMDB Metadata…") { showingSetup = true }
+                }
             case .expired:
                 Text("Your trial has ended").font(.headline)
             }

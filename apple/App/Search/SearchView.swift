@@ -19,7 +19,11 @@ struct SearchView: View {
     @State private var movieGenres: [TMDBRef] = []
     @State private var seriesGenres: [TMDBRef] = []
     @State private var genreKind: MediaKind = .movie
+    #if os(iOS)
     @State private var scope: SearchScope = .titles
+    #else
+    private let scope: SearchScope = .titles
+    #endif
     @State private var torrents: [TorrentResult] = []
     @State private var torrentNote: String?
 
@@ -41,9 +45,11 @@ struct SearchView: View {
         .searchable(text: $query, isPresented: $presentsSearch, placement: .toolbar, prompt: scope.prompt)
         .task { presentsSearch = true }
         #endif
+        #if os(iOS)
         .searchScopes($scope) {
             ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
         }
+        #endif
         .task { await loadDiscover() }
         .task(id: "\(scope.rawValue):\(query)") {
             // Debounce typing; torrent providers are slower and rate-limited, so wait a little longer.

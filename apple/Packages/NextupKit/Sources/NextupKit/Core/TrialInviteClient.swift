@@ -6,11 +6,12 @@ import FoundationNetworking
 /// Redeems an owner-only pilot invite over HTTPS. The service never receives
 /// subsequent playback or ratings requests, and credentials are only kept in TrialAccess.
 public final class TrialInviteClient: Sendable {
-    private struct Invite: Encodable { let code: String }
+    private struct Invite: Encodable { let code: String; let wantsTMDB = true }
     private struct Seed: Decodable {
         let version: Int
         let allDebrid: String
         let omdb: String
+        let tmdb: String
     }
 
     public enum Failure: Error, Sendable {
@@ -50,7 +51,8 @@ public final class TrialInviteClient: Sendable {
 
     public func redeem(_ code: String, into access: TrialAccess) async throws {
         let value = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard access.status == .notStarted, (24...64).contains(value.utf8.count),
+        let activation = access.status
+        guard activation != .expired, access.tmdbToken() == nil, (24...64).contains(value.utf8.count),
               value.utf8.allSatisfy({ (65...90).contains($0) }) else { throw Failure.invalidInvite }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
@@ -61,12 +63,18 @@ public final class TrialInviteClient: Sendable {
         let (data, reply) = try await session.data(for: request)
         guard let reply = reply as? HTTPURLResponse else { throw Failure.unavailable }
         if [400, 401, 404, 409, 410].contains(reply.statusCode) { throw Failure.invalidInvite }
-        guard reply.statusCode == 200, data.count <= 1024,
+        guard reply.statusCode == 200, data.count <= 4096,
               let seed = try? JSONDecoder().decode(Seed.self, from: data),
               seed.version == 1, (1...160).contains(seed.allDebrid.utf8.count),
               (1...160).contains(seed.omdb.utf8.count),
               !seed.allDebrid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !seed.omdb.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.unavailable }
-        guard access.activate(allDebrid: seed.allDebrid, omdb: seed.omdb) else { throw Failure.keychain }
+              !seed.omdb.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              (1...2048).contains(seed.tmdb.utf8.count),
+              seed.tmdb.range(of: #"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil
+              else { throw Failure.unavailable }
+        let saved = activation == .notStarted
+            ? access.activate(allDebrid: seed.allDebrid, omdb: seed.omdb, tmdb: seed.tmdb)
+            : access.addTMDB(seed.tmdb)
+        guard saved else { throw Failure.keychain }
     }
 }

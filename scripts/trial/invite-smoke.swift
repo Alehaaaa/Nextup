@@ -31,18 +31,25 @@ enum InviteSmoke {
         try await client.redeem(invite, into: access)
         precondition(access.allDebridKey() == "synthetic_alldebrid")
         precondition(access.omdbKey() == "synthetic_omdb")
+        precondition(access.tmdbToken() == "synthetic.fixture.jwt")
         let start = clock.now
         precondition(access.status == .active(until: start.addingTimeInterval(TrialAccess.duration)))
         do {
             try await client.redeem(invite, into: access)
             fatalError("An active installation redeemed again")
         } catch TrialInviteClient.Failure.invalidInvite {}
-        clock.advance(TrialAccess.duration - 1)
+        let older = TrialAccess(store: MemorySecretStore(), now: { clock.now })
+        precondition(older.activate(allDebrid: "existing_ad", omdb: "existing_omdb"))
+        clock.advance(120)
+        try await client.redeem(invite, into: older)
+        precondition(older.status == .active(until: start.addingTimeInterval(TrialAccess.duration)))
+        precondition(older.tmdbToken() == "synthetic.fixture.jwt" && older.allDebridKey() == "existing_ad")
+        clock.advance(TrialAccess.duration - 121)
         precondition(access.omdbKey() != nil)
         clock.advance(1)
         precondition(access.status == .expired)
-        precondition(access.allDebridKey() == nil && access.omdbKey() == nil)
-        precondition(store.string(for: "trial.alldebrid") == nil && store.string(for: "trial.omdb") == nil)
+        precondition(access.allDebridKey() == nil && access.omdbKey() == nil && access.tmdbToken() == nil)
+        precondition(store.string(for: "trial.alldebrid") == nil && store.string(for: "trial.omdb") == nil && store.string(for: "trial.tmdb") == nil)
         print("Single-code redemption, rejection, and 30-day expiry passed")
     }
 

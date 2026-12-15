@@ -58,7 +58,7 @@ async function readRequest(request) {
   if (typeof body?.code !== "string" || !INVITE.test(body.code)) {
     throw new Invalid(401, "unknown");
   }
-  return body.code;
+  return {code: body.code, wantsTMDB: body.wantsTMDB === true};
 }
 
 async function matches(a, b) {
@@ -78,7 +78,7 @@ export default {
     try {
       const url = new URL(request.url);
       if (url.protocol !== "https:") return output(400, {code: "https_required"});
-      if (url.pathname === "/healthz" && request.method === "GET" && !url.search) return output(200, {version: 2});
+      if (url.pathname === "/healthz" && request.method === "GET" && !url.search) return output(200, {version: 3});
       if (url.pathname !== "/v2/activate" || url.search) return output(404, {code: "unknown_route"});
       if (request.method !== "POST") return output(405, {code: "invalid"}, {"Allow": "POST"});
       const allDebrid = env.ALLDEBRID_TRIAL_KEY;
@@ -87,7 +87,15 @@ export default {
       const code = env.NEXTUP_TRIAL_INVITE_CODE;
       if (typeof code !== "string" || !INVITE.test(code)) return output(503, {code: "unavailable"});
       const submitted = await readRequest(request);
-      if (!await matches(submitted, code)) return output(401, {code: "unknown"});
+      if (!await matches(submitted.code, code)) return output(401, {code: "unknown"});
+      if (submitted.wantsTMDB) {
+        const tmdb = env.TMDB_READ_ACCESS_TOKEN;
+        if (typeof tmdb !== "string" || tmdb.length > 2048 ||
+            !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?![\s\S])/.test(tmdb)) {
+          return output(503, {code: "unavailable"});
+        }
+        return output(200, {version: 1, allDebrid, omdb, tmdb});
+      }
       return output(200, {version: 1, allDebrid, omdb});
     } catch (error) {
       if (error instanceof Invalid) return output(error.status, {code: error.code});

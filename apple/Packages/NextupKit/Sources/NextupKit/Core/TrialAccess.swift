@@ -14,6 +14,7 @@ public final class TrialAccess: @unchecked Sendable {
     private static let receipt = "trial.receipt"
     private static let allDebrid = "trial.alldebrid"
     private static let omdb = "trial.omdb"
+    private static let tmdb = "trial.tmdb"
 
     public init(store: SecretStoring, now: @escaping @Sendable () -> Date = { Date() }) {
         self.store = store
@@ -26,16 +27,19 @@ public final class TrialAccess: @unchecked Sendable {
     }
 
     @discardableResult
-    public func activate(allDebrid: String, omdb: String?) -> Bool {
+    public func activate(allDebrid: String, omdb: String?, tmdb: String? = nil) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard check() == .notStarted else { return false }
         let debrid = allDebrid.trimmingCharacters(in: .whitespacesAndNewlines)
         let rating = omdb?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let metadata = tmdb?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !debrid.isEmpty else { return false }
         store.set(debrid, for: Self.allDebrid)
         store.set(rating, for: Self.omdb)
+        store.set(metadata, for: Self.tmdb)
         guard store.string(for: Self.allDebrid) == debrid,
-              store.string(for: Self.omdb) == ((rating?.isEmpty ?? true) ? nil : rating) else {
+              store.string(for: Self.omdb) == ((rating?.isEmpty ?? true) ? nil : rating),
+              store.string(for: Self.tmdb) == ((metadata?.isEmpty ?? true) ? nil : metadata) else {
             clearCredentials()
             return false
         }
@@ -47,6 +51,17 @@ public final class TrialAccess: @unchecked Sendable {
 
     public func allDebridKey() -> String? { credential(Self.allDebrid) }
     public func omdbKey() -> String? { credential(Self.omdb) }
+    public func tmdbToken() -> String? { credential(Self.tmdb) }
+
+    /// Older trials can add metadata without changing their start date or existing keys.
+    public func addTMDB(_ value: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard case .active = check(), store.string(for: Self.tmdb) == nil,
+              !value.isEmpty else { return false }
+        store.set(value, for: Self.tmdb)
+        return store.string(for: Self.tmdb) == value
+    }
 
     private func credential(_ key: String) -> String? {
         lock.lock(); defer { lock.unlock() }
@@ -73,7 +88,7 @@ public final class TrialAccess: @unchecked Sendable {
     }
 
     private func clearCredentials() {
-        for key in [Self.allDebrid, Self.omdb] {
+        for key in [Self.allDebrid, Self.omdb, Self.tmdb] {
             if store.string(for: key) != nil { store.set(nil, for: key) }
         }
     }

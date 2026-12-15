@@ -15,9 +15,15 @@ final class AppModel {
         return TrialInviteClient(origin: origin)
     }()
     private(set) var trialStatus: TrialAccess.Status = .notStarted
+    private(set) var hasTrialTMDB = false
 
     func refreshTrial() {
-        trialStatus = trialAccess.status
+        let status = trialAccess.status
+        let hasMetadata = trialAccess.tmdbToken() != nil
+        guard trialStatus != status || hasTrialTMDB != hasMetadata else { return }
+        trialStatus = status
+        hasTrialTMDB = hasMetadata
+        accountsRevision += 1
     }
     #endif
 
@@ -203,10 +209,24 @@ final class AppModel {
 
     var tmdb: TMDBClient {
         let secrets = self.secrets
+        #if NEXTUP_MAC_TRIAL
+        if let personal = secrets.string(for: SecretKey.tmdbToken), !personal.isEmpty {
+            return TMDBClient { secrets.string(for: SecretKey.tmdbToken) }
+        }
+        let access = trialAccess
+        return TMDBClient(http: TrialNetwork.http) { access.tmdbToken() }
+        #else
         return TMDBClient { secrets.string(for: SecretKey.tmdbToken) }
+        #endif
     }
 
-    var hasTMDB: Bool { !(secrets.string(for: SecretKey.tmdbToken) ?? "").isEmpty }
+    var hasTMDB: Bool {
+        #if NEXTUP_MAC_TRIAL
+        // Observe activation and expiry even though the token itself lives only in the Keychain.
+        _ = hasTrialTMDB
+        #endif
+        return tmdb.isConfigured
+    }
 
     /// Builds pass a token through Info.plist (`NXTMDBToken`, from the TMDB_READ_ACCESS_TOKEN build setting).
     private func seedBuildTimeTMDBToken() {
