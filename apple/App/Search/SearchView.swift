@@ -4,6 +4,9 @@ import NextupKit
 struct SearchView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
+    #if os(macOS)
+    @State private var presentsSearch = false
+    #endif
     @State private var results: [MediaItem] = []
     @State private var people: [TMDBRef] = []
     @State private var isSearching = false
@@ -31,11 +34,12 @@ struct SearchView: View {
         .navigationTitle("Search")
         .rootTitle()
         .inlineTitle()
-        .toolbar { SettingsToolbarItem() }
         #if os(iOS)
+        .toolbar { SettingsToolbarItem() }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: scope.prompt)
         #else
-        .searchable(text: $query, placement: .toolbar, prompt: scope.prompt)
+        .searchable(text: $query, isPresented: $presentsSearch, placement: .toolbar, prompt: scope.prompt)
+        .task { presentsSearch = true }
         #endif
         .searchScopes($scope) {
             ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
@@ -49,25 +53,53 @@ struct SearchView: View {
         }
     }
 
+    private var waitingForDiscovery: Bool {
+        query.isEmpty && model.tmdb.isConfigured && !didLoadDiscovery
+    }
+
+    private var showsDiscovery: Bool {
+        query.isEmpty && !(trendingMovies.isEmpty && trendingSeries.isEmpty && movieGenres.isEmpty)
+    }
+
+    private var hasTitleMatches: Bool {
+        !results.isEmpty || !people.isEmpty || !matchingGenres.isEmpty
+    }
+
+    @ViewBuilder
     private var titleResults: some View {
+        #if os(macOS)
+        if !waitingForDiscovery && !showsDiscovery && !hasTitleMatches && (query.isEmpty || !isSearching) {
+            emptyTitleSearch.nextupCenteredEmptyState()
+        } else {
+            scrollableTitleResults
+        }
+        #else
+        scrollableTitleResults
+        #endif
+    }
+
+    private var emptyTitleSearch: some View {
+        ContentUnavailableView {
+            Label(query.isEmpty ? "Search" : "No results", systemImage: "magnifyingglass")
+        } description: {
+            Text(message ?? (query.isEmpty ? "Find movies, shows and people." : "Try another name."))
+        }
+    }
+
+    private var scrollableTitleResults: some View {
         ScrollView {
-            if query.isEmpty && model.tmdb.isConfigured && !didLoadDiscovery {
+            if waitingForDiscovery {
                 VStack(spacing: 28) {
                     LoadingCardRail(title: "What Should I Watch", width: Theme.railPosterWidth, showsTitle: false)
                     LoadingCardRail(title: "Trending Movies", width: Theme.railPosterWidth)
                 }
                 .padding(.vertical, 16)
-            } else if !query.isEmpty && isSearching && results.isEmpty && people.isEmpty && matchingGenres.isEmpty {
+            } else if !query.isEmpty && isSearching && !hasTitleMatches {
                 LoadingPosterGrid().padding()
-            } else if query.isEmpty && !(trendingMovies.isEmpty && trendingSeries.isEmpty && movieGenres.isEmpty) {
+            } else if showsDiscovery {
                 discover
-            } else if results.isEmpty && people.isEmpty && matchingGenres.isEmpty {
-                ContentUnavailableView {
-                    Label(query.isEmpty ? "Search" : "No results", systemImage: "magnifyingglass")
-                } description: {
-                    Text(message ?? (query.isEmpty ? "Find movies, shows and people." : "Try another name."))
-                }
-                .padding(.top, 80)
+            } else if !hasTitleMatches {
+                emptyTitleSearch.padding(.top, 80)
             } else {
                 if !matchingGenres.isEmpty { genreRow }
                 if !people.isEmpty { peopleRow(title: "People", people: people) }

@@ -11,17 +11,98 @@ struct SyncSettingsView: View {
     @State private var message: String?
 
     var body: some View {
-        Form {
+        Group {
+            #if os(macOS)
             if sync.isConnected {
-                connected
+                Form { connected }.formStyle(.grouped)
+                    .frame(maxWidth: 560)
+                    .frame(maxWidth: .infinity)
             } else {
-                signIn
+                macSignIn
             }
+            #else
+            Form {
+                if sync.isConnected { connected }
+                else { signIn }
+            }
+            .formStyle(.grouped)
+            #endif
         }
-        .formStyle(.grouped)
         .navigationTitle("Sync")
         .onAppear { draft = sync.account }
     }
+
+    #if os(macOS)
+    private var macSignIn: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 32, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityHidden(true)
+                Text("Sync your devices").font(.title2.bold())
+
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
+                    GridRow {
+                        Text("Server").gridColumnAlignment(.trailing)
+                        Picker("Server", selection: $draft.preset) {
+                            ForEach(WebDAVPreset.allCases) { Text($0.displayName).tag($0) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                    }
+                    if draft.preset == .custom {
+                        GridRow {
+                            Text("Address")
+                            TextField("Server address", text: $draft.customURL)
+                                .autocorrectionDisabled()
+                        }
+                    }
+                    GridRow {
+                        Text(draft.preset == .custom ? "Username" : "Email")
+                        TextField(draft.preset == .custom ? "Username" : "Email", text: $draft.username)
+                            .textContentType(.username)
+                            .autocorrectionDisabled()
+                    }
+                    GridRow {
+                        Text("Password")
+                        SecureField("Password", text: $password)
+                            .textContentType(.password)
+                    }
+                    GridRow {
+                        Text("Folder")
+                        TextField("Folder", text: $draft.folder).autocorrectionDisabled()
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 360)
+                .disabled(working)
+
+                if let message {
+                    Text(message)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                Button(working ? "Connecting…" : "Connect") { Task { await connect() } }
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(working || draft.username.isEmpty || password.isEmpty)
+
+                if draft.preset == .pCloudEU || draft.preset == .pCloudUS {
+                    Link("pCloud WebDAV help", destination: URL(string: "https://help.pcloud.com/article/connect-to-pcloud-using-webdav-and-rsync")!)
+                        .font(.callout)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 28)
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
+        }
+    }
+    #endif
 
     private var connected: some View {
         Group {

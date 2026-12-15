@@ -23,34 +23,48 @@ struct HomeView: View {
         let showHero = !heroes.isEmpty && model.preferences.showHero
         let waitingForHero = model.preferences.showHero && !didResolveSpotlight
             && (model.hasTMDB || !model.browsableCatalogs.isEmpty)
-        ScrollView {
-            HomeStack {
-                if showHero {
-                    HeroCarousel(items: heroes, info: heroInfo, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
-                                 open: openDetails, shown: prepareDetails)
-                        // The art runs on under the first row, which draws on top of it.
-                        .padding(.bottom, 16 - HeroPage.overlap)
-                        .transition(.opacity)
-                } else if waitingForHero {
-                    SpotlightLoading(height: HeroPage.height(forViewport: viewport.height))
-                        .padding(.bottom, 16 - HeroPage.overlap)
-                        .transition(.opacity)
-                }
-                ForEach(rows) { row in
-                    HomeRowView(row: row, refresh: refresh)
-                }
-                if !model.hasTMDB && model.browsableCatalogs.isEmpty {
-                    GetStartedCard()
+        let needsSetup = !model.hasTMDB && model.browsableCatalogs.isEmpty
+        #if os(macOS)
+        let centeredSetup = needsSetup && !showHero && !waitingForHero
+            && model.watchlist.isEmpty && model.favorites.isEmpty && model.progress.all().isEmpty
+            && !model.trakt.isSignedIn && !model.simkl.isSignedIn && !model.mdblist.isConfigured
+        #else
+        let centeredSetup = false
+        #endif
+        Group {
+            if centeredSetup {
+                GetStartedCard().nextupCenteredEmptyState()
+            } else {
+                ScrollView {
+                    HomeStack {
+                        if showHero {
+                            HeroCarousel(items: heroes, info: heroInfo, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
+                                         open: openDetails, shown: prepareDetails)
+                                // The art runs on under the first row, which draws on top of it.
+                                .padding(.bottom, 16 - HeroPage.overlap)
+                                .transition(.opacity)
+                        } else if waitingForHero {
+                            SpotlightLoading(height: HeroPage.height(forViewport: viewport.height))
+                                .padding(.bottom, 16 - HeroPage.overlap)
+                                .transition(.opacity)
+                        }
+                        ForEach(rows) { row in
+                            HomeRowView(row: row, refresh: refresh)
+                        }
+                        if needsSetup {
+                            GetStartedCard()
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, Theme.gutter)
+                                .padding(.top, showHero ? 0 : 24)
+                        }
+                        editButton
+                        .buttonStyle(.glass)
                         .frame(maxWidth: .infinity)
-                        .padding(.horizontal, Theme.gutter)
-                        .padding(.top, showHero ? 0 : 24)
+                    }
+                    .padding(.bottom, 40)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: waitingForHero)
                 }
-                editButton
-                .buttonStyle(.glass)
-                .frame(maxWidth: .infinity)
             }
-            .padding(.bottom, 40)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: waitingForHero)
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .ignoresSafeArea(edges: showHero || waitingForHero ? .top : [])
@@ -70,6 +84,9 @@ struct HomeView: View {
                     }
                 }
             }
+            #if os(macOS)
+            if centeredSetup { ToolbarItem(placement: .primaryAction) { editButton } }
+            #endif
             SettingsToolbarItem()
         }
         .refreshable {
@@ -538,10 +555,14 @@ private struct GetStartedCard: View {
         ContentUnavailableView {
             Label("Set up Nextup", systemImage: "sparkles")
         } description: {
+            #if os(macOS)
+            Text(error ?? "Connect TMDB or add a catalog to fill your Home and Discover.")
+            #else
             Text(error ?? "Add a TMDB token for Home rows and search, install addons for catalogs and streams, and connect a debrid service to play.")
+            #endif
         } actions: {
             #if os(macOS)
-            OpenSettingsButton { Text("Open Settings") }
+            OpenSettingsButton { Text("Open Settings") }.buttonStyle(.glassProminent)
             #else
             SettingsButton()
             #endif

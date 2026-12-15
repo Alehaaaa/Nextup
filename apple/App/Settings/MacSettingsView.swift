@@ -25,20 +25,22 @@ struct MacSettingsView: View {
                 }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
-            .toolbar(removing: .sidebarToggle)
+            .navigationSplitViewColumnWidth(min: 175, ideal: 200, max: 240)
         } detail: {
             NavigationStack {
                 (pane ?? .connections).page
                     // The same title bar on every page: the pane's own title in the toolbar row, as
                     // pages pushed inside it show theirs beside the back button.
-                    .toolbarTitleDisplayMode(.inlineLarge)
+                    .toolbarTitleDisplayMode(.inline)
+                    .frame(maxWidth: 600)
+                    .frame(maxWidth: .infinity)
             }
             // Every page, and every page pushed inside one, is a grouped form like System Settings.
             .formStyle(.grouped)
             .id(pane)
         }
-        .frame(minWidth: 780, idealWidth: 860, minHeight: 560, idealHeight: 640)
+        .navigationSplitViewStyle(.balanced)
+        .frame(minWidth: 740, idealWidth: 840, minHeight: 520, idealHeight: 640)
     }
 
     private func row(_ pane: SettingsPane) -> some View {

@@ -18,6 +18,9 @@ struct BrowseView: View {
     @State private var isLoading = false
     @State private var loadError: String?
     @State private var generation = 0
+    #if os(macOS)
+    @State private var viewportHeight: CGFloat = 0
+    #endif
 
     // Filters
     @State private var kindFilter: KindFilter = .all
@@ -64,10 +67,13 @@ struct BrowseView: View {
                     } else if isLoading || (page == 0 && hasMore && loadError == nil) {
                         LoadingPosterGrid()
                     } else {
-                        ContentUnavailableView("Nothing Here", systemImage: "square.grid.2x2",
-                                               description: Text(loadError ?? emptyMessage))
+                        browseEmptyState
+                            #if os(macOS)
+                            .frame(minHeight: collection?.overview.isEmpty == false ? 0 : max(0, viewportHeight - 44))
+                            #else
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
+                            #endif
                     }
                 }
                 LazyVGrid(columns: Theme.posterGrid, alignment: .leading, spacing: 22) {
@@ -87,6 +93,9 @@ struct BrowseView: View {
             .padding(.horizontal, Theme.gutter)
             .padding(.vertical)
         }
+        #if os(macOS)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { viewportHeight = $0 }
+        #endif
         .navigationTitle(title ?? person?.ref.name ?? source.title(in: model))
         .navigationSubtitle(filterSummary)
         .inlineTitle()
@@ -98,6 +107,12 @@ struct BrowseView: View {
         .task(id: ReloadKey(discover: discover, addonGenre: addonGenre, accounts: model.accountsRevision)) { await reload() }
         .task(id: discover?.kind) { await loadGenres() }
         .refreshable { await reload() }
+    }
+
+    private var browseEmptyState: some View {
+        ContentUnavailableView("Nothing Here", systemImage: "square.grid.2x2",
+                               description: Text(loadError ?? emptyMessage))
+            .nextupCenteredEmptyState()
     }
 
     private struct ReloadKey: Hashable {

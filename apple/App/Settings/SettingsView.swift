@@ -105,6 +105,13 @@ struct CacheSection: View {
     @State private var size: Int64?
     @State private var clearing = false
 
+    #if os(macOS)
+    @Environment(SyncController.self) private var sync
+    @State private var confirmingReset = false
+    @State private var restarting = false
+    @State private var restartError = false
+    #endif
+
     var body: some View {
         Section {
             LabeledContent("Saved Answers and Artwork", value: size.map { Format.bytes($0) ?? "None" } ?? "…")
@@ -117,6 +124,29 @@ struct CacheSection: View {
                 }
             }
             .disabled(clearing)
+            #if os(macOS)
+            Button("Reset Nextup…", role: .destructive) { confirmingReset = true }
+                .disabled(clearing || sync.isSyncing || restarting)
+                .alert("Erase local data and restart Nextup?", isPresented: $confirmingReset) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Erase and Restart", role: .destructive) {
+                        guard !sync.isSyncing else { return }
+                        restarting = true
+                        model.downloads.stopForLocalReset()
+                        Task {
+                            do { try await MacLocalReset.relaunch() }
+                            catch { restartError = true }
+                        }
+                    }
+                } message: {
+                    Text("This removes saved connections, settings, watch history, cache and downloads stored in Nextup on this Mac. Remote accounts and the trial’s end date are unchanged.")
+                }
+                .alert("Couldn’t Reopen Nextup", isPresented: $restartError) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("Quit and reopen Nextup to complete the reset.")
+                }
+            #endif
         } header: {
             Text("Storage")
         } footer: {

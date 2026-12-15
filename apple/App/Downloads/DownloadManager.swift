@@ -48,7 +48,11 @@ struct AutoDownloadRule: Codable, Hashable, Identifiable {
 @MainActor
 @Observable
 final class DownloadManager {
+    #if NEXTUP_MAC_TRIAL
+    static let sessionIdentifier = (Bundle.main.bundleIdentifier ?? "com.alehaaaa.nextup.native.trial") + ".downloads"
+    #else
     static let sessionIdentifier = "com.alehaaaa.nextup.downloads"
+    #endif
 
     private(set) var records: [DownloadRecord] = []
     @ObservationIgnored private let defaults: DefaultsStore
@@ -84,6 +88,17 @@ final class DownloadManager {
         reconcile()
         watchFolder()
     }
+
+    #if os(macOS)
+    func stopForLocalReset() {
+        folderChangeTask?.cancel()
+        folderWatcher?.cancel()
+        onFolderChange = nil
+        onStart = nil
+        delegate.manager = nil
+        session.invalidateAndCancel()
+    }
+    #endif
 
     // MARK: Folder sync
 

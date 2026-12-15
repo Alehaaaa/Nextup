@@ -34,13 +34,15 @@ struct WelcomeView: View {
                     .padding(.top, 24)
 
                     #if NEXTUP_MAC_TRIAL
-                    Picker("Welcome", selection: $welcomeTab) {
-                        Label("Trial", systemImage: "ticket").tag(WelcomeTab.trial)
-                        Label("Setup", systemImage: "slider.horizontal.3").tag(WelcomeTab.setup)
+                    GlassEffectContainer(spacing: 10) {
+                        HStack(spacing: 10) {
+                            welcomeTabButton(.trial, title: "Trial", icon: "ticket")
+                            welcomeTabButton(.setup, title: "Setup", icon: "slider.horizontal.3")
+                        }
+                        .controlSize(.large)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Welcome options")
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 340)
 
                     switch welcomeTab {
                     case .trial: trialPanel
@@ -50,15 +52,12 @@ struct WelcomeView: View {
                     setupOptions
                     #endif
 
-                    Button {
-                        dismiss()
-                    } label: {
-                        Text("Start Watching").frame(maxWidth: 280)
+                    #if NEXTUP_MAC_TRIAL
+                    if welcomeTab == .setup || trialIsActive {
+                        startButton
                     }
-                    .buttonStyle(.glassProminent)
-                    .controlSize(.large)
-                    #if !NEXTUP_MAC_TRIAL
-                    .keyboardShortcut(.defaultAction)
+                    #else
+                    startButton.keyboardShortcut(.defaultAction)
                     #endif
                 }
                 .frame(maxWidth: .infinity)
@@ -76,22 +75,52 @@ struct WelcomeView: View {
         #endif
     }
 
+    private var startButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Text("Start Watching").frame(maxWidth: 280)
+        }
+        .buttonStyle(.glassProminent)
+        .controlSize(.large)
+    }
+
     #if NEXTUP_MAC_TRIAL
+    @ViewBuilder
+    private func welcomeTabButton(_ tab: WelcomeTab, title: LocalizedStringKey, icon: String) -> some View {
+        let button = Button {
+            welcomeTab = tab
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.headline)
+                .frame(minWidth: 112)
+        }
+        .accessibilityAddTraits(welcomeTab == tab ? .isSelected : [])
+
+        if welcomeTab == tab {
+            button.buttonStyle(.glassProminent)
+        } else {
+            button.buttonStyle(.glass)
+        }
+    }
+
+    private var trialIsActive: Bool {
+        if case .active = model.trialStatus { return true }
+        return false
+    }
+
     private var trialPanel: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "ticket")
-                .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(Theme.accent)
-                .accessibilityHidden(true)
+        VStack(spacing: 14) {
             switch model.trialStatus {
             case .notStarted:
                 Text("30-day trial").font(.title2.bold())
                 if let client = model.trialInvite {
                     InviteSetupView(client: client, inline: true)
+                        .padding(.top, 4)
                 } else {
                     Text("Invite setup is unavailable.").foregroundStyle(.secondary)
                 }
-                Text("After the trial, connect your own provider in Setup.")
+                Text("After 30 days, connect your own provider.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             case .active(let end):
@@ -105,9 +134,8 @@ struct WelcomeView: View {
             }
         }
         .multilineTextAlignment(.center)
-        .padding(28)
-        .frame(maxWidth: 500)
-        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: Theme.corner))
+        .padding(.vertical, 16)
+        .frame(maxWidth: 460)
         .task { model.refreshTrial() }
     }
     #endif
@@ -122,17 +150,17 @@ struct WelcomeView: View {
             step(symbol: "bolt.fill", title: "Connect a debrid service",
                  detail: "Turns torrent sources into streams you can play and download.",
                  done: !model.configuredDebrid.isEmpty) {
-                ConnectionsSettingsView()
+                ConnectionsSettingsView(scope: .debrid)
             }
             step(symbol: "puzzlepiece.extension.fill", title: "Install addons",
                  detail: "Add catalogs to Home and more sources for every title.",
                  done: !model.addons.isEmpty) {
-                Form { AddonsSection() }.formStyle(.grouped).navigationTitle("Addons")
+                Form { AddonsSection() }.nextupSettingsForm().navigationTitle("Addons")
             }
             step(symbol: "checkmark.circle.fill", title: "Track what you watch",
                  detail: "Trakt, Simkl or MDBList keep your history and watchlists in step.",
                  done: model.trakt.isSignedIn || model.simkl.isSignedIn || model.mdblist.isConfigured) {
-                ConnectionsSettingsView()
+                ConnectionsSettingsView(scope: .tracking)
             }
         }
         .frame(maxWidth: 520)

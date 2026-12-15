@@ -113,12 +113,16 @@ final class AppModel {
     /// A stream the system player could not open; Root shows a system alert offering other players.
     var playbackFailure: PlaybackFailure?
 
-    init(secrets: SecretStoring? = nil, defaults: DefaultsStore = DefaultsStore()) {
+    static func personalKeychain() -> KeychainSecretStore {
         #if NEXTUP_MAC_TRIAL
-        let secrets = secrets ?? KeychainSecretStore(service: Self.trialKeychainPrefix + ".personal.v1")
+        KeychainSecretStore(service: trialKeychainPrefix + ".personal.v1")
         #else
-        let secrets = secrets ?? KeychainSecretStore()
+        KeychainSecretStore()
         #endif
+    }
+
+    init(secrets: SecretStoring? = nil, defaults: DefaultsStore = DefaultsStore()) {
+        let secrets = secrets ?? Self.personalKeychain()
         self.secrets = secrets
         self.defaults = defaults
         self.progress = WatchProgressStore(store: defaults)

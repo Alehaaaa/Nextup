@@ -27,6 +27,9 @@ struct NextupApp: App {
     @State private var model: AppModel
     @State private var sync: SyncController
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
+    @State private var resetLaunchWarning = false
+    #endif
     #if os(iOS)
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #endif
@@ -35,6 +38,13 @@ struct NextupApp: App {
         // Keep the shared session's compressed artwork responses on disk; the artwork store
         // separately bounds decoded images and coalesces in-flight requests.
         URLCache.shared = URLCache(memoryCapacity: 96 << 20, diskCapacity: 768 << 20)
+        #if os(macOS)
+        do {
+            try MacLocalReset.applyIfPending()
+        } catch {
+            _resetLaunchWarning = State(initialValue: true)
+        }
+        #endif
         Log.start(header: Self.logHeader)
         #if os(iOS)
         CrashReports.shared.start()
@@ -87,6 +97,9 @@ struct NextupApp: App {
                     await model.topUpAllAutoDownloads()
                 }
                 .onChange(of: scenePhase) { _, phase in
+                    #if os(macOS)
+                    guard !UserDefaults.standard.bool(forKey: MacLocalReset.marker) else { return }
+                    #endif
                     if phase != .inactive { Task { await sync.syncNow() } }
                     if phase == .active { Task { await model.refreshWatchedHistory() } }
                     if phase == .active {
@@ -109,6 +122,13 @@ struct NextupApp: App {
                         model.downloads.backgroundCompletion = pending
                         AppDelegate.pendingBackgroundCompletion = nil
                     }
+                }
+                #endif
+                #if os(macOS)
+                .alert("Reset Incomplete", isPresented: $resetLaunchWarning) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("Nextup couldn’t remove all local data. Quit and reopen Nextup to retry.")
                 }
                 #endif
                 .preferredColorScheme(.dark)
