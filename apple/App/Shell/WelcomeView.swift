@@ -52,6 +52,7 @@ struct WelcomeView: View {
     /// control in its content, avoiding a second tab bar and framed tab container.
     private var compactTrialWelcome: some View {
         GeometryReader { available in
+            let showsFooter = welcomeTab == .setup || !trialIsActive
             ScrollView {
                 VStack(spacing: 18) {
                     VStack(spacing: 8) {
@@ -75,11 +76,11 @@ struct WelcomeView: View {
                 .padding(.horizontal, 22)
                 .padding(.vertical, 22)
                 .frame(maxWidth: .infinity)
-                .frame(minHeight: welcomeTab == .setup ? 0 : max(0, available.size.height - 54))
+                .frame(minHeight: welcomeTab == .setup ? 0 : max(0, available.size.height - (showsFooter ? 54 : 0)))
             }
             .scrollBounceBehavior(.basedOnSize)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                welcomeFooter
+                if showsFooter { welcomeFooter }
             }
         }
     }
@@ -88,7 +89,7 @@ struct WelcomeView: View {
         VStack(spacing: 0) {
             if welcomeTab == .setup { Divider().opacity(0.55) }
             Group {
-                if welcomeTab == .setup || trialIsActive {
+                if welcomeTab == .setup {
                     startButton.keyboardShortcut(.defaultAction)
                 } else {
                     Button("Skip for Now", role: .cancel) { dismiss() }
@@ -181,10 +182,14 @@ struct WelcomeView: View {
                     Text("Invite setup is unavailable.").foregroundStyle(.secondary)
                 }
             case .active(let end):
-                Label("Trial active", systemImage: "checkmark.circle.fill")
-                    .font(.title2.bold())
-                Text("Ends \(end.formatted(date: .abbreviated, time: .omitted))")
-                    .foregroundStyle(.secondary)
+                VStack(spacing: 7) {
+                    Label("Trial active", systemImage: "checkmark.circle.fill")
+                        .font(.title2.bold())
+                    Text("Ends \(end.formatted(date: .abbreviated, time: .omitted))")
+                        .foregroundStyle(.secondary)
+                }
+                startButton.keyboardShortcut(.defaultAction)
+                    .padding(.top, 2)
             case .locked:
                 TrialKeychainUnlockView()
             case .expired:
