@@ -1,5 +1,5 @@
 const MAX_BODY = 1024;
-const INVITE = /^[A-Z]{24,64}(?![\s\S])/;
+const INVITE = /^[A-Z]{5,64}(?![\s\S])/;
 const PROVIDER = /^[A-Za-z0-9_-]+(?![\s\S])/;
 const encoder = new TextEncoder();
 

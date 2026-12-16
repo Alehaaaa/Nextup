@@ -38,14 +38,14 @@ enum InviteSmoke {
         let locked = TrialAccess(store: LockedStore(), now: { clock.now })
         precondition(locked.status == .locked && !locked.resetAccess())
         do {
-            try await client.redeem("PANOTTESTFIXTUREONLYINVITE", into: locked)
+            try await client.redeem("PILOT", into: locked)
             fatalError("Unavailable Keychain treated as a fresh trial")
         } catch TrialInviteClient.Failure.keychain {}
         precondition(locked.unlockCredentials())
         precondition(locked.status == .needsInvite(until: clock.now.addingTimeInterval(TrialAccess.duration)))
 
-        let invite = "PANOTTESTFIXTUREONLYINVITE"
-        for rejected in ["Panot", "PANOT", "PANOTTESTFIXTUREONLYWRONG"] {
+        let invite = "PILOT"
+        for rejected in ["Pilot", "PILO", "PANOT", "PANOTTESTFIXTUREONLYWRONG"] {
             do {
                 try await client.redeem(rejected, into: access)
                 fatalError("Invalid invite accepted")

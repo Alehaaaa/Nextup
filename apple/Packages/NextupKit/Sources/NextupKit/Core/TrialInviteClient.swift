@@ -53,7 +53,7 @@ public final class TrialInviteClient: Sendable {
         let value = code.trimmingCharacters(in: .whitespacesAndNewlines)
         let activation = access.status
         guard activation != .locked else { throw Failure.keychain }
-        guard activation != .expired, access.tmdbToken() == nil, (24...64).contains(value.utf8.count),
+        guard activation != .expired, access.tmdbToken() == nil, (5...64).contains(value.utf8.count),
               value.utf8.allSatisfy({ (65...90).contains($0) }) else { throw Failure.invalidInvite }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
