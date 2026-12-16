@@ -482,49 +482,57 @@ private func personCreditCaption(_ item: MediaItem, role: String?) -> String {
 /// Known For cards then fill in without replacing it with a loading overlay.
 private struct PersonHeader: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isCompactWidth) private var isCompact
     let ref: TMDBRef
     let detail: PersonDetail?
     let isLoading: Bool
-    @ScaledMetric(relativeTo: .title) private var headerTopInset = 16.0
 
+    private var birthplace: String? {
+        guard let place = detail?.placeOfBirth?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !place.isEmpty else { return nil }
+        return place
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            #if os(macOS)
-            let portraitWidth: CGFloat = 120
-            #else
-            let portraitWidth: CGFloat = 100
-            #endif
-            let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
-            layout {
-                PersonPortrait(ref: detail?.ref ?? ref, fallbackURL: ref.imageURL, width: portraitWidth)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(detail?.ref.name ?? ref.name)
-                        .font(.title.weight(.bold))
-                        .accessibilityAddTraits(.isHeader)
-                    profileFacts
-                    followButton
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(spacing: 12) {
+                    PersonPortrait(ref: detail?.ref ?? ref, fallbackURL: ref.imageURL,
+                                   width: isCompact ? 184 : 203, thumbnailAspect: 0.74)
+                        .shadow(color: .black.opacity(0.20), radius: 11, x: 0, y: 5)
+                    VStack(spacing: 3) {
+                        Text(detail?.ref.name ?? ref.name)
+                            .font(.title2.weight(.semibold))
+                            .multilineTextAlignment(.center)
+                            .accessibilityAddTraits(.isHeader)
+                        if let department = detail?.knownFor, !department.isEmpty {
+                            Text(department).font(.subheadline).foregroundStyle(.secondary)
+                        } else if isLoading {
+                            LoadingText(sample: "Department", font: .subheadline, centered: true)
+                        }
+                    }
+                    referenceBar.padding(.top, 2)
+                    profileFacts.padding(.top, 4)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, dynamicTypeSize.isAccessibilitySize ? 0 : headerTopInset)
-            }
+                .frame(maxWidth: 440)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 10)
 
-            if let biography = detail?.biography.trimmingCharacters(in: .whitespacesAndNewlines),
-               !biography.isEmpty {
-                PersonBiography(text: biography)
-                    .id(ref.id)
-            } else if isLoading {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("About").font(.title3.weight(.bold))
-                    LoadingText(sample: LoadingText.paragraph, font: .subheadline, lines: 4)
-                    LoadingText(sample: "Read More", font: .subheadline.weight(.semibold))
-                        .frame(minHeight: 44, alignment: .leading)
+                if let biography = detail?.biography.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !biography.isEmpty {
+                    PersonBiography(text: biography, birthplace: birthplace)
+                        .id(ref.id)
+                } else if isLoading {
+                    VStack(alignment: .leading, spacing: 8) {
+                        LoadingText(sample: LoadingText.paragraph, font: .subheadline, lines: 4)
+                        LoadingText(sample: "Read More", font: .subheadline.weight(.semibold))
+                            .frame(minHeight: 44, alignment: .leading)
+                    }
+                    .frame(maxWidth: 820, alignment: .leading)
+                    .accessibilityHidden(true)
+                } else if let birthplace {
+                    fact(birthplace, symbol: "mappin")
                 }
-                .frame(maxWidth: 820, alignment: .leading)
-                .accessibilityHidden(true)
             }
 
             if let credits = detail?.knownForCredits, !credits.isEmpty {
@@ -545,33 +553,134 @@ private struct PersonHeader: View {
     }
 
     @ViewBuilder private var profileFacts: some View {
-        if let department = detail?.knownFor, !department.isEmpty {
-            Text(department).font(.subheadline.weight(.semibold))
-        } else if isLoading {
-            LoadingText(sample: "Department", font: .subheadline.weight(.semibold))
-        }
-        if let detail {
-            if let birthday = detail.birthday {
-                fact(String(localized: "Born \(birthday.formatted(date: .long, time: .omitted))"), symbol: "calendar")
-            }
-            if let place = detail.placeOfBirth, !place.isEmpty {
-                fact(place, symbol: "mappin")
-            }
-            if let deathday = detail.deathday {
-                HStack(spacing: 6) {
-                    TombstoneMark().stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
-                        .frame(width: 12, height: 13)
-                        .accessibilityHidden(true)
-                    Text("Died \(deathday.formatted(date: .long, time: .omitted))")
+        VStack(spacing: 8) {
+            if let detail {
+                let age = PersonLifeDates.age(born: detail.birthday, died: detail.deathday)
+                let hasTwo = detail.birthday != nil && (detail.deathday != nil || age != nil)
+                if typeSize.isAccessibilitySize {
+                    VStack(spacing: 8) { lifeFacts(detail, columnWidth: nil, hasTwo: false) }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 12) {
+                            let width: CGFloat = detail.deathday != nil ? 148 : (isCompact ? 116 : 138)
+                            lifeFacts(detail, columnWidth: width, hasTwo: hasTwo)
+                        }
+                        VStack(spacing: 8) { lifeFacts(detail, columnWidth: nil, hasTwo: false) }
+                    }
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            } else if isLoading {
+                let placeholders = Group {
+                    LoadingText(sample: "Birthday date", font: .subheadline, lines: 2, centered: true)
+                    LoadingText(sample: "Age or date", font: .subheadline, lines: 2, centered: true)
+                }
+                if typeSize.isAccessibilitySize { VStack(spacing: 8) { placeholders } }
+                else { HStack(spacing: 24) { placeholders } }
             }
-        } else if isLoading {
-            fact("Born January 12, 1980", symbol: "calendar")
-                .redacted(reason: .placeholder).accessibilityHidden(true)
-            fact("Place of birth", symbol: "mappin")
-                .redacted(reason: .placeholder).accessibilityHidden(true)
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+        .frame(maxWidth: 350)
+        .background(alignment: .top) {
+            Divider().padding(.horizontal, 8).accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private func lifeFacts(_ detail: PersonDetail, columnWidth: CGFloat?, hasTwo: Bool) -> some View {
+        let age = PersonLifeDates.age(born: detail.birthday, died: detail.deathday)
+        if let birthday = detail.birthday {
+            lifeFact("Birthday") { Text(dateLabel(birthday)) }
+                .frame(minWidth: columnWidth, maxWidth: columnWidth == nil ? nil : .infinity)
+            if hasTwo { Divider().frame(height: 34).accessibilityHidden(true) }
+        }
+        if let deathday = detail.deathday {
+            lifeFact("Date of death") {
+                HStack(spacing: 5) {
+                    TombstoneMark().stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+                        .frame(width: 11, height: 12)
+                        .accessibilityHidden(true)
+                    Group {
+                        if let age { Text("\(dateLabel(deathday)) (\(age))") }
+                        else { Text(dateLabel(deathday)) }
+                    }
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.85)
+                }
+            }
+            .frame(minWidth: columnWidth, maxWidth: columnWidth == nil ? nil : .infinity)
+        } else if let age {
+            lifeFact("Age") { Text(age.formatted()) }.frame(minWidth: columnWidth, maxWidth: columnWidth == nil ? nil : .infinity)
+        }
+    }
+
+    private func lifeFact<Value: View>(_ label: LocalizedStringKey, @ViewBuilder value: () -> Value) -> some View {
+        VStack(spacing: 3) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            value().font(.subheadline.weight(.medium))
+        }
+        .multilineTextAlignment(.center)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func dateLabel(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted,
+            calendar: PersonLifeDates.calendar, timeZone: PersonLifeDates.calendar.timeZone))
+    }
+
+    private var referenceBar: some View {
+        let references = detail?.references ?? PersonReference.make(tmdbID: ref.id)
+        let limit = typeSize.isAccessibilitySize ? 1 : 3
+        return HStack(spacing: 9) {
+            ForEach(references.prefix(limit)) { reference in
+                Link(destination: reference.url) {
+                    Group {
+                        if reference.kind == .imdb {
+                            Text(verbatim: "IMDb").font(.caption.weight(.heavy))
+                        } else {
+                            Image(systemName: referenceSymbol(reference.kind))
+                                .font(.body.weight(.medium))
+                        }
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(referenceName(reference.kind))
+            }
+            if references.count > limit {
+                Menu {
+                    ForEach(references.dropFirst(limit)) { reference in
+                        Link(destination: reference.url) { referenceName(reference.kind) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.body.weight(.medium))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("More links")
+                #if os(macOS)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                #endif
+            }
+            followButton
+        }
+        .foregroundStyle(.primary)
+        .tint(.primary)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .background(.thinMaterial, in: Capsule())
+    }
+
+    private func referenceName(_ kind: PersonReference.Kind) -> Text {
+        kind == .website ? Text("Official Website") : Text(verbatim: kind.rawValue)
+    }
+
+    private func referenceSymbol(_ kind: PersonReference.Kind) -> String {
+        switch kind {
+        case .website: "globe"
+        case .instagram: "camera"
+        case .wikidata: "book.closed"
+        case .x: "bubble"
+        case .facebook: "person.2"
+        case .imdb, .tmdb: "film"
         }
     }
 
@@ -585,9 +694,12 @@ private struct PersonHeader: View {
                 person.role = actor && (!director || detail?.knownFor == "Acting") ? "actor" : nil
                 model.toggleDirectorFollow(person)
             } label: {
-                Label(following ? "Following" : "Follow", systemImage: following ? "checkmark" : "plus")
+                Image(systemName: following ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus")
+                    .font(.body.weight(.medium))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.bordered)
+            .help(following ? "Following" : "Follow")
             .accessibilityLabel(following ? Text("Unfollow \(ref.name)") : Text("Follow \(ref.name)"))
         }
     }
@@ -626,12 +738,10 @@ private struct PersonBiography: View {
     @State private var fullHeight: CGFloat = 0
     @State private var collapsedHeight: CGFloat = 0
     let text: String
+    let birthplace: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("About")
-                .font(.title3.weight(.bold))
-                .accessibilityAddTraits(.isHeader)
             biography
                 .stableCollapsedLines(4, expanded: expanded)
                 .fixedSize(horizontal: false, vertical: true)
@@ -647,7 +757,13 @@ private struct PersonBiography: View {
                         .hidden()
                         .accessibilityHidden(true)
                 }
-            if expanded || fullHeight > collapsedHeight + 1 {
+            if expanded, let birthplace {
+                Label(birthplace, systemImage: "mappin")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Birthplace: \(birthplace)")
+            }
+            if expanded || birthplace != nil || fullHeight > collapsedHeight + 1 {
                 Button {
                     if reduceMotion { expanded.toggle() }
                     else { withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() } }
