@@ -142,6 +142,7 @@ struct HeroImage<Placeholder: View>: View {
     var contentMode: ContentMode = .fill
     var showsCachedPreview = false
     var previewURL: URL? = nil
+    var keepsFallbackSharp = false
     var frozen: HeroImageSnapshot? = nil
     @ViewBuilder var placeholder: (Bool) -> Placeholder
     private struct Frame {
@@ -271,7 +272,7 @@ struct HeroImage<Placeholder: View>: View {
         if let image = sameArtworkPreview(for: target) { return Preview(image: image) }
         guard showsCachedPreview, failedURL != target,
               let fallback = HeroImageStore.shared.image(previewURL) else { return nil }
-        return Preview(image: fallback, isFallback: true)
+        return Preview(image: fallback, isFallback: !keepsFallbackSharp)
     }
 
     private func picture(_ image: CGImage) -> some View {

@@ -5,6 +5,7 @@ struct ArtworkImage: View {
     let url: URL?
     var contentMode: ContentMode = .fill
     var fallbackURL: URL? = nil
+    var keepsFallbackSharp = false
 
     var body: some View {
         // The image is an overlay on a shape that takes exactly the offered size. A filled image
@@ -13,7 +14,7 @@ struct ArtworkImage: View {
         Rectangle()
             .fill(.clear)
             .overlay {
-                HeroImage(url: url, contentMode: contentMode, showsCachedPreview: true, previewURL: fallbackURL) { failed in
+                HeroImage(url: url, contentMode: contentMode, showsCachedPreview: true, previewURL: fallbackURL, keepsFallbackSharp: keepsFallbackSharp) { failed in
                     if failed, let fallbackURL, fallbackURL != url {
                         HeroImage(url: fallbackURL, contentMode: contentMode, showsCachedPreview: true) { _ in
                             ArtworkPlaceholder()

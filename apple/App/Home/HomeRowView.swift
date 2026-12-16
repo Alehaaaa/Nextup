@@ -32,11 +32,12 @@ struct HomeRowView: View {
 
     /// This device's progress and Trakt's (paused anywhere, or the next episode of a show watched
     /// elsewhere) by date, one card per title: whichever saw the title last wins.
-    private var mergedContinueWatching: [MergedResume] {
-        var merged: [(card: MergedResume, date: Date)] = model.continueCards().map { card in
+    private func mergedContinueWatching(kind: MediaKind?) -> [MergedResume] {
+        var merged: [(card: MergedResume, date: Date)] = model.continueCards().filter { kind == nil || $0.item.kind == kind }.map { card in
             (MergedResume(item: card.item, progress: card.progress, caption: card.caption, localItem: card.item,
                           episodeArtwork: card.episodeArtwork, episodeRoute: card.episodeRoute), card.date)
         }
+        guard kind == nil, !paused.isEmpty else { return merged.map(\.card) }
         let hidden = model.hiddenResumeTitles()
         for entry in paused where !hidden.contains(where: { $0.isSameTitle(as: entry.item) }) {
             let date = entry.date ?? .distantPast
@@ -44,7 +45,8 @@ struct HomeRowView: View {
                 guard date > merged[index].date else { continue }
                 // Keep the Remove action, but use the winning entry’s episode and fill missing show art.
                 merged[index].card.item = merged[index].card.item.filled(from: entry.item)
-                merged[index].card.episodeArtwork = entry.episodeArtwork
+                merged[index].card.episodeArtwork = entry.episodeArtwork?.retainingStill(
+                    from: merged[index].card.episodeArtwork)
                 merged[index].card.episodeRoute = entry.resumeRoute
                 merged[index].card.progress = entry.progress
                 merged[index].card.caption = entry.caption
@@ -65,24 +67,13 @@ struct HomeRowView: View {
                 loadingRail
             }
             switch row.kind {
-            case .continueWatching(.none) where !paused.isEmpty:
-                let merged = mergedContinueWatching
-                if !merged.isEmpty {
-                    rail(merged) { entry in
-                        resumeLink(entry.item, route: entry.episodeRoute, progress: entry.progress, caption: entry.caption,
-                                 episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
-                        .buttonStyle(.plain)
-                        .titleContextMenu(for: entry.item) {
-                            TitleContextMenu(item: entry.item) { model.hideResume(entry.item) }
-                        }
-                    }
-                }
             case .continueWatching(let kind):
-                let entries = model.continueCards().filter { kind == nil || $0.item.kind == kind }
+                // Use the same rail and card type before and after Trakt answers.
+                let entries = mergedContinueWatching(kind: kind)
                 if !entries.isEmpty {
                     rail(entries) { entry in
                         resumeLink(entry.item, route: entry.episodeRoute, progress: entry.progress, caption: entry.caption,
-                                 episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
+                                   episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
                         .buttonStyle(.plain)
                         .titleContextMenu(for: entry.item) { TitleContextMenu(item: entry.item) { model.hideResume(entry.item) } }
                     }
@@ -338,7 +329,8 @@ struct HomeRowView: View {
         switch row.kind {
         case .continueWatching(.none) where model.trakt.isSignedIn:
             // The single row also shows what was paused on other Trakt apps, and Trakt's Up Next.
-            state.paused = (try? await model.traktContinueWatching()) ?? []
+            do { state.paused = try await model.traktContinueWatching() }
+            catch { failed = true; Log.error("Trakt Continue Watching: \(Log.describe(error))", "home") }
         case .continueWatching, .watchlist, .favorites, .collection:
             break
         case .traktPaused:

@@ -99,6 +99,7 @@ final class AppModel {
     private(set) var accountsRevision = 0
 
     /// What each Home row last loaded, so rows keep their titles while they reload.
+    @ObservationIgnored var episodeStillCache = EpisodeStillCache()
     @ObservationIgnored var homeRowCache: [String: HomeRowState] = [:]
     @ObservationIgnored lazy var publicHomeRowSnapshots =
         defaults.load([String: PublicHomeRowSnapshot].self, key: PublicHomeRowSnapshot.storageKey) ?? [:]
