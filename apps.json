@@ -3,7 +3,7 @@
   "identifier": "io.github.alehaaaa.nextup.native.commits",
   "subtitle": "The native SwiftUI Nextup for iPhone and iPad, built from every commit.",
   "description": "Nextup is an independent, unofficial fork of Debrify with a Reels feed, Continue Watching synced across Trakt, Simkl and MDBList, offline-first downloads and a reworked glass interface.\n\nEvery commit to swift in Alehaaaa/nextup is built automatically and published here with a changelog of what changed since the previous build, so updates show up right in SideStore or AltStore. The source keeps the last few builds, so you can always roll back.\n\nNot affiliated with or endorsed by the official Debrify project.",
-  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/2c1584a93a1a47aa0e351366412226d08b64dc6f/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/8b4bbf3a241707b392b68145dc1b83a3133e3e56/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
   "website": "https://github.com/Alehaaaa/nextup",
   "tintColor": "#7C4DFF",
   "featuredApps": [
@@ -16,11 +16,20 @@
       "developerName": "Alehaaaa",
       "subtitle": "Native beta of Nextup for iPhone and iPad.",
       "localizedDescription": "A native SwiftUI rebuild of Nextup, shared with the Mac app. It is in early development and does not yet have every feature of the main app.\n\n• TMDB home rows, search and title pages\n• Stremio addons for catalogs and streams\n• Real-Debrid and TorBox playback\n• Trakt sign-in, scrobbling, paused items and watchlist\n• Continue Watching on this device\n\nNextup doesn't host or provide any content; you connect the services you already use.\n\nThese are untested builds of every commit, made by GitHub Actions. SideStore or AltStore re-signs them with your own certificate on install. Nextup is an independent fork of Debrify and isn't affiliated with the official project.",
-      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/2c1584a93a1a47aa0e351366412226d08b64dc6f/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/8b4bbf3a241707b392b68145dc1b83a3133e3e56/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
       "tintColor": "#7C4DFF",
       "category": "entertainment",
       "screenshots": {},
       "versions": [
+        {
+          "version": "0.1.134",
+          "buildVersion": "202612160028",
+          "date": "2026-12-16T00:36:10Z",
+          "localizedDescription": "What's new:\n• Restore watched badges and provision default iOS catalogs safely (8b4bbf3a)\n\nBuild 202612160028 from swift@8b4bbf3\nhttps://github.com/Alehaaaa/nextup/compare/2c1584a...8b4bbf3",
+          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-134-8b4bbf3/nextup-native-ios-134-8b4bbf3.ipa",
+          "size": 18815199,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "0.1.133",
           "buildVersion": "202612141935",
@@ -100,33 +109,6 @@
           "localizedDescription": "What's new:\n• Center the Home spotlight on iPhone to match the title page (729a7070)\n\nBuild 202612140929 from swift@729a707\nhttps://github.com/Alehaaaa/nextup/compare/22f140c...729a707",
           "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-124-729a707/nextup-native-ios-124-729a707.ipa",
           "size": 18346116,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.123",
-          "buildVersion": "202612140852",
-          "date": "2026-12-14T08:59:21Z",
-          "localizedDescription": "What's new:\n• Center the title page's hero details on iPhone (22f140c8)\n\nBuild 202612140852 from swift@22f140c\nhttps://github.com/Alehaaaa/nextup/compare/74c8744...22f140c",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-123-22f140c/nextup-native-ios-123-22f140c.ipa",
-          "size": 18343776,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.122",
-          "buildVersion": "202612132248",
-          "date": "2026-12-13T22:54:56Z",
-          "localizedDescription": "What's new:\n• Add player timeline menus and configure native fullscreen presentation (74c87443)\n• Hide the system menu bar during fullscreen playback (3063c241)\n\nBuild 202612132248 from swift@74c8744\nhttps://github.com/Alehaaaa/nextup/compare/c27deb6...74c8744",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-122-74c8744/nextup-native-ios-122-74c8744.ipa",
-          "size": 18340472,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.121",
-          "buildVersion": "202612132245",
-          "date": "2026-12-13T22:56:07Z",
-          "localizedDescription": "What's new:\n• Hide the system menu bar during fullscreen playback\n\nBuild 202612132245 from swift@3063c24\nhttps://github.com/Alehaaaa/nextup/commit/3063c241978d0a2accb297322eba73f9e68f4336",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-121-3063c24/nextup-native-ios-121-3063c24.ipa",
-          "size": 18317770,
           "minOSVersion": "26.0"
         }
       ],
