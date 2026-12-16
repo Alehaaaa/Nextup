@@ -298,7 +298,7 @@ struct PlayerGlyph: View {
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: glyph, weight: .semibold))
-            .contentTransition(.symbolEffect(.replace))
+            .quickIconSwap()
             .frame(width: size, height: size)
             .contentShape(.circle)
     }

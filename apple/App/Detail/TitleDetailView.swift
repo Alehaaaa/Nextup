@@ -12,6 +12,7 @@ struct TitleDetailView: View {
     @State var detail: MediaDetail?
     @State var addonEpisodes: [Episode] = []
     @State var season: Int = 1
+    @State var didResolveInitialSeason = false
     let focusedEpisode: Episode?
     let prefersFocusedPlayback: Bool
     @State private var didFocusEpisodeRail = false
@@ -73,6 +74,7 @@ struct TitleDetailView: View {
         self.prefersFocusedPlayback = prefersFocusedPlayback
         if let focusedEpisode {
             _season = State(initialValue: focusedEpisode.season)
+            _didResolveInitialSeason = State(initialValue: true)
             _episodeScroll = State(initialValue: focusedEpisode.id)
         }
         _arrivedWith = State(initialValue: matchedArtwork)
@@ -123,7 +125,13 @@ struct TitleDetailView: View {
                     }
                     if item.kind == .series {
                         downloadedSection
-                        episodesSection.id(FocusAnchor.episodeRail)
+                        if didResolveInitialSeason {
+                            episodesSection.id(FocusAnchor.episodeRail)
+                        } else {
+                            LoadingCardRail(width: isCompact ? 260 : 300, aspect: Theme.wideAspect,
+                                            descriptionLines: 4, spacing: 20)
+                                .accessibilityHidden(true)
+                        }
                     }
                     if let detail, !(detail.cast.isEmpty && detail.creatorRefs.isEmpty) { CastRail(detail: detail, kind: item.kind) }
                     if let collection, collection.parts.count > 1 {
@@ -289,8 +297,17 @@ struct TitleDetailView: View {
 
     /// The episode Play starts: this device's Continue Watching, or the one after the furthest
     /// episode in the watched history (Trakt included), whichever is further along.
+    var seriesPlayback: SeriesPlaybackSelection {
+        if let seasons = detail?.seasons, !seasons.isEmpty {
+            return model.seriesPlayback(of: item, seasons: seasons)
+        }
+        let catalog = Dictionary(grouping: addonEpisodes.filter { $0.season > 0 }, by: \.season)
+            .map { SeasonSummary(number: $0.key, name: "", episodeCount: $0.value.map(\.number).max() ?? 0) }
+        return model.seriesPlayback(of: item, seasons: catalog)
+    }
+
     var nextUp: (season: Int, episode: Int, resume: Bool)? {
-        model.nextUp(of: item, seasons: detail?.seasons ?? [])
+        item.kind == .series ? seriesPlayback.continuation : nil
     }
 
     /// Changes when the title's IMDb id or the rating settings change, to reload the chips.
@@ -351,6 +368,7 @@ struct TitleDetailView: View {
                        item.backdropURL.map({ TMDBArtworkRendition.canUpgrade(arrivedWith, to: $0) }) != true {
                         item.backdropURL = arrivedWith
                     }
+                    if !loaded.seasons.isEmpty { resolveInitialSeason() }
                     // Look the trailer up now, so Watch Trailer starts at once.
                     if let key = loaded.trailerYouTubeKey { YouTubePlayback.prefetch(key) }
                 }
@@ -364,10 +382,7 @@ struct TitleDetailView: View {
         }
         guard !Task.isCancelled, revision == model.accountsRevision else { return }
         headerLookupFinished = true
-        if item.kind == .series, focusedEpisode == nil, !didChooseSeason {
-            if let resume = nextUp?.season, seasonNumbers.contains(resume) { selectEpisodeSeason(resume) }
-            else if let first = seasonNumbers.first { selectEpisodeSeason(first) }
-        }
+        resolveInitialSeason()
         // Ask the addons now, so Play and the sources sheet open with their answers ready.
         model.prefetchStreams(for: primaryTarget)
         // A show that keeps its next episodes: queue any that became due.
@@ -393,5 +408,15 @@ struct TitleDetailView: View {
         providers = found
     }
 
+    private func resolveInitialSeason() {
+        guard item.kind == .series, !didResolveInitialSeason else { return }
+        if focusedEpisode == nil, !didChooseSeason {
+            let target = seriesPlayback.target.season
+            if seasonNumbers.contains(target) { selectEpisodeSeason(target) }
+            else if let first = seasonNumbers.first { selectEpisodeSeason(first) }
+        }
+        // Mount the episode rail only after the actual target and its season are set.
+        didResolveInitialSeason = true
+    }
 
 }

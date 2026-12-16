@@ -61,10 +61,18 @@ final class AppModel {
     let historyStore = WatchedHistoryStore()
     /// When Trakt's activity was last checked, so foregrounding the app often doesn't refetch.
     @ObservationIgnored var historyCheckedAt: Date?
-    /// Watched and unwatched marks on their way to Trakt, one after the other.
-    @ObservationIgnored var historyWrites: Task<Void, Never>?
+    let manualHistoryStore = ManualHistoryOutboxStore()
+    var manualHistoryPending: [ManualHistoryEdit] = []
+    var manualHistoryBlocked: Set<HistoryTracker> = []
+    var manualHistoryStorageFailed = false
+    @ObservationIgnored var manualHistoryLoadFailed = false
+    @ObservationIgnored var manualHistoryTimer: Task<Void, Never>?
+    @ObservationIgnored var manualHistorySending = false
+    @ObservationIgnored var manualHistoryRetry = 0
     @ObservationIgnored var historyRefresh: Task<Void, Never>?
-    @ObservationIgnored var verifiedTraktHistoryRevision: Int?
+    @ObservationIgnored var historyRefreshRevision: Int?
+    enum TraktHistoryStatus: Equatable { case notChecked, syncing, synced, failed, reconnect }
+    var traktHistoryStatus: TraktHistoryStatus = .notChecked
     /// Trakt's Up Next and hidden shows, worked out once per history change.
     /// What follows each finished episode in Continue Watching, by the finished one's key.
     var nextEpisodes: [String: NextEpisode] = [:]
@@ -169,9 +177,21 @@ final class AppModel {
         self.preferences = defaults.load(Preferences.self, key: Keys.preferences) ?? Preferences()
         self.preferredDebrid = defaults.defaults.string(forKey: Keys.preferredDebrid).flatMap(DebridService.init(rawValue:))
         downloads.allowsCellular = preferences.downloadOverCellular
+        do { manualHistoryPending = try manualHistoryStore.load() }
+        catch {
+            manualHistoryLoadFailed = true
+            manualHistoryStorageFailed = true
+            Log.error("Couldn’t load pending history edits: \(Log.describe(error))", "trackers")
+        }
         seedBuildTimeTMDBToken()
         downloads.onStart = { [weak self] record in self?.keepForOffline(record) }
         downloads.onFolderChange = { [weak self] in Task { await self?.syncDownloadsFolder() } }
+        trakt.setReauthorizationHandler { [weak self] in
+            Task { @MainActor in
+                guard let self, self.trakt.requiresReauthorization else { return }
+                self.accountsRevision += 1
+            }
+        }
     }
 
     enum Keys {
@@ -238,11 +258,17 @@ final class AppModel {
             preferences.homeLayout = layout
         }
         for key in SecretKey.synced where secrets.string(for: key) != state.secrets[key] {
-            if preservingTrakt && key == SecretKey.traktSession { continue }
-            // Trakt rotates refresh tokens: never replace a session with an older one.
-            if key == SecretKey.traktSession, let local = trakt.session,
-               let remote = state.secrets[key].flatMap({ try? JSONDecoder().decode(TraktSession.self, from: Data($0.utf8)) }),
-               local.expiresAt > remote.expiresAt { continue }
+            if key == SecretKey.traktSession {
+                if !preservingTrakt {
+                    let before = trakt.session
+                    trakt.applySyncedSession(state.secrets[key])
+                    if trakt.session != before {
+                        historyCheckedAt = nil
+                        traktHistoryStatus = .notChecked
+                    }
+                }
+                continue
+            }
             secrets.set(state.secrets[key], for: key)
         }
         defaults.defaults.set(state.settingsChangedAt.timeIntervalSinceReferenceDate, forKey: Keys.settingsChangedAt)
@@ -295,6 +321,12 @@ final class AppModel {
     func accountsChanged() {
         accountsRevision += 1
         settingsChanged()
+    }
+
+    func traktConnectionChanged() {
+        historyCheckedAt = nil
+        traktHistoryStatus = .notChecked
+        accountsChanged()
     }
 
     func secret(_ key: String) -> String { secrets.string(for: key) ?? "" }
@@ -389,12 +421,12 @@ final class AppModel {
     }
 
     /// Marks a movie or episode finished: it leaves Continue Watching, joins the watched history,
-    /// and Trakt (history), Simkl and MDBList (scrobble) hear about it.
+    /// and the trackers are notified without waiting for them.
     func markWatched(_ item: MediaItem, season: Int? = nil, episode: Int? = nil) {
         setWatched(true, item: item, season: season, episodes: episode.map { [$0] } ?? [])
-        guard simkl.isSignedIn || mdblist.isConfigured else { return }
+        guard mdblist.isConfigured else { return }
         let ep = season.flatMap { s in episode.map { (season: s, number: $0) } }
-        scrobble(.stop, item: item, episode: ep, progress: 100, trakt: false)
+        scrobble(.stop, item: item, episode: ep, progress: 100, trakt: false, simkl: false)
     }
 
     // MARK: Progress
@@ -427,6 +459,16 @@ final class AppModel {
     func resumeEntry(for item: MediaItem) -> WatchProgress? {
         let entries = continueWatching()
         return entries.firstIndex(of: item).map { entries[$0] }
+    }
+
+    @ObservationIgnored var manualWatchEdit: Task<Void, Never>?
+
+    func queueManualWatchEdit(_ edit: @escaping @MainActor () async -> Void) {
+        let previous = manualWatchEdit
+        manualWatchEdit = Task {
+            await previous?.value
+            await edit()
+        }
     }
 
     func removeFromContinueWatching(_ item: MediaItem) {

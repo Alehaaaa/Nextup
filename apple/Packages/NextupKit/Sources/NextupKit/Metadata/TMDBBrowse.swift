@@ -89,8 +89,19 @@ public struct PersonDetail: Hashable, Sendable {
     public var imdbID: String?
     /// Every title, most popular first, with the person's role in it.
     public var credits: [PersonCredit]
-    /// Their best-known work in their main department, most voted first, for the Known For row.
+    /// All eligible Known For candidates in rank order, before applying the rail's display limit.
     public var knownForCredits: [PersonCredit] = []
+
+    /// Rank first, filter second, cap the displayed row last. If none of the major
+    /// credits remain, fall back to the person's other unwatched work.
+    public func displayedKnownFor(excluding shouldHide: ((PersonCredit) -> Bool)? = nil) -> [PersonCredit] {
+        let limit = 12
+        guard let shouldHide else { return Array(knownForCredits.prefix(limit)) }
+        let visible = Array(knownForCredits.lazy.filter { !shouldHide($0) }.prefix(limit))
+        return visible.isEmpty
+            ? Array(credits.lazy.filter { !shouldHide($0) }.prefix(limit))
+            : visible
+    }
     public var hasDirectedMovies = false
     public var hasActed = false
     public var references: [PersonReference] = []
@@ -205,7 +216,7 @@ extension TMDBClient {
                                        voteCount: $0.vote_count ?? 0, genreIDs: $0.genre_ids ?? [], popularity: $0.popularity ?? 0,
                                        episodeCount: $0.episode_count) }
         let famous = (try? await tmdbKnownFor(personID: raw.id, name: raw.name)) ?? []
-        let knownFor = Self.knownFor(entries, department: raw.known_for_department, famous: famous)
+        let knownFor = Self.knownFor(entries, department: raw.known_for_department, famous: famous, limit: entries.count)
         return PersonDetail(
             ref: TMDBRef(id: raw.id, name: raw.name, imageURL: Self.image(raw.profile_path, "h632")),
             biography: raw.biography ?? "",

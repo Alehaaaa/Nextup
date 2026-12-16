@@ -7,16 +7,16 @@ import NextupKit
 /// form. Pages inside a pane (a Trakt account, the source filters) push within the pane, with the
 /// back button in the window's toolbar. iPhone and iPad keep the single SettingsView list.
 struct MacSettingsView: View {
-    @State private var pane: SettingsPane? = .connections
+    @State private var pane: SettingsPane? = .home
 
     var body: some View {
         NavigationSplitView {
             List(selection: $pane) {
+                Section("App") {
+                    ForEach([SettingsPane.home, .playback, .sources, .downloads, .ratings]) { row($0) }
+                }
                 Section {
                     ForEach([SettingsPane.connections, .sync]) { row($0) }
-                }
-                Section("App") {
-                    ForEach([SettingsPane.playback, .sources, .downloads, .home, .ratings]) { row($0) }
                 }
                 Section("Content") {
                     ForEach([SettingsPane.addons, .providers]) { row($0) }
@@ -29,7 +29,7 @@ struct MacSettingsView: View {
             .navigationSplitViewColumnWidth(min: 175, ideal: 200, max: 240)
         } detail: {
             NavigationStack {
-                (pane ?? .connections).page
+                (pane ?? .home).page
                     // The same title bar on every page: the pane's own title in the toolbar row, as
                     // pages pushed inside it show theirs beside the back button.
                     .toolbarTitleDisplayMode(.inline)

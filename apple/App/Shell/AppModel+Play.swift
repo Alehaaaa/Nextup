@@ -39,7 +39,7 @@ extension AppModel {
     /// The source a half-watched title was playing from, opened again. Nil when there is none, the
     /// title isn't half-watched, or the source no longer works (it is then forgotten).
     private func reopenSource(for target: SourceTarget) async -> (resolved: ResolvedStream, label: String)? {
-        guard progress.position(for: target.item, season: target.season, episode: target.episode) != nil,
+        guard resumePosition(for: target.item, season: target.season, episode: target.episode) != nil,
               let stream = rememberedSource(for: target) else { return nil }
         do {
             let resolved = try await withTimeout(seconds: 20) { try await self.resolve(stream, for: target) }
@@ -78,17 +78,25 @@ extension AppModel {
 
     // MARK: Play
 
-    /// The episode Play starts: this device's Continue Watching, or the one after the furthest
-    /// episode in the watched history (Trakt included), whichever is further along.
+    func seriesPlayback(of item: MediaItem, seasons: [SeasonSummary]) -> SeriesPlaybackSelection {
+        SeriesPlaybackSelection.resolve(item: item, seasons: seasons, history: watchedHistory,
+                                        progress: resumeEntry(for: item))
+    }
+
+    /// The next, or the real in-progress, episode when there is one.
     func nextUp(of item: MediaItem, seasons: [SeasonSummary]) -> (season: Int, episode: Int, resume: Bool)? {
         guard item.kind == .series else { return nil }
-        var local: (season: Int, episode: Int, resume: Bool)?
-        if let entry = resumeEntry(for: item), let s = entry.season, let e = entry.episode {
-            local = entry.isFinished ? (s, e + 1, false) : (s, e, true)
+        return seriesPlayback(of: item, seasons: seasons).continuation
+    }
+
+    /// Honor explicit resets even if a stale seek arrives from another device.
+    func resumePosition(for item: MediaItem, season: Int?, episode: Int?) -> Double? {
+        if let season, let episode,
+           watchedHistory.isMarkedUnwatched(item, season: season, episode: episode) {
+            guard let entry = resumeEntry(for: item), entry.season == season, entry.episode == episode,
+                  watchedHistory.permitsResume(entry, for: item) else { return nil }
         }
-        guard let history = historyNextEpisode(of: item, seasons: seasons) else { return local }
-        guard let local else { return (history.season, history.episode, false) }
-        return (history.season, history.episode) > (local.season, local.episode) ? (history.season, history.episode, false) : local
+        return progress.position(for: item, season: season, episode: episode)
     }
 
     func localPlaybackURL(for target: SourceTarget) -> URL? {

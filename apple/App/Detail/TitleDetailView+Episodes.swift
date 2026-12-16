@@ -216,7 +216,7 @@ extension TitleDetailView {
     }
 
     private func markSeasons(_ watched: Bool, _ seasons: [Int]) {
-        Task {
+        model.queueManualWatchEdit {
             if await !model.setSeasonsWatched(watched, item: item, seasons: seasons) {
                 downloadMessage = "The episode list couldn't be loaded, so not everything was marked. Try again."
             }
@@ -296,17 +296,17 @@ extension TitleDetailView {
             }
         }
         if isWatched(episode) {
-            Button { model.setWatched(false, item: item, season: episode.season, episodes: [episode.number]) } label: {
+            Button { model.queueManualWatchEdit { model.setWatched(false, item: item, season: episode.season, episodes: [episode.number]) } } label: {
                 Label("Mark as Unwatched", systemImage: "eye.slash")
             }
         } else {
-            Button { model.markWatched(item, season: episode.season, episode: episode.number) } label: {
+            Button { model.queueManualWatchEdit { model.markWatched(item, season: episode.season, episode: episode.number) } } label: {
                 Label("Mark as Watched", systemImage: "checkmark.circle")
             }
             // Everything up to here, for catching up on a show watched elsewhere.
             let earlier = episodes.filter { $0.season == episode.season && $0.number <= episode.number }.map(\.number)
             if earlier.count > 1 {
-                Button { model.setWatched(true, item: item, season: episode.season, episodes: earlier) } label: {
+                Button { model.queueManualWatchEdit { model.setWatched(true, item: item, season: episode.season, episodes: earlier) } } label: {
                     Label("Mark Watched Up to Here", systemImage: "checkmark.circle.badge.plus")
                 }
             }
@@ -328,13 +328,17 @@ extension TitleDetailView {
     }
 
     func progress(for episode: Episode) -> Double? {
-        guard let position = model.progress.position(for: item, season: episode.season, episode: episode.number), let runtime = episode.runtimeMinutes, runtime > 0 else { return nil }
+        guard let position = model.resumePosition(for: item, season: episode.season, episode: episode.number), let runtime = episode.runtimeMinutes, runtime > 0 else { return nil }
         return min(1, position / Double(runtime * 60))
     }
 
     func episodeKey(for number: Int) -> SeasonEpisodeKey? {
         guard detail?.seasons.isEmpty == false, let id = item.tmdbID else { return nil }
         return SeasonEpisodeKey(tmdbID: id, season: number)
+    }
+
+    func episodeForPlayback(season: Int, episode: Int) -> Episode? {
+        episodes(for: season).first { $0.number == episode }
     }
 
     var episodes: [Episode] { episodes(for: season) }

@@ -86,7 +86,8 @@ extension AppModel {
     func continueCards() -> [ContinueCard] {
         let hidden = hiddenResumeTitles()
         return continueWatching().compactMap { entry in
-            guard !hidden.contains(where: { $0.isSameTitle(as: entry.item) }) else { return nil }
+            guard !hidden.contains(where: { $0.isSameTitle(as: entry.item) }),
+                  watchedHistory.permitsResume(entry, for: entry.item) else { return nil }
             guard isDone(entry) else {
                 let remaining = Format.remaining(minutes: PlaybackTimeRemaining.minutes(position: entry.position, duration: entry.duration))
                 let episodeCode: String? = if let season = entry.season, let episode = entry.episode {

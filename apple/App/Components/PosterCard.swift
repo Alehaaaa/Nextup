@@ -43,7 +43,7 @@ private struct CardShape: ViewModifier {
 
 /// Shares the same watched treatment across artwork sizes. Completion darkens the
 /// image only; subtitles, download overlays and playback progress stay legible.
-private struct CardWatchState {
+struct CardWatchState {
     var dimmed = false
     var remaining: Int? = nil
     var coverageID: Int? = nil
@@ -63,6 +63,8 @@ private struct CardWatchState {
         switch model.seriesCardCoverage[id]?.value?.state(watched: seen) {
         case .remaining(let count):
             if showsRemainingEpisodes { remaining = count }
+        case .caughtUp:
+            dimmed = true
         case .finished:
             dimmed = true
             finishedSeries = true

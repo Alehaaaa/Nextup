@@ -1,7 +1,7 @@
 import SwiftUI
 import NextupKit
 
-/// Native press preview on iPhone/iPad; a normal sheet is also available to keyboard and pointer users.
+/// Native press preview on iPhone/iPad and a transient portrait popover on Mac.
 struct PersonPortrait: View {
     let ref: TMDBRef
     let fallbackURL: URL?
@@ -28,7 +28,16 @@ struct PersonPortrait: View {
             #else
             .simultaneousGesture(LongPressGesture().onEnded { _ in presenting = true })
             .help("View Portrait")
+            .popover(isPresented: $presenting, arrowEdge: .trailing) {
+                MacPortraitPreview(url: url)
+                    .id(url)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(ref.name))
+                    .accessibilityAction(.escape) { presenting = false }
+                    .onExitCommand { presenting = false }
+            }
             #endif
+            #if os(iOS)
             .sheet(isPresented: $presenting) {
                 NavigationStack {
                     picture(url, fit: true)
@@ -44,10 +53,8 @@ struct PersonPortrait: View {
                             }
                         }
                 }
-                #if os(macOS)
-                .frame(width: 450, height: 616)
-                #endif
             }
+            #endif
         } else {
             thumbnail(nil).accessibilityHidden(true)
         }
@@ -82,3 +89,37 @@ struct PersonPortrait: View {
         }
     }
 }
+
+
+#if os(macOS)
+private struct MacPortraitPreview: View {
+    let url: URL
+    @State private var decoded: CGImage?
+
+    var body: some View {
+        let store = HeroImageStore.shared
+        let image = decoded ?? store.image(url) ?? store.preview(url)
+        let ratio = image.map { CGFloat($0.width) / CGFloat(max(1, $0.height)) } ?? Theme.posterAspect
+        let width = min(350, 480 * ratio)
+        Group {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+            } else {
+                Color.primary.opacity(0.08).overlay {
+                    Image(systemName: "person.fill").font(.title).foregroundStyle(.secondary)
+                }
+            }
+        }
+        // Size the popover to the photo instead of fitting the photo inside a fixed box.
+        .frame(width: width, height: width / ratio)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(8)
+        .task(id: url) {
+            let frame = await store.load(url)
+            guard !Task.isCancelled else { return }
+            decoded = frame
+        }
+    }
+}
+#endif

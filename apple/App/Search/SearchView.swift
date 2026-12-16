@@ -23,6 +23,12 @@ struct SearchView: View {
     @State private var scope: SearchScope = .titles
     #else
     private let scope: SearchScope = .titles
+    @State private var toolbarViewportWidth: CGFloat = 840
+
+    private var toolbarSearchWidth: CGFloat {
+        // Leave a corridor for Back and the native tab control at compact window sizes.
+        min(320, max(110, (toolbarViewportWidth - 420) * 0.62))
+    }
     #endif
     @State private var torrents: [TorrentResult] = []
     @State private var torrentNote: String?
@@ -42,14 +48,14 @@ struct SearchView: View {
         .toolbar { SettingsToolbarItem() }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: scope.prompt)
         #else
-        // A system AppKit field in the page keeps the native toolbar and its centered
-        // tabs independent of the search field's width.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            MacTitleSearchField(query: $query)
-                .frame(maxWidth: 380)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, Theme.gutter)
-                .padding(.vertical, 12)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+            if width > 0 { toolbarViewportWidth = width }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                MacTitleSearchField(query: $query)
+                    .frame(width: toolbarSearchWidth)
+            }
         }
         #endif
         #if os(iOS)
@@ -57,16 +63,24 @@ struct SearchView: View {
             ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
         }
         #endif
-        .task(id: query.isEmpty && scope == .titles) {
-            guard query.isEmpty, scope == .titles else { return }
+        .task(id: query.isEmpty) {
+            guard query.isEmpty else { return }
             await loadDiscover()
         }
-        .task(id: "\(scope.rawValue):\(query)") {
+        .task(id: searchTaskID) {
             // Debounce typing; torrent providers are slower and rate-limited, so wait a little longer.
             try? await Task.sleep(nanoseconds: scope == .torrents ? 700_000_000 : 225_000_000)
             guard !Task.isCancelled else { return }
             if scope == .torrents { await searchTorrents(query) } else { await search(query) }
         }
+    }
+
+    private var searchTaskID: String {
+        guard scope == .titles else { return "torrents:\(query)" }
+        let source = model.hasTMDB
+            ? "tmdb"
+            : model.addons.filter(\.enabled).map(\.manifest.id).joined(separator: ",")
+        return "titles:\(query):\(source)"
     }
 
     private var waitingForDiscovery: Bool {
@@ -312,18 +326,20 @@ struct SearchView: View {
 
     private func search(_ text: String) async {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { results = []; people = []; message = nil; return }
+        guard !text.isEmpty else { results = []; people = []; message = nil; isSearching = false; return }
         isSearching = true
-        defer { isSearching = false }
+        defer { if !Task.isCancelled { isSearching = false } }
         message = nil
 
         let tmdb = model.tmdb
         if tmdb.isConfigured {
             do {
                 let found = try await tmdb.searchAll(text)
+                guard !Task.isCancelled else { return }
                 results = found.titles
                 people = found.people
             } catch {
+                guard !Task.isCancelled else { return }
                 results = []
                 people = []
                 message = error.localizedDescription
@@ -336,11 +352,13 @@ struct SearchView: View {
         var found: [MediaItem] = []
         for addon in model.addons where addon.enabled {
             for catalog in addon.manifest.catalogs where catalog.supportsSearch {
+                guard !Task.isCancelled else { return }
                 if let metas = try? await client.catalog(from: addon, catalog: catalog, search: text) {
                     found.append(contentsOf: metas.map(\.mediaItem))
                 }
             }
         }
+        guard !Task.isCancelled else { return }
         var seen = Set<String>()
         people = []
         results = found.filter { seen.insert($0.id).inserted }

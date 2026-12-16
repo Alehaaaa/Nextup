@@ -78,6 +78,25 @@ final class BrowseTests: XCTestCase {
                                         popularity: Double(votes), episodeCount: episodes, order: order, isCast: cast)
     }
 
+    func testKnownForRefillsFromRankedUnwatchedCredits() {
+        let entries = (1...14).map {
+            credit($0, "Film \($0)", "Director", "Directing", votes: 100 - $0)
+        }
+        let ranked = TMDBClient.knownFor(entries, department: "Directing", limit: entries.count)
+        let other = PersonCredit(item: item("Other credit"), role: "Editor", popularity: 1)
+        let person = PersonDetail(ref: TMDBRef(id: 1, name: "Person"), biography: "", knownFor: "Directing",
+                                  credits: ranked + [other], knownForCredits: ranked)
+
+        XCTAssertEqual(person.displayedKnownFor().map(\.id), Array(ranked.prefix(12)).map(\.id))
+        let watched = Set(ranked.prefix(12).map(\.id))
+        XCTAssertEqual(person.displayedKnownFor { watched.contains($0.id) }.map(\.item.title),
+                       ["Film 13", "Film 14"])
+        let watchedRanked = Set(ranked.map(\.id))
+        XCTAssertEqual(person.displayedKnownFor { watchedRanked.contains($0.id) }.map(\.item.title),
+                       ["Other credit"])
+        XCTAssertTrue(person.displayedKnownFor { _ in true }.isEmpty)
+    }
+
     /// Nathan Fielder: famous for the shows he made and stars in, not his one-off voice and bit parts.
     func testKnownForNathanFielder() {
         let entries: [TMDBClient.KnownForEntry] = [

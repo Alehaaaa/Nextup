@@ -217,7 +217,15 @@ private struct SpotlightHeaderLayout: Layout {
         let origins = [source.logo, source.facts, ratingOrigin, overviewOrigin, source.actions]
         for index in content.indices {
             let start = origins[index].offsetBy(dx: source.art.minX, dy: source.art.minY)
-            place(content[index], at: interpolate(start, targets[index]), in: bounds)
+            let target = targets[index]
+            var frame = interpolate(start, target)
+            if index == content.count - 1 {
+                // Home and Details have different accessory buttons. Morph the row's
+                // position, not its proposal: compressing the wider detail row into
+                // Home's width squeezed the Play capsule mid-flight.
+                frame.size = target.size
+            }
+            place(content[index], at: frame, in: bounds)
         }
     }
 

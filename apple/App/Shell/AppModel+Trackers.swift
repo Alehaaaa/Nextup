@@ -5,7 +5,7 @@ extension AppModel {
     /// Tells every connected tracker (Trakt, Simkl, MDBList) about playback. Titles without
     /// IMDb or TMDB ids (live channels, unmatched cloud files) are skipped.
     func scrobble(_ action: TraktClient.ScrobbleAction, item: MediaItem, episode: (season: Int, number: Int)?, progress: Double,
-                  trakt includeTrakt: Bool = true) {
+                  trakt includeTrakt: Bool = true, simkl includeSimkl: Bool = true) {
         guard item.imdbID != nil || item.tmdbID != nil else { return }
         let trakt = self.trakt, simkl = self.simkl, mdblist = self.mdblist
         let season = episode?.season, number = episode?.number
@@ -15,7 +15,7 @@ extension AppModel {
                 do { try await trakt.scrobble(action, item: item, episode: episode, progress: progress) }
                 catch { Log.error("Trakt scrobble: \(Log.describe(error))", "trackers") }
             }
-            if simkl.isSignedIn {
+            if includeSimkl, simkl.isSignedIn {
                 do { try await simkl.scrobble(action, item: item, episode: episode, progress: progress) }
                 catch { Log.error("Simkl scrobble: \(Log.describe(error))", "trackers") }
             }

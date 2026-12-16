@@ -29,7 +29,7 @@ struct HomeView: View {
         let needsSetup = !model.hasTMDB && model.browsableCatalogs.isEmpty
         #if os(macOS)
         let centeredSetup = needsSetup && !showHero && !waitingForHero
-            && model.watchlist.isEmpty && model.favorites.isEmpty && model.progress.all().isEmpty
+            && model.watchlist.isEmpty && model.favorites.isEmpty && model.continueWatching().isEmpty
             && !model.trakt.isSignedIn && !model.simkl.isSignedIn && !model.mdblist.isConfigured
         #else
         let centeredSetup = false
@@ -139,7 +139,6 @@ struct HomeView: View {
             heroInfo[item.id] = HeroInfo(detail: detail)
         }
         guard !Task.isCancelled, revision == model.accountsRevision else { return }
-
         let detail = heroInfo[item.id]?.detail
         let full = detail.map { item.filled(from: $0.item) } ?? item
         let key = model.ratingRequestKey(for: full)
@@ -336,7 +335,7 @@ private struct HeroCarousel: View {
     @State private var scrolled: Int? = Self.start
     #endif
 
-    /// Changes with the title or account, not the metadata the task publishes.
+    /// Changes with the title in view or provider setup, not with the metadata the task publishes.
     private var shownKey: String {
         guard !items.isEmpty else { return "" }
         let item = items[position(page)]
@@ -521,10 +520,7 @@ struct HeroPage: View {
                                 .heroFont(.headline)
                                 .heroPlayLabel()
                         }
-                        .buttonStyle(.glassProminent)
-                        .tint(.white)
-                        .foregroundStyle(.black)
-                        .buttonBorderShape(.capsule)
+                        .heroPlayStyle()
                         // Plain Liquid Glass circles, untinted, like the TV app's.
                         Button { model.toggleWatchlist(item) } label: {
                             HeroIcon(systemName: model.isOnWatchlist(item) ? "checkmark" : "plus")
@@ -574,10 +570,11 @@ struct HeroPage: View {
             }
             var target = SourceTarget(item: full)
             if full.kind == .series {
-                let next = model.nextUp(of: full, seasons: seasons)
-                target.season = next?.season ?? 1
-                target.episode = next?.episode ?? 1
-                if next?.resume == true { target.episodeTitle = model.resumeEntry(for: full)?.episodeTitle }
+                let selection = model.seriesPlayback(of: full, seasons: seasons)
+                let episode = selection.target
+                target.season = episode.season
+                target.episode = episode.episode
+                if case .resume = selection { target.episodeTitle = model.resumeEntry(for: full)?.episodeTitle }
             }
             model.startPlayback(target, logoURL: logo, play: play) { target, _ in sourceTarget = target }
         }

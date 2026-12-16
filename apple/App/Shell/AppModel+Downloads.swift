@@ -115,7 +115,7 @@ extension AppModel {
         // Don't remove files while they're open in the embedded player, even after the end mark.
         guard nowPlaying == nil else { return }
         let history = watchedHistory
-        let verifiedTrakt = trakt.isSignedIn && verifiedTraktHistoryRevision == accountsRevision ? history.trakt : .init()
+        let verifiedTrakt = traktHistoryStatus == .synced ? history.trakt : .init()
         let confirmed = WatchedHistory(trakt: verifiedTrakt, local: history.local)
         downloads.cleanWatchedAutomatic { record in
             guard let season = record.season, let episode = record.episode,

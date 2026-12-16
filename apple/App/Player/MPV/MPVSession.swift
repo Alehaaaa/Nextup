@@ -138,7 +138,7 @@ final class MPVSession {
         #if os(iOS)
         airPlay.url = request.url
         #endif
-        let resume = request.isClip ? 0 : model.progress.position(for: request.item, season: request.season, episode: request.episode) ?? 0
+        let resume = request.isClip ? 0 : model.resumePosition(for: request.item, season: request.season, episode: request.episode) ?? 0
         Log.info("Play \(request.displayTitle) · source \(request.sourceLabel ?? "-") · \(Log.redact(request.url))", "player")
         player.load(request.url, startAt: resume.isFinite && resume > 0 ? resume : 0, audio: request.audioURL)
         if !request.isClip { Task { await loadSubtitles() } }

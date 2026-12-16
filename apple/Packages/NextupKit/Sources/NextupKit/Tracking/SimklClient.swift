@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 /// Simkl (https://simkl.docs.apiary.io), signed in with the PIN flow and the same public client
 /// as the Flutter app. No client secret is involved.
@@ -25,6 +28,28 @@ public final class SimklClient: @unchecked Sendable {
     private func headers() throws -> [String: String] {
         guard let token else { throw HTTPError.notConfigured("Simkl") }
         return ["Authorization": "Bearer \(token)", "simkl-api-key": Self.clientID]
+    }
+
+    private static func historyAccountKey(for token: String) -> String? {
+        #if canImport(CryptoKit)
+        return Data(SHA256.hash(data: Data(token.utf8))).base64EncodedString()
+        #else
+        return nil
+        #endif
+    }
+
+    public var manualHistoryAccountKey: String? { token.flatMap(Self.historyAccountKey(for:)) }
+
+    public func sendManualHistory(_ edits: [ManualHistoryEdit], watched: Bool, account: String) async throws {
+        guard let token, Self.historyAccountKey(for: token) == account else {
+            throw HistoryBatchError.connectionChanged
+        }
+        let headers = ["Authorization": "Bearer \(token)", "simkl-api-key": Self.clientID]
+        let body = try ManualHistoryEdit.payload(edits, tracker: .simkl, watched: watched)
+        let path = watched ? "/sync/history" : "/sync/history/remove"
+        let result = try await http.send("POST", try URL.build(base + path, query: required),
+                                         headers: headers, body: .json(body))
+        try ManualHistoryEdit.validateResponse(result)
     }
 
     // MARK: PIN sign-in
