@@ -79,12 +79,15 @@ extension TitleDetailView {
                     Text(item.overview)
                         .heroFont(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(overviewExpanded ? nil : 3)
+                        .stableCollapsedLines(3, expanded: overviewExpanded)
                         .multilineTextAlignment(centered ? .center : .leading)
                         .heroFrame(maxWidth: 560, alignment: centered ? .center : .leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .onTapGesture { withAnimation(.smooth) { overviewExpanded.toggle() } }
                         .accessibilityHint("Shows the whole synopsis")
+                } else if expectsHeaderMetadata {
+                    LoadingText(sample: LoadingText.paragraph, font: .subheadline, lines: 3, centered: centered)
+                        .heroFrame(maxWidth: 560, alignment: centered ? .center : .leading)
                 }
                 actions
                     .padding(.top, 6 * scale)

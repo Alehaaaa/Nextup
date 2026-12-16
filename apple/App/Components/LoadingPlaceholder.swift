@@ -86,3 +86,32 @@ struct LoadingCardRail: View {
         .accessibilityHidden(true)
     }
 }
+
+/// Static redacted text using the same layout and fonts as the loaded view.
+struct LoadingText: View {
+    var sample: String
+    var font: Font
+    var lines = 1
+    var centered = false
+
+    var body: some View {
+        Text(verbatim: sample)
+            .font(font)
+            .lineLimit(lines, reservesSpace: true)
+            .multilineTextAlignment(centered ? .center : .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .redacted(reason: .placeholder)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+
+    static let paragraph = "Loading the description and details for this page. Loading the description and details for this page. Loading the description and details for this page. Loading the description and details for this page."
+}
+
+extension View {
+    @ViewBuilder
+    func stableCollapsedLines(_ count: Int, expanded: Bool) -> some View {
+        if expanded { self.lineLimit(nil) }
+        else { self.lineLimit(count, reservesSpace: true) }
+    }
+}

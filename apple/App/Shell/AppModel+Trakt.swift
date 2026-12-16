@@ -11,6 +11,7 @@ struct TraktPausedEntry: Identifiable, Hashable {
     var progress: Double
     /// The next episode of a show from the watched history, not a paused one.
     var upNext = false
+    var runtimeMinutes: Int? = nil
     /// When it was paused, or last watched.
     var date: Date?
     var id: String { item.id }
@@ -24,9 +25,16 @@ struct TraktPausedEntry: Identifiable, Hashable {
         var parts: [String] = []
         if upNext { parts.append("Next") }
         if let season, let episode {
-            parts.append(Episode.formatLine(season: season, episode: episode, title: episodeTitle))
+            parts.append(upNext ? Episode.formatLine(season: season, episode: episode, title: episodeTitle)
+                                : Episode.formatCode(season: season, episode: episode))
         }
-        if !upNext { parts.append("\(Int(progress * 100))% watched") }
+        if !upNext {
+            if let remaining = Format.remaining(minutes: PlaybackTimeRemaining.minutes(progress: progress, runtimeMinutes: runtimeMinutes)) {
+                parts.append(remaining)
+            } else if parts.isEmpty {
+                parts.append(String(localized: "In progress"))
+            }
+        }
         return parts.joined(separator: " · ")
     }
 }
@@ -150,7 +158,36 @@ extension AppModel {
                                         episodeTitle: entry.episode?.title, progress: entry.progress / 100, date: entry.paused_at)
             }
         guard includeArtwork else { return entries }
-        let items = await tmdb.withArtwork(entries.map(\.item))
+        let metadata = tmdb
+        let originalItems = entries.map(\.item)
+        async let artwork = metadata.withArtwork(originalItems)
+        if metadata.isConfigured {
+            // Bound the extra lookups on Home. Episode runtime must come from the actual
+            // episode, never a series average. Metadata requests share the usual TMDB cache.
+            let candidates = entries.indices.filter { entries[$0].item.tmdbID != nil }.prefix(8)
+            let runtimes = await withTaskGroup(of: (Int, Int?).self) { group in
+                for index in candidates {
+                    guard let id = entries[index].item.tmdbID else { continue }
+                    let kind = entries[index].item.kind
+                    let season = entries[index].season
+                    let number = entries[index].episode
+                    group.addTask {
+                        if kind == .movie {
+                            let detail = try? await metadata.detail(kind: .movie, tmdbID: id)
+                            return (index, detail?.runtimeMinutes)
+                        }
+                        guard let season, let number else { return (index, nil) }
+                        let episodes = try? await metadata.season(tmdbID: id, number: season)
+                        return (index, episodes?.first(where: { $0.number == number })?.runtimeMinutes)
+                    }
+                }
+                var found: [Int: Int] = [:]
+                for await (index, runtime) in group { found[index] = runtime }
+                return found
+            }
+            for (index, runtime) in runtimes { entries[index].runtimeMinutes = runtime }
+        }
+        let items = await artwork
         for index in entries.indices { entries[index].item = items[index] }
         return entries
     }

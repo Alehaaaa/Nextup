@@ -78,7 +78,7 @@ jobs:
           echo "NEXTUP_RELEASE_NOTES=$prepared" >> "$GITHUB_ENV"
       - name: Test release regression suites
         if: env.EDITION == 'normal'
-        run: swift test --package-path apple/Packages/NextupKit --filter 'TraktAuthTests|SourcePreferencesSyncTests|DirectorDiscoveryTests|OfflineQueuePolicyTests|ResumeSyncTests'
+        run: swift test --package-path apple/Packages/NextupKit --filter 'TraktAuthTests|SourcePreferencesSyncTests|DirectorDiscoveryTests|PlaybackTimeRemainingTests|OfflineQueuePolicyTests|ResumeSyncTests'
       - name: Build and verify the universal app
         working-directory: apple
         env:

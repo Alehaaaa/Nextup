@@ -92,6 +92,7 @@ public struct PersonDetail: Hashable, Sendable {
     /// Their best-known work in their main department, most voted first, for the Known For row.
     public var knownForCredits: [PersonCredit] = []
     public var hasDirectedMovies = false
+    public var hasActed = false
 }
 
 public struct PersonCredit: Identifiable, Hashable, Sendable {
@@ -205,7 +206,8 @@ extension TMDBClient {
             imdbID: raw.imdb_id,
             credits: Self.mergeCredits(entries, department: raw.known_for_department),
             knownForCredits: knownFor,
-            hasDirectedMovies: crew.contains { $0.job == "Director" && $0.media_type == "movie" }
+            hasDirectedMovies: crew.contains { $0.job == "Director" && $0.media_type == "movie" },
+            hasActed: !cast.isEmpty
         )
     }
 
