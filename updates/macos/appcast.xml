@@ -5,22 +5,25 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Nextup</title>
         <sparkle:bundleIdentifier>com.alehaaaa.nextup.native</sparkle:bundleIdentifier>
         <item>
-            <title>0.1.1010</title>
-            <pubDate>Wed, 16 Dec 2026 13:37:33 +0000</pubDate>
-            <sparkle:version>1010</sparkle:version>
-            <sparkle:shortVersionString>0.1.1010</sparkle:shortVersionString>
+            <title>0.2.0</title>
+            <pubDate>Wed, 16 Dec 2026 14:54:51 +0000</pubDate>
+            <sparkle:version>1011</sparkle:version>
+            <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <description sparkle:format="markdown"><![CDATA[## What’s New
 
-- Sources & Filters now sync between Nextup devices on the same WebDAV account and folder. This includes preferred and ignored keywords, quality and file size limits, codec and HDR filters, and source order.
-- Show tiles in Downloads now show how many episodes are downloaded, not how many remain to watch.
+- Pick up on another device at the same episode and position with Nextup sync. Use Hide from Continue Watching and Undo without losing progress.
+- Follow directors and discover their unwatched films in a rotating Home row. Press and hold a portrait to get a closer look.
+- Keep the next unwatched episodes ready offline. Retry with a fresh source, set an automatic download storage budget, and optionally clear watched auto-downloads without touching manually saved files.
+- Home restores its last saved public artwork and charts while refreshing. The season picker scrolls the selected season into view, and the paused player keeps its artwork and details in place.
+- Download controls now live together in Downloads. X-Ray settings are under Connections → Amazon X-Ray.
 
 Requires macOS 26 or newer.
 ]]></description>
-            <enclosure url="https://github.com/Alehaaaa/Nextup/releases/download/nextup-mac-normal-1010/Nextup.zip" length="45883039" type="application/octet-stream" sparkle:edSignature="pjd3ejdhoY/qDht/+9HkMQtzujKCUAEk42qdNa2s2lRdjqx4YWmBQfTpECDylPcaZD/oF42xvIl5D2UO5XnmDw=="></enclosure>
+            <enclosure url="https://github.com/Alehaaaa/Nextup/releases/download/nextup-mac-normal-1011/Nextup.zip" length="46329069" type="application/octet-stream" sparkle:edSignature="1uOFTJqnLvJfh78z4lnaez3GsjdtsighOLcK0NShbshrT1k88eaInTLttGqm5nJNKCNt3Q+s9Qz6qvEtzcO7Aw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: bKG0Zomp2zN1wXwSMDuDADmF6ohgCYpjs2R5douPW9eOG1eG/BqUx7pqmTEqGWQ4C5wfXhn78ke5t8xH0sQnBw==
-length: 1574
+edSignature: bBujokMuf9rVLRA4kkhetojlMeHZTYuRSN02fOyHrBpd5OSy0I4Tm5pSbrsDIcDtH0ZQfjKHQni2qOng4u+JCA==
+length: 2035
 -->
