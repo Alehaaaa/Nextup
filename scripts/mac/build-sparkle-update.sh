@@ -23,7 +23,10 @@ codesign --verify --deep --strict "$app"
 archs="$(lipo -archs "$app/Contents/MacOS/Nextup")"
 [[ " $archs " == *' arm64 '* && " $archs " == *' x86_64 '* ]]
 mkdir -p "$out"
-ditto -c -k --sequesterRsrc --keepParent "$app" "$out/Nextup.zip"
+# Sparkle scans every sibling archive, including the drag-to-install DMG.
+scratch="$(mktemp -d "$out/.sparkle-XXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+ditto -c -k --sequesterRsrc --keepParent "$app" "$scratch/Nextup.zip"
 
 # Verify the signing seed matches the key pinned by the app without writing the seed to disk.
 derived="$(printf '%s' "$SPARKLE_ED_SEED" | swift -e '
@@ -36,10 +39,10 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
 ')"
 [[ "$derived" == "$pub" ]] || { echo "Signing seed does not match app public key." >&2; exit 1; }
 printf '%s\n' "$SPARKLE_ED_SEED" | "$SPARKLE_TOOLS/generate_appcast" --ed-key-file - \
-  --download-url-prefix "${prefix%/}/" --maximum-deltas 0 --embed-release-notes "$out"
-test -s "$out/appcast.xml"
-printf '%s\n' "$SPARKLE_ED_SEED" | "$SPARKLE_TOOLS/sign_update" --ed-key-file - --verify "$out/appcast.xml"
-signature="$(python3 - "$out/appcast.xml" "${prefix%/}/Nextup.zip" "$(pb CFBundleVersion)" <<'PY'
+  --download-url-prefix "${prefix%/}/" --maximum-deltas 0 --embed-release-notes "$scratch"
+test -s "$scratch/appcast.xml"
+printf '%s\n' "$SPARKLE_ED_SEED" | "$SPARKLE_TOOLS/sign_update" --ed-key-file - --verify "$scratch/appcast.xml"
+signature="$(python3 - "$scratch/appcast.xml" "${prefix%/}/Nextup.zip" "$(pb CFBundleVersion)" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 path, url, version = sys.argv[1:]
@@ -56,4 +59,5 @@ if not signature:
 print(signature)
 PY
 )"
-printf '%s\n' "$SPARKLE_ED_SEED" | "$SPARKLE_TOOLS/sign_update" --ed-key-file - --verify "$out/Nextup.zip" "$signature"
+printf '%s\n' "$SPARKLE_ED_SEED" | "$SPARKLE_TOOLS/sign_update" --ed-key-file - --verify "$scratch/Nextup.zip" "$signature"
+mv "$scratch/Nextup.zip" "$scratch/appcast.xml" "$out/"
