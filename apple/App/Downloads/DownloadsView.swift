@@ -142,7 +142,7 @@ struct DownloadsView: View {
                     Label(group.isShow ? "Pause \(record.displayTitle)" : "Pause", systemImage: "pause")
                 }
             case .paused, .failed:
-                Button { downloads.resume(record.id) } label: {
+                Button { model.resumeDownload(record.id) } label: {
                     Label(record.state == .failed ? "Retry" : "Resume", systemImage: "arrow.clockwise")
                 }
             case .finished:

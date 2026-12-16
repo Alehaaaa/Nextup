@@ -97,6 +97,12 @@ public struct WebDAVClient: Sendable {
 
     private func send(_ method: String, _ path: String, collection: Bool = false, body: Data? = nil,
                       headers: [String: String] = [:]) async throws -> (Data, Int) {
+        let (data, response) = try await sendHTTP(method, path, collection: collection, body: body, headers: headers)
+        return (data, response.statusCode)
+    }
+
+    private func sendHTTP(_ method: String, _ path: String, collection: Bool = false, body: Data? = nil,
+                      headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url(path, collection: collection), timeoutInterval: 60)
         request.httpMethod = method
         request.setValue(authorization, forHTTPHeaderField: "Authorization")
@@ -104,9 +110,29 @@ public struct WebDAVClient: Sendable {
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         request.httpBody = body
         let (data, response) = try await session.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard let response = response as? HTTPURLResponse else { throw WebDAVError.status(-1, path) }
+        let status = response.statusCode
         if status == 401 || status == 403 { throw WebDAVError.unauthorized }
-        return (data, status)
+        return (data, response)
+    }
+
+    func getRevision(_ path: String) async throws -> (data: Data?, etag: String?) {
+        let (data, response) = try await sendHTTP("GET", path, headers: ["Cache-Control": "no-cache"])
+        if response.statusCode == 404 { return (nil, nil) }
+        guard (200..<300).contains(response.statusCode) else { throw WebDAVError.status(response.statusCode, path) }
+        let tag = response.value(forHTTPHeaderField: "ETag")
+        return (data, tag.flatMap { $0.hasPrefix("\"") ? $0 : nil })
+    }
+
+    /// Returns false when another client won the write; callers pull and merge again.
+    func putRevision(_ path: String, data: Data, etag: String?, exists: Bool) async throws -> Bool {
+        var headers = ["Content-Type": "application/octet-stream"]
+        if let etag { headers["If-Match"] = etag }
+        else if !exists { headers["If-None-Match"] = "*" }
+        let (_, status) = try await send("PUT", path, body: data, headers: headers)
+        if status == 412 { return false }
+        guard (200..<300).contains(status) else { throw WebDAVError.status(status, path) }
+        return true
     }
 
     /// Checks the sign-in by listing the endpoint itself.

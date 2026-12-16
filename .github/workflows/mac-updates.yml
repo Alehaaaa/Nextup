@@ -41,12 +41,19 @@ jobs:
           esac
           printf '%s' "$PUBLIC_KEY" | grep -Eq '^[A-Za-z0-9+/]{43}=$'
           build=$((1000 + GITHUB_RUN_NUMBER))
+          version="0.1.$build"
+          if [[ "$edition" == normal ]]; then
+            # Build 1011 is the first regular Mac 0.2 release; leave the trial series alone.
+            test "$build" -ge 1011
+            version="0.2.$((build - 1011))"
+          fi
           tag="nextup-mac-$edition-$build"
           {
             echo "EDITION=$edition"
             echo "SCHEME=$scheme"
             echo "BUNDLE_ID=$bundle"
             echo "BUILD_NUMBER=$build"
+            echo "NEXTUP_VERSION=$version"
             echo "RELEASE_TAG=$tag"
             echo "FEED=https://raw.githubusercontent.com/$GITHUB_REPOSITORY/refs/heads/$GITHUB_REF_NAME/updates/macos/appcast.xml"
           } >> "$GITHUB_ENV"
@@ -69,9 +76,9 @@ jobs:
           fi
           printf '\n%s\n' 'Requires macOS 26 or newer.' >> "$prepared"
           echo "NEXTUP_RELEASE_NOTES=$prepared" >> "$GITHUB_ENV"
-      - name: Test Trakt and source preferences sync
+      - name: Test release regression suites
         if: env.EDITION == 'normal'
-        run: swift test --package-path apple/Packages/NextupKit --filter 'TraktAuthTests|SourcePreferencesSyncTests'
+        run: swift test --package-path apple/Packages/NextupKit --filter 'TraktAuthTests|SourcePreferencesSyncTests|DirectorDiscoveryTests|OfflineQueuePolicyTests|ResumeSyncTests'
       - name: Build and verify the universal app
         working-directory: apple
         env:
@@ -85,13 +92,13 @@ jobs:
           xcodebuild -project Nextup.xcodeproj -scheme "$SCHEME" -configuration Release \
             -destination 'generic/platform=macOS' -derivedDataPath build/mac-updates \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=- PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
-            'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO MARKETING_VERSION="0.1.$BUILD_NUMBER" \
+            'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO MARKETING_VERSION="$NEXTUP_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" TMDB_READ_ACCESS_TOKEN= \
             NEXTUP_TRIAL_INVITE_ORIGIN="$invite_origin" NEXTUP_MAC_UPDATE_FEED="$FEED" \
             NEXTUP_MAC_UPDATE_PUBLIC_KEY="$PUBLIC_KEY" build
           app="$PWD/build/mac-updates/Build/Products/Release/Nextup.app"
           p="$app/Contents/Info.plist"
-          test "$(plutil -extract CFBundleShortVersionString raw "$p")" = "0.1.$BUILD_NUMBER"
+          test "$(plutil -extract CFBundleShortVersionString raw "$p")" = "$NEXTUP_VERSION"
           test "$(plutil -extract CFBundleVersion raw "$p")" = "$BUILD_NUMBER"
           test "$(plutil -extract CFBundleIdentifier raw "$p")" = "$BUNDLE_ID"
           test "$(plutil -extract SUFeedURL raw "$p")" = "$FEED"
@@ -148,7 +155,7 @@ jobs:
           fi
           gh release create "$RELEASE_TAG" "$UPDATE_OUT/Nextup.zip" "$UPDATE_OUT/Nextup.dmg" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Nextup for Mac ($EDITION) 0.1.$BUILD_NUMBER" \
+            --title "Nextup for Mac ($EDITION) $NEXTUP_VERSION" \
             "${notes_args[@]}"
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '[.assets[].name] | index("Nextup.zip") != null and index("Nextup.dmg") != null' | grep -Fx true

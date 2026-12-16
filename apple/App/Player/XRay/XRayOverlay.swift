@@ -178,20 +178,18 @@ final class XRayController {
     }
 }
 
-/// The TV app's info panel over a paused video: Info, InSight and Up Next tabs you can switch
-/// between, each a row of glass cards. While playing with the controls up, a film's scene cast
-/// shows in a small card in the corner, as before.
+/// Pausing adds tabs over the normal player details; selecting InSight or Up Next shows cards
+/// in their place. A film's current scene card still appears in the corner while playing.
 struct XRayOverlay: View {
     let context: PlayerOverlayContext
     let model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var controller = XRayController()
-    @State private var tab: XRayTab?
     @State private var seasonEpisodes: [Episode] = []
     @State private var nextSeasonEpisodes: [Episode] = []
 
-    private var tabs: [XRayTab] {
-        var list: [XRayTab] = [.info]
+    private var tabs: [PlayerDetailTab] {
+        var list: [PlayerDetailTab] = [.info]
         if model.preferences.showXRay, controller.hasContent { list.append(.insight) }
         if !upNext.isEmpty { list.append(.upNext) }
         return list
@@ -205,22 +203,17 @@ struct XRayOverlay: View {
     var body: some View {
         GeometryReader { geometry in
             let portrait = geometry.size.height > geometry.size.width
-            // On a phone's side keep the panel left of transport; on taller screens use the
-            // space below transport. Content scrolls instead of disappearing in a short view.
+            let origin = geometry.frame(in: .named(PlayerOverlaySpace.player)).origin
+            let details = context.detailsFrame.offsetBy(dx: -origin.x, dy: -origin.y)
             let shortLandscape = !portrait && geometry.size.height < 500
-            let bottomInset: CGFloat = shortLandscape ? 112 : 128
-            let width = shortLandscape ? max(144, geometry.size.width / 2 - 150)
-                                      : min(geometry.size.width - 32, 540)
-            let spaceAboveTimeline = shortLandscape ? geometry.size.height - 70 : geometry.size.height / 2 - 54
-            let contentHeight = min(220, max(64, spaceAboveTimeline - bottomInset - 52))
-            ZStack(alignment: .bottomLeading) {
+            let transportClearance: CGFloat = context.isCompact ? 138 : 164
+            let trailingEdge = shortLandscape ? geometry.size.width / 2 - transportClearance : geometry.size.width - 16
+            let width = max(1, min(trailingEdge - details.minX, 540))
+            ZStack(alignment: .topLeading) {
                 Color.clear
-                if context.showsPausedPanel {
-                    panel(width: width, contentHeight: contentHeight)
-                        .padding(.leading, 16)
-                        .padding(.bottom, bottomInset)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .transition(reduceMotion ? .opacity : .offset(x: 0, y: 12).combined(with: .opacity))
+                if context.showsPausedPanel, details.width > 0, details.height > 0 {
+                    pausedPanel(alignedTo: details, width: width, compact: shortLandscape)
+                        .transition(.opacity)
                 } else if showsSceneCard {
                     let people = controller.people(at: context.position, wholeScene: false)
                     let songs = controller.songs(at: context.position)
@@ -239,64 +232,95 @@ struct XRayOverlay: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: context.showsPausedPanel)
         .animation(.easeInOut(duration: 0.25), value: showsSceneCard)
         .task(id: context.request.playbackKey) {
-            tab = nil
             async let xray: Void = controller.load(context.request, model: model)
             async let episodes: Void = loadEpisodes()
             _ = await (xray, episodes)
+        }
+        .onChange(of: tabs) { _, available in
+            if !available.contains(context.detailTab.wrappedValue) {
+                context.detailTab.wrappedValue = .info
+            }
         }
         .onChange(of: context.subtitleCue) { _, cue in controller.observe(cue) }
         .onChange(of: context.duration, initial: true) { _, duration in controller.noteDuration(duration) }
         .onChange(of: controller.title?.imdbID) { controller.noteDuration(context.duration) }
     }
 
-    private func panel(width: CGFloat, contentHeight: CGFloat) -> some View {
-        let tabs = self.tabs
-        // New metadata may enable another tab, but it should not steal the selection.
-        let current = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? .info
-        return VStack(alignment: .leading, spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                GlassEffectContainer(spacing: 4) {
-                    HStack(spacing: 4) {
-                        ForEach(tabs) { item in
-                            let selected = item == current
-                            Button { withAnimation(reduceMotion ? nil : .smooth) { tab = item } } label: {
-                                Text(item.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 8)
-                                    .frame(minHeight: 44)
-                            }
-                            .modifier(XRayTabStyle(selected: selected))
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                        }
-                    }
-                }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .accessibilityLabel("Paused player tabs")
+    private var selectedTab: PlayerDetailTab {
+        let tab = context.detailTab.wrappedValue
+        return tabs.contains(tab) ? tab : .info
+    }
 
-            if current == .info {
-                ScrollView {
-                    PlayerInfoBlock(info: context.info, compact: context.isCompact, expanded: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: contentHeight)
-                .glassEffect(.regular, in: .rect(cornerRadius: Theme.corner))
-            } else {
-                ScrollView([.horizontal, .vertical], showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        if current == .insight { insightCards } else { upNextCards }
-                    }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(contentHeight, XRayTileMetrics.height))
-                .id(current)
+    private func pausedPanel(alignedTo details: CGRect, width: CGFloat, compact: Bool) -> some View {
+        let showsCards = selectedTab != .info
+        let wantedHeight = max(details.height, compact ? 104 : 136)
+        let cardHeight = min(XRayTileMetrics.height, wantedHeight, max(44, details.maxY - 110))
+        let panelTop = showsCards ? min(details.minY, details.maxY - cardHeight) : details.minY
+        return GeometryReader { _ in
+            pausedTabs(width: width, compact: compact)
+                .frame(width: width, height: max(0, panelTop - 6), alignment: .bottomLeading)
+                .offset(x: details.minX)
+            if showsCards {
+                pausedCards(height: cardHeight)
+                    .frame(width: width)
+                    .offset(x: details.minX, y: panelTop)
             }
         }
-        .frame(width: max(width, 1), alignment: .leading)
-        .foregroundStyle(.white)
+    }
+
+    private func pausedTabs(width: CGFloat, compact: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            tabButtons(compact: compact)
+                .fixedSize(horizontal: true, vertical: false)
+            if !compact {
+                tabButtons(compact: true)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                tabButtons(compact: true)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(width: width, alignment: .leading)
+        .accessibilityLabel("Paused player tabs")
+    }
+
+    private func tabButtons(compact: Bool) -> some View {
+        GlassEffectContainer(spacing: 4) {
+            HStack(spacing: 4) {
+                ForEach(tabs) { item in
+                    let selected = item == selectedTab
+                    Button {
+                        withAnimation(reduceMotion ? nil : .smooth) {
+                            context.detailTab.wrappedValue = item
+                        }
+                    } label: {
+                        Text(item.title)
+                            .font((compact ? Font.caption : .subheadline).weight(.semibold))
+                            .fixedSize()
+                            .padding(.horizontal, compact ? 7 : 12)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .foregroundStyle(selected ? .white : .white.opacity(0.82))
+                            .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .modifier(PausedTabSelection(selected: selected))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func pausedCards(height: CGFloat) -> some View {
+        let current = selectedTab
+        return ScrollView([.horizontal, .vertical], showsIndicators: false) {
+            HStack(alignment: .top, spacing: 12) {
+                if current == .insight { insightCards } else { upNextCards }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: height)
+        .id(current)
     }
 
     // MARK: InSight
@@ -405,26 +429,15 @@ struct XRayOverlay: View {
     }
 }
 
-enum XRayTab: String, Identifiable, CaseIterable {
-    case info, insight, upNext
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .info: return "Info"
-        case .insight: return "InSight"
-        case .upNext: return "Up Next"
-        }
-    }
-}
-
-/// The chosen tab is a white glass capsule; the others are plain labels.
-private struct XRayTabStyle: ViewModifier {
+/// Only the selected label gets glass; all labels keep identical button bounds.
+private struct PausedTabSelection: ViewModifier {
     let selected: Bool
+
     func body(content: Content) -> some View {
         if selected {
-            content.heroPlayStyle().controlSize(.large)
+            content.glassEffect(.regular.interactive(), in: .capsule)
         } else {
-            content.buttonStyle(.plain).foregroundStyle(.white.opacity(0.75))
+            content
         }
     }
 }

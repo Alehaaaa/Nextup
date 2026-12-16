@@ -331,7 +331,7 @@ struct SourcesView: View {
             switch target.intent {
             case .download:
                 model.downloads.start(url: resolved.url, item: target.item, season: target.season, episode: target.episode,
-                                      episodeTitle: target.episodeTitle, filename: resolved.filename)
+                                      episodeTitle: target.episodeTitle, filename: resolved.filename, sizeBytes: resolved.sizeBytes)
                 dismiss()
             case .play:
                 let request = PlaybackRequest(url: resolved.url, item: target.item, season: target.season, episode: target.episode,

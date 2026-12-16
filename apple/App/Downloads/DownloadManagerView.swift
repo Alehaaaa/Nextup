@@ -5,10 +5,15 @@ import NextupKit
 struct DownloadManagerView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.play) private var play
+    @State private var newSource: SourceTarget?
 
     var body: some View {
         let downloads = model.downloads
         List {
+            if let hold = downloads.automaticHold {
+                Label(hold.message, systemImage: "externaldrive.badge.exclamationmark")
+                    .foregroundStyle(.secondary)
+            }
             if !downloads.active.isEmpty {
                 Section("In Progress") {
                     ForEach(downloads.active) { record in
@@ -56,6 +61,9 @@ struct DownloadManagerView: View {
             }
         }
         .navigationTitle("Download Manager")
+        .sheet(item: $newSource) { target in
+            SourcesView(target: target) { _ in }.environment(model)
+        }
     }
 
     private func storageLine(_ downloads: DownloadManager) -> String {
@@ -84,7 +92,18 @@ struct DownloadManagerView: View {
         case .downloading, .queued:
             Button { downloads.pause(record.id) } label: { Label("Pause", systemImage: "pause") }
         case .paused, .failed:
-            Button { downloads.resume(record.id) } label: { Label(record.state == .failed ? "Retry" : "Resume", systemImage: "arrow.clockwise") }
+            Button { model.resumeDownload(record.id) } label: {
+                Label(record.state == .failed ? "Retry" : "Resume", systemImage: "arrow.clockwise")
+            }
+            .disabled(downloads.resolving.contains(record.id))
+            if record.state == .failed {
+                Button {
+                    newSource = SourceTarget(item: record.item, season: record.season, episode: record.episode,
+                                             episodeTitle: record.episodeTitle, intent: .download)
+                } label: {
+                    Label("Choose Another Source…", systemImage: "list.bullet")
+                }
+            }
         }
         Button(role: .destructive) { downloads.delete(record.id) } label: { Label("Delete", systemImage: "trash") }
     }
@@ -109,15 +128,20 @@ private struct ActiveDownloadRow: View {
                 ProgressView(value: record.fraction).progressViewStyle(.thin)
                 Text(status).font(.caption).foregroundStyle(.secondary)
             }
-            Button {
-                record.state == .downloading ? model.downloads.pause(record.id) : model.downloads.resume(record.id)
-            } label: {
-                Label(record.state == .downloading ? "Pause" : "Resume",
-                      systemImage: record.state == .downloading ? "pause.circle" : "arrow.down.circle")
+            if model.downloads.resolving.contains(record.id) {
+                ProgressView().controlSize(.small).accessibilityLabel("Finding a fresh source")
+            } else {
+                let running = record.state == .downloading || record.state == .queued
+                Button {
+                    if running { model.downloads.pause(record.id) } else { model.resumeDownload(record.id) }
+                } label: {
+                    Label(running ? "Pause" : record.state == .failed ? "Retry" : "Resume",
+                          systemImage: running ? "pause.circle" : record.state == .failed ? "arrow.clockwise.circle" : "arrow.down.circle")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .font(.title2)
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .font(.title2)
         }
     }
 

@@ -23,6 +23,7 @@ enum HomeRowKind: Hashable {
     /// "Because You Watched …": what Trakt relates to a recently watched title. Each slot starts
     /// from a different title, and the titles rotate on every launch and refresh.
     case because(Int)
+    case followedDirectors
     /// Movies and shows from the watched history, newest first.
     case recentlyWatched
 }
@@ -60,6 +61,7 @@ struct HomeRowSpec: Identifiable, Hashable {
         case .collection: return "square.stack"
         case .tracker: return look == .ranked ? "chart.line.uptrend.xyaxis" : "list.bullet"
         case .because: return "sparkles"
+        case .followedDirectors: return "film"
         case .recentlyWatched: return "clock.arrow.circlepath"
         }
     }
@@ -78,7 +80,7 @@ struct HomeRowSpec: Identifiable, Hashable {
         case .tmdb(let list): return .tmdbList(list.rawValue)
         case .collection: return nil
         case .tracker(let source): return source
-        case .because: return nil
+        case .because, .followedDirectors: return nil
         case .recentlyWatched: return .recentlyWatched
         }
     }
@@ -128,6 +130,10 @@ extension AppModel {
         if trakt.isSignedIn && !merged {
             rows.append(HomeRowSpec(id: "trakt:watchlist", title: "Watchlist", tag: "Trakt", kind: .traktWatchlist,
                                     defaultOn: false, group: "Trakt"))
+        }
+        if hasTMDB, !followedDirectors.isEmpty {
+            rows.append(HomeRowSpec(id: "directors:unwatched", title: String(localized: "From Directors You Follow"),
+                                    kind: .followedDirectors, defaultOn: true, group: "For You"))
         }
         rows += traktRows
         rows += collectionRows.filter { !pinned.contains($0.id) }

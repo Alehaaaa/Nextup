@@ -13,12 +13,15 @@ struct TitleDetailView: View {
     @State var addonEpisodes: [Episode] = []
     @State var season: Int = 1
     let focusedEpisode: Episode?
+    let prefersFocusedPlayback: Bool
     @State private var didFocusEpisodeRail = false
     private enum FocusAnchor: Hashable { case episodeRail }
     @State var seasonEpisodes: [SeasonEpisodeKey: [Episode]] = [:]
     @State var failedEpisodeRequest: SeasonEpisodeKey?
     @State var episodeLoadAttempt = 0
     @State var didChooseSeason = false
+    /// A separate scroll target: moving the season rail never changes the selected season.
+    @State var seasonPickerScroll: Int?
     /// The episode the rail is scrolled to: the next one to watch when the page opens.
     @State var episodeScroll: String?
     /// Episodes whose spoilers were shown with Show Spoilers, by "S1E2", for as long as the page is open.
@@ -59,12 +62,13 @@ struct TitleDetailView: View {
     @State private var arrivedWith: URL?
 
     init(item: MediaItem, handoff: HeroHandoff? = nil,
-         animateHandoff: Bool = true, matchedArtwork: URL? = nil, focusedEpisode: Episode? = nil) {
+         animateHandoff: Bool = true, matchedArtwork: URL? = nil, focusedEpisode: Episode? = nil,
+         prefersFocusedPlayback: Bool = false) {
         self.focusedEpisode = focusedEpisode
+        self.prefersFocusedPlayback = prefersFocusedPlayback
         if let focusedEpisode {
             _season = State(initialValue: focusedEpisode.season)
             _episodeScroll = State(initialValue: focusedEpisode.id)
-            _didChooseSeason = State(initialValue: true)
         }
         _arrivedWith = State(initialValue: matchedArtwork)
         guard let handoff, handoff.item == item else {
@@ -259,9 +263,13 @@ struct TitleDetailView: View {
                         .disabled(loadingTrailer)
                 }
             }
-            if resumeEntry != nil {
-                Button(role: .destructive) { model.removeFromContinueWatching(item) } label: {
-                    Label("Remove from Continue Watching", systemImage: "xmark.circle")
+            if model.hiddenResumeTitles().contains(where: { $0.isSameTitle(as: item) }) {
+                Button { model.showResume(item) } label: {
+                    Label("Show in Continue Watching", systemImage: "eye")
+                }
+            } else if resumeEntry != nil {
+                Button { model.hideResume(item) } label: {
+                    Label("Hide from Continue Watching", systemImage: "eye.slash")
                 }
             }
         } label: {
@@ -354,7 +362,7 @@ struct TitleDetailView: View {
             self.error = error.localizedDescription
         }
         guard !Task.isCancelled else { return }
-        if item.kind == .series, !didChooseSeason {
+        if item.kind == .series, focusedEpisode == nil, !didChooseSeason {
             if let resume = nextUp?.season, seasonNumbers.contains(resume) { selectEpisodeSeason(resume) }
             else if let first = seasonNumbers.first { selectEpisodeSeason(first) }
         }

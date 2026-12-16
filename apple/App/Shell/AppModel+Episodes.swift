@@ -39,12 +39,11 @@ extension AppModel {
 
     /// A ready-to-play request for an episode: the downloaded file if there is one, else a source picked automatically.
     func playbackRequest(for item: MediaItem, episode: Episode) async throws -> PlaybackRequest {
-        let key = item.playbackKey(season: episode.season, episode: episode.number)
-        if let local = downloads.localURL(for: key) {
+        let target = SourceTarget(item: item, season: episode.season, episode: episode.number, episodeTitle: episode.title)
+        if let local = localPlaybackURL(for: target) {
             return PlaybackRequest(url: local, item: item, season: episode.season, episode: episode.number,
                                    episodeTitle: episode.title, sourceLabel: "Downloaded")
         }
-        let target = SourceTarget(item: item, season: episode.season, episode: episode.number, episodeTitle: episode.title)
         let source = try await playableSource(for: target)
         return PlaybackRequest(url: source.resolved.url, item: item, season: episode.season, episode: episode.number,
                                episodeTitle: episode.title, sourceLabel: source.label)

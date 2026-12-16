@@ -140,7 +140,7 @@ final class MPVSession {
         #endif
         let resume = request.isClip ? 0 : model.progress.position(for: request.item, season: request.season, episode: request.episode) ?? 0
         Log.info("Play \(request.displayTitle) · source \(request.sourceLabel ?? "-") · \(Log.redact(request.url))", "player")
-        player.load(request.url, startAt: resume > 15 ? resume : 0, audio: request.audioURL)
+        player.load(request.url, startAt: resume.isFinite && resume > 0 ? resume : 0, audio: request.audioURL)
         if !request.isClip { Task { await loadSubtitles() } }
         info = PlayerInfo(request: request)
         let tmdb = model.tmdb
@@ -385,6 +385,7 @@ final class MPVSession {
         guard !closed else { return }
         closed = true
         save(force: true)
+        if !request.isClip, started { model.profileSyncRequest += 1 }
         if started { scrobble(.stop) }
         tickTimer?.invalidate()
         nowPlaying?.stop()

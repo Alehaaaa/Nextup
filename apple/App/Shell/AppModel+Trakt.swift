@@ -16,6 +16,10 @@ struct TraktPausedEntry: Identifiable, Hashable {
     var id: String { item.id }
     var episodeArtwork: EpisodeArtworkRequest? { EpisodeArtworkRequest(season: season, number: episode, started: progress > 0) }
 
+    var resumeRoute: EpisodeTitleRoute? {
+        makeResumeEpisodeRoute(item, season: season, episode: episode, title: episodeTitle)
+    }
+
     var caption: String {
         var parts: [String] = []
         if upNext { parts.append("Next") }
@@ -31,6 +35,7 @@ struct TraktPausedEntry: Identifiable, Hashable {
 struct EpisodeTitleRoute: Hashable {
     var item: MediaItem
     var episode: Episode
+    var prefersFocusedPlayback = false
 }
 
 /// An upcoming episode from the Trakt calendar.
@@ -122,7 +127,7 @@ extension AppModel {
     }
 
     /// Movies and episodes paused on Trakt, most recent first, one entry per title.
-    func traktPaused() async throws -> [TraktPausedEntry] {
+    func traktPaused(includeArtwork: Bool = true) async throws -> [TraktPausedEntry] {
         guard trakt.isSignedIn else { return [] }
         await refreshWatchedHistory()
         var seen = Set<String>()
@@ -144,6 +149,7 @@ extension AppModel {
                 return TraktPausedEntry(item: item, season: entry.episode?.season, episode: entry.episode?.number,
                                         episodeTitle: entry.episode?.title, progress: entry.progress / 100, date: entry.paused_at)
             }
+        guard includeArtwork else { return entries }
         let items = await tmdb.withArtwork(entries.map(\.item))
         for index in entries.indices { entries[index].item = items[index] }
         return entries

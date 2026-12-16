@@ -46,8 +46,20 @@ struct BrowseView: View {
 
     private var displayed: [MediaItem] {
         if case .traktCalendar = source, calendarRevision != model.accountsRevision { return [] }
-        guard source.sortsLocally else { return items }
-        return sort.apply(items.filter { kindFilter.includes($0.kind) })
+        let visible: [MediaItem]
+        switch source {
+        case .continueWatching:
+            visible = model.continueCards().map(\.item)
+        case .traktPaused:
+            let hidden = model.hiddenResumeTitles()
+            visible = items.filter { item in !hidden.contains(where: { $0.isSameTitle(as: item) }) }
+        case .unwatchedByDirector:
+            visible = DirectorDiscovery.unwatched(items, history: model.watchedHistory)
+        default:
+            visible = items
+        }
+        guard source.sortsLocally else { return visible }
+        return sort.apply(visible.filter { kindFilter.includes($0.kind) })
     }
 
     var body: some View {
@@ -80,7 +92,13 @@ struct BrowseView: View {
                     ForEach(shown) { item in
                         posterLink(for: item)
                             .buttonStyle(.plain)
-                            .titleContextMenu(for: item) { TitleContextMenu(item: item) }
+                            .titleContextMenu(for: item) {
+                                if source == .continueWatching || source == .traktPaused {
+                                    TitleContextMenu(item: item) { model.hideResume(item) }
+                                } else {
+                                    TitleContextMenu(item: item)
+                                }
+                            }
                             .onAppear {
                                 if item.id == shown.last?.id { Task { await loadMore() } }
                             }
@@ -126,6 +144,7 @@ struct BrowseView: View {
         case .continueWatching: return "Titles you start watching show up here."
         case .watchlist, .allWatchlists: return "Add titles to your watchlist from their page or by holding a poster."
         case .favorites: return "Titles you mark as favorites show up here."
+        case .unwatchedByDirector: return String(localized: "No unwatched films by this director.")
         case .traktWatchlist, .traktPaused, .traktCalendar, .traktLibrary:
             return model.trakt.isSignedIn ? "Nothing on Trakt yet." : "Sign in to Trakt in Settings."
         case .recentlyWatched: return "Movies and episodes you finish show up here, with your whole Trakt history."
@@ -137,7 +156,10 @@ struct BrowseView: View {
 
     @ViewBuilder
     private func posterLink(for item: MediaItem) -> some View {
-        if let destination = calendarDestinations[item.id], calendarRevision == model.accountsRevision {
+        if source == .continueWatching,
+           let destination = model.continueCards().first(where: { $0.item.id == item.id })?.episodeRoute {
+            NavigationLink(value: destination) { PosterCard(item: item, caption: caption(for: item)) }
+        } else if let destination = calendarDestinations[item.id], calendarRevision == model.accountsRevision {
             NavigationLink(value: destination) { PosterCard(item: item, caption: caption(for: item)) }
         } else {
             NavigationLink(value: item) { PosterCard(item: item, caption: caption(for: item)) }
@@ -145,6 +167,8 @@ struct BrowseView: View {
     }
 
     private func caption(for item: MediaItem) -> String? {
+        if source == .continueWatching,
+           let card = model.continueCards().first(where: { $0.item.id == item.id }) { return card.caption }
         if let caption = captions[item.id] { return caption }
         return personCreditCaption(item, role: roles[item.id])
     }
@@ -382,6 +406,9 @@ struct BrowseView: View {
             person = detail
             roles = Dictionary(detail.credits.map { ($0.item.id, $0.role) }, uniquingKeysWith: { first, _ in first })
             return BrowsePage(items: detail.credits.map(\.item), hasMore: false)
+        case .unwatchedByDirector(let director):
+            let movies = try await tmdb.directedMovies(personID: director.id)
+            return BrowsePage(items: movies, hasMore: false)
         case .collection(let ref):
             let detail = try await tmdb.collection(id: ref.id)
             collection = detail
@@ -439,6 +466,7 @@ private func personCreditCaption(_ item: MediaItem, role: String?) -> String {
 /// The person's identity is available from the source immediately. The name, biography and
 /// Known For cards then fill in without replacing it with a loading overlay.
 private struct PersonHeader: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let ref: TMDBRef
     let detail: PersonDetail?
@@ -454,16 +482,7 @@ private struct PersonHeader: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
                 : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
             layout {
-                HeroImage(url: detail?.ref.imageURL ?? ref.imageURL) { _ in
-                    Color.primary.opacity(0.08).overlay {
-                        Image(systemName: "person.fill")
-                            .font(.title)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: portraitWidth, height: portraitWidth / Theme.posterAspect)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.corner))
-                .accessibilityHidden(true)
+                PersonPortrait(ref: detail?.ref ?? ref, fallbackURL: ref.imageURL, width: portraitWidth)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text(detail?.ref.name ?? ref.name)
@@ -482,6 +501,16 @@ private struct PersonHeader: View {
                         if let deathday = detail.deathday {
                             fact(String(localized: "Died \(deathday.formatted(date: .long, time: .omitted))"), symbol: "calendar")
                         }
+                    }
+                    let following = model.isFollowingDirector(ref.id)
+                    if following || detail?.hasDirectedMovies == true || detail?.knownFor == "Directing" {
+                        Button {
+                            model.toggleDirectorFollow(detail?.ref ?? ref)
+                        } label: {
+                            Label(following ? "Following" : "Follow Director", systemImage: following ? "checkmark" : "plus")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel(following ? "Unfollow director" : "Follow director")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -15,6 +15,11 @@ struct HomeSettingsView: View {
                 Text("Choose which rows Home shows and drag them into order. Edit Home at the bottom of Home does the same.")
             }
             Section {
+                NavigationLink("Followed Directors") { FollowedDirectorsSettingsView() }
+            } footer: {
+                Text("Follow directors on their profile pages to see their unwatched films on Home.")
+            }
+            Section {
                 NavigationLink { QuickAccessSettingsView() } label: {
                     LabeledContent("Quick Access", value: quickAccessSummary)
                 }
@@ -40,5 +45,27 @@ struct HomeSettingsView: View {
         case 1: return pinned[0].title
         default: return "\(pinned.count) pinned"
         }
+    }
+}
+
+private struct FollowedDirectorsSettingsView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        List {
+            if model.followedDirectors.isEmpty {
+                ContentUnavailableView("No Followed Directors", systemImage: "film",
+                                       description: Text("Open a director’s profile to follow them."))
+            }
+            ForEach(model.followedDirectors) { director in
+                LabeledContent {
+                    Button("Unfollow") { model.toggleDirectorFollow(director) }
+                        .accessibilityLabel("Unfollow \(director.name)")
+                } label: {
+                    Text(director.name)
+                }
+            }
+        }
+        .navigationTitle("Followed Directors")
     }
 }

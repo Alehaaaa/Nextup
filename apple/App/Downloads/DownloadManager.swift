@@ -17,13 +17,20 @@ struct DownloadRecord: Codable, Identifiable, Hashable {
     var totalBytes: Int64 = 0
     var error: String?
     var addedAt = Date()
+    /// Nil for older downloads, manual downloads, and files copied in through Files/Finder.
+    var automatic: Bool?
+    /// This item was requested using Best Source, so retry can resolve a new link.
+    var usesBestSource: Bool?
+    var needsNewSource: Bool?
+    var watchedSince: Date?
+    var automaticFile: DownloadFileIdentity?
     /// Session task while it runs (not meaningful across launches; re-matched by URL).
     var taskID: Int?
 
     /// Same key as playback, so resume positions are shared with streaming.
     var id: String { item.playbackKey(season: season, episode: episode) }
 
-    var fraction: Double { totalBytes > 0 ? Double(receivedBytes) / Double(totalBytes) : 0 }
+    var fraction: Double { totalBytes > 0 ? min(1, max(0, Double(receivedBytes) / Double(totalBytes))) : 0 }
 
     var episodeCode: String? {
         guard let season, let episode else { return nil }
@@ -33,6 +40,27 @@ struct DownloadRecord: Codable, Identifiable, Hashable {
     var displayTitle: String {
         guard let season, let episode else { return item.title }
         return Episode.formatLine(season: season, episode: episode, title: episodeTitle)
+    }
+}
+
+/// Only remove the original automatic file, not a replacement someone copied to the same path.
+struct DownloadFileIdentity: Codable, Hashable {
+    let volume: UInt64
+    let inode: UInt64
+    let size: Int64
+    let modifiedAt: Date
+
+    init?(_ url: URL) {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let volume = attributes[.systemNumber] as? NSNumber,
+              let inode = attributes[.systemFileNumber] as? NSNumber, inode.uint64Value != 0,
+              let bytes = attributes[.size] as? NSNumber,
+              let modifiedAt = attributes[.modificationDate] as? Date else { return nil }
+        self.volume = volume.uint64Value
+        self.inode = inode.uint64Value
+        self.size = bytes.int64Value
+        self.modifiedAt = modifiedAt
     }
 }
 
@@ -55,6 +83,32 @@ final class DownloadManager {
     @ObservationIgnored private var session: URLSession!
     @ObservationIgnored private let delegate = DownloadDelegate()
     @ObservationIgnored private var resumeData: [String: Data] = [:]
+    private(set) var resolving: Set<String> = []
+    private let budgetKey = "nextup.downloads.auto-budget"
+    private let cleanupKey = "nextup.downloads.auto-cleanup"
+    /// Device-local. Manual downloads are never blocked by this budget, but occupy it.
+    var automaticBudgetGB = 0 {
+        didSet { defaults.defaults.set(automaticBudgetGB, forKey: budgetKey); automaticHold = nil }
+    }
+    var removesWatchedAutomatic = false {
+        didSet {
+            defaults.defaults.set(removesWatchedAutomatic, forKey: cleanupKey)
+            if !removesWatchedAutomatic, oldValue {
+                for index in records.indices { records[index].watchedSince = nil }
+                save()
+            }
+        }
+    }
+    enum AutomaticHold: Equatable {
+        case budget, disk
+        var message: String {
+            switch self {
+            case .budget: return String(localized: "Automatic downloads are waiting for space in your download budget.")
+            case .disk: return String(localized: "Automatic downloads are waiting for free device storage.")
+            }
+        }
+    }
+    private(set) var automaticHold: AutomaticHold?
     @ObservationIgnored var backgroundCompletion: (() -> Void)?
     /// Set from Settings → Downloads; applied per request, so running downloads keep their setting.
     @ObservationIgnored var allowsCellular = true
@@ -73,6 +127,8 @@ final class DownloadManager {
 
     init(defaults: DefaultsStore) {
         self.defaults = defaults
+        automaticBudgetGB = defaults.defaults.integer(forKey: budgetKey)
+        removesWatchedAutomatic = defaults.defaults.bool(forKey: cleanupKey)
         records = defaults.load([DownloadRecord].self, key: key) ?? []
         autoRules = defaults.load([String: AutoDownloadRule].self, key: autoKey) ?? [:]
         let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
@@ -132,6 +188,10 @@ final class DownloadManager {
             records[index].filename = name
             records[index].totalBytes = size
             records[index].receivedBytes = size
+            // A file adopted from the folder is always safe from automatic cleanup.
+            records[index].automatic = nil
+            records[index].automaticFile = nil
+            records[index].watchedSince = nil
         } else {
             records.insert(record, at: 0)
         }
@@ -192,6 +252,10 @@ final class DownloadManager {
 
     func record(for id: String) -> DownloadRecord? { records.first { $0.id == id } }
 
+    func matchingRecord(_ item: MediaItem, season: Int?, episode: Int?) -> DownloadRecord? {
+        records.first { $0.season == season && $0.episode == episode && $0.item.isSameTitle(as: item) }
+    }
+
     func localURL(for id: String) -> URL? {
         guard let record = record(for: id), record.state == .finished else { return nil }
         let url = Self.folder.appendingPathComponent(record.filename)
@@ -215,23 +279,85 @@ final class DownloadManager {
 
     // MARK: Actions
 
-    func start(url: URL, item: MediaItem, season: Int?, episode: Int?, episodeTitle: String?, filename: String?) {
-        var record = DownloadRecord(item: item, season: season, episode: episode, episodeTitle: episodeTitle,
-                                    remoteURL: url, filename: Self.safeFilename(for: item, season: season, episode: episode,
-                                                                              original: filename ?? url.lastPathComponent))
-        if let existing = records.firstIndex(where: { $0.id == record.id }) {
-            if records[existing].state == .finished { return }
-            cancelTask(records[existing])
-            records.remove(at: existing)
+    @discardableResult
+    func start(url: URL, item: MediaItem, season: Int?, episode: Int?, episodeTitle: String?, filename: String?,
+               sizeBytes: Int64? = nil, automatic: Bool = false, usesBestSource: Bool = false) -> Bool {
+        let id = item.playbackKey(season: season, episode: episode)
+        let existing = record(for: id)
+        if let existing, existing.state == .finished {
+            if !automatic { keepDownload(id) }
+            return false
         }
-        let task = session.downloadTask(with: request(for: url))
+        if automatic, matchingRecord(item, season: season, episode: episode) != nil { return false }
+        let base = Self.safeFilename(for: item, season: season, episode: episode,
+                                     original: filename ?? url.lastPathComponent)
+        let name = existing?.filename ?? unusedFilename(base)
+        var record = DownloadRecord(item: item, season: season, episode: episode, episodeTitle: episodeTitle,
+                                    remoteURL: url, filename: name)
+        record.automatic = automatic ? true : nil
+        record.usesBestSource = usesBestSource ? true : nil
+        record.totalBytes = max(0, sizeBytes ?? 0)
+        guard canStart(record) else { return false }
+        if let existing { cancelTask(existing) }
+        resumeData[id] = nil
+        records.removeAll { $0.id == id }
+        enqueue(&record, resume: nil)
+        records.insert(record, at: 0)
+        save()
+        onStart?(record)
+        return true
+    }
+
+    private func enqueue(_ record: inout DownloadRecord, resume: Data?) {
+        let task = resume.map { session.downloadTask(withResumeData: $0) }
+            ?? session.downloadTask(with: request(for: record.remoteURL))
         task.taskDescription = record.id
         record.taskID = task.taskIdentifier
         record.state = .downloading
-        records.insert(record, at: 0)
-        save()
+        record.error = nil
+        record.needsNewSource = nil
+        if resume == nil { record.receivedBytes = 0 }
         task.resume()
-        onStart?(record)
+    }
+
+    private func unusedFilename(_ filename: String, excluding id: String? = nil) -> String {
+        let reserved = Set(records.filter { $0.id != id }.map { $0.filename.lowercased() })
+        let stem = (filename as NSString).deletingPathExtension
+        let ext = (filename as NSString).pathExtension
+        var name = filename
+        var index = 2
+        while reserved.contains(name.lowercased()) ||
+                FileManager.default.fileExists(atPath: Self.folder.appendingPathComponent(name).path) {
+            name = "\(stem) (\(index)).\(ext)"
+            index += 1
+        }
+        return name
+    }
+
+    private func committedSizes(excluding id: String) -> [Int64] {
+        records.filter { $0.id != id }.compactMap { record in
+            switch record.state {
+            case .finished: return max(record.totalBytes, record.receivedBytes)
+            case .downloading, .queued, .paused:
+                return OfflineQueuePolicy.reservation(expected: record.totalBytes, received: record.receivedBytes)
+            case .failed: return nil
+            }
+        }
+    }
+
+    private func canStart(_ record: DownloadRecord) -> Bool {
+        guard record.automatic == true else { return true }
+        let bytes = OfflineQueuePolicy.reservation(expected: record.totalBytes, received: record.receivedBytes)
+        if !OfflineQueuePolicy.fits(bytes, committed: committedSizes(excluding: record.id), budgetGB: automaticBudgetGB) {
+            automaticHold = .budget
+            return false
+        }
+        if !OfflineQueuePolicy.hasDiskSpace(for: max(bytes - record.receivedBytes, 0), free: Self.availableBytes) {
+            automaticHold = .disk
+            return false
+        }
+        automaticHold = nil
+        return true
     }
 
     // MARK: Auto-download
@@ -245,36 +371,118 @@ final class DownloadManager {
     }
 
     func pause(_ id: String) {
-        guard let record = record(for: id) else { return }
+        guard let record = record(for: id), record.state == .downloading || record.state == .queued,
+              let taskID = record.taskID else { return }
+        // Change state before asking URLSession; late progress/errors cannot undo the pause.
+        update(id) { $0.state = .paused }
         session.getAllTasks { tasks in
-            guard let task = tasks.first(where: { $0.taskDescription == id }) as? URLSessionDownloadTask else { return }
+            guard let task = tasks.first(where: { $0.taskIdentifier == taskID && $0.taskDescription == id })
+                    as? URLSessionDownloadTask else { return }
             task.cancel { data in
                 Task { @MainActor in
+                    guard let paused = self.record(for: id), paused.state == .paused, paused.taskID == taskID else { return }
                     self.resumeData[id] = data
-                    self.update(id) { $0.state = .paused }
+                    self.update(id) { $0.taskID = nil }
                 }
             }
         }
-        _ = record
     }
 
+    func needsFreshSource(for id: String) -> Bool {
+        guard let record = record(for: id), record.usesBestSource == true else { return false }
+        return record.needsNewSource == true || (record.state == .failed && resumeData[id] == nil)
+    }
+
+    func beginResolving(_ id: String) -> DownloadRecord? {
+        guard let record = record(for: id), record.state == .failed || record.state == .paused,
+              resolving.insert(id).inserted else { return nil }
+        return record
+    }
+
+    func endResolving(_ id: String) { resolving.remove(id) }
+
     func resume(_ id: String) {
-        guard let record = record(for: id) else { return }
-        let task: URLSessionDownloadTask
-        if let data = resumeData.removeValue(forKey: id) {
-            task = session.downloadTask(withResumeData: data)
-        } else {
-            task = session.downloadTask(with: request(for: record.remoteURL))
+        guard let record = record(for: id), record.state == .paused || record.state == .failed,
+              !resolving.contains(id) else { return }
+        resumeRecord(record)
+    }
+
+    func resumeWithFreshSource(_ expected: DownloadRecord, resolved: ResolvedStream) {
+        guard let record = record(for: expected.id), record == expected else { return }
+        var updated = record
+        updated.remoteURL = resolved.url
+        updated.totalBytes = max(0, resolved.sizeBytes ?? 0)
+        updated.receivedBytes = 0
+        resumeData[record.id] = nil
+        resumeRecord(updated)
+    }
+
+    func resolutionFailed(_ expected: DownloadRecord) {
+        guard let record = record(for: expected.id), record == expected else { return }
+        update(record.id) {
+            $0.state = .failed
+            $0.error = String(localized: "A fresh source couldn’t be opened. Try again or choose a different source.")
+            $0.needsNewSource = true
         }
-        task.taskDescription = id
-        update(id) { $0.state = .downloading; $0.error = nil; $0.taskID = task.taskIdentifier }
-        task.resume()
+    }
+
+    private func resumeRecord(_ record: DownloadRecord) {
+        guard canStart(record) else {
+            update(record.id) { $0.state = .failed; $0.error = automaticHold?.message }
+            return
+        }
+        var updated = record
+        enqueue(&updated, resume: resumeData.removeValue(forKey: record.id))
+        update(record.id) { $0 = updated }
+    }
+
+    func keepDownload(_ id: String) {
+        guard record(for: id)?.automatic == true else { return }
+        update(id) { $0.automatic = nil; $0.automaticFile = nil; $0.watchedSince = nil }
+    }
+
+    /// Start the retention clock when we first see it watched. Former/manual downloads have no
+    /// automatic provenance and are never candidates. Retain anything replaced outside Nextup.
+    func cleanWatchedAutomatic(now: Date = Date(), isWatched: (DownloadRecord) -> Bool) {
+        guard removesWatchedAutomatic else { return }
+        var changed = false
+        for record in records where record.automatic == true && record.state == .finished {
+            if !isWatched(record) {
+                if record.watchedSince != nil {
+                    update(record.id, persist: false) { $0.watchedSince = nil }
+                    changed = true
+                }
+                continue
+            }
+            let url = Self.folder.appendingPathComponent(record.filename)
+            guard let identity = record.automaticFile, DownloadFileIdentity(url) == identity else {
+                keepDownload(record.id)
+                continue
+            }
+            guard OfflineQueuePolicy.cleanupIsDue(watchedSince: record.watchedSince, now: now) else {
+                if record.watchedSince == nil {
+                    update(record.id, persist: false) { $0.watchedSince = now }
+                    changed = true
+                }
+                continue
+            }
+            do {
+                try FileManager.default.removeItem(at: url)
+                records.removeAll { $0.id == record.id }
+                changed = true
+            } catch {
+                Log.error("Automatic download cleanup: \(Log.describe(error))", "downloads")
+            }
+        }
+        if changed { save() }
     }
 
     func delete(_ id: String) {
         guard let record = record(for: id) else { return }
+        if record.state == .finished {
+            try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(record.filename))
+        }
         cancelTask(record)
-        try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(record.filename))
         resumeData[id] = nil
         records.removeAll { $0.id == id }
         save()
@@ -306,33 +514,59 @@ final class DownloadManager {
 
     // MARK: Delegate callbacks
 
-    fileprivate func progress(id: String, received: Int64, total: Int64) {
+    private func running(_ id: String, taskID: Int) -> DownloadRecord? {
+        guard let record = record(for: id), record.state == .downloading, record.taskID == taskID else { return nil }
+        return record
+    }
+
+    fileprivate func progress(id: String, taskID: Int, received: Int64, total: Int64) {
+        guard let record = running(id, taskID: taskID) else { return }
+        let size = OfflineQueuePolicy.reservation(expected: total > 0 ? total : record.totalBytes, received: received)
+        if record.automatic == true, !OfflineQueuePolicy.fits(size, committed: committedSizes(excluding: id), budgetGB: automaticBudgetGB) {
+            automaticHold = .budget
+            cancelTask(record)
+            failed(id: id, taskID: taskID, message: AutomaticHold.budget.message)
+            return
+        }
         update(id, persist: false) {
             $0.receivedBytes = received
             if total > 0 { $0.totalBytes = total }
-            $0.state = .downloading
         }
     }
 
-    fileprivate func finished(id: String, file: URL) {
-        guard let record = record(for: id) else {
-            try? FileManager.default.removeItem(at: file)
+    fileprivate func finished(id: String, taskID: Int, file: URL) {
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard let record = running(id, taskID: taskID) else { return }
+        guard let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0 else {
+            failed(id: id, taskID: taskID, message: String(localized: "The downloaded file was empty. Try another source."))
             return
         }
-        let destination = Self.folder.appendingPathComponent(record.filename)
-        try? FileManager.default.removeItem(at: destination)
+        if record.automatic == true,
+           !OfflineQueuePolicy.fits(Int64(size), committed: committedSizes(excluding: id), budgetGB: automaticBudgetGB) {
+            automaticHold = .budget
+            failed(id: id, taskID: taskID, message: AutomaticHold.budget.message)
+            return
+        }
+        let name = unusedFilename(record.filename, excluding: id)
+        let destination = Self.folder.appendingPathComponent(name)
         do {
             try FileManager.default.moveItem(at: file, to: destination)
-            update(id) { $0.state = .finished; $0.receivedBytes = max($0.receivedBytes, $0.totalBytes) }
+            let identity = record.automatic == true ? DownloadFileIdentity(destination) : nil
+            update(id) {
+                $0.filename = name; $0.state = .finished; $0.taskID = nil
+                $0.totalBytes = Int64(size); $0.receivedBytes = Int64(size); $0.automaticFile = identity
+            }
         } catch {
-            update(id) { $0.state = .failed; $0.error = error.localizedDescription }
+            failed(id: id, taskID: taskID, message: error.localizedDescription)
         }
     }
 
-    fileprivate func failed(id: String, error: Error, resumeData data: Data?) {
-        if (error as NSError).code == NSURLErrorCancelled, record(for: id)?.state == .paused { return }
-        if let data { resumeData[id] = data }
-        update(id) { $0.state = .failed; $0.error = error.localizedDescription }
+    fileprivate func failed(id: String, taskID: Int, message: String, resumeData data: Data? = nil, freshSource: Bool = false) {
+        guard running(id, taskID: taskID) != nil else { return }
+        resumeData[id] = freshSource ? nil : data
+        update(id) {
+            $0.state = .failed; $0.error = message; $0.taskID = nil; $0.needsNewSource = freshSource ? true : nil
+        }
     }
 
     fileprivate func sessionFinishedEvents() {
@@ -381,18 +615,24 @@ final class DownloadManager {
     private func save() { defaults.save(records, key: key) }
 
     private func cancelTask(_ record: DownloadRecord) {
+        guard let taskID = record.taskID else { return }
         let id = record.id
-        session.getAllTasks { tasks in tasks.filter { $0.taskDescription == id }.forEach { $0.cancel() } }
+        session.getAllTasks { tasks in
+            tasks.filter { $0.taskIdentifier == taskID && $0.taskDescription == id }.forEach { $0.cancel() }
+        }
     }
 
     /// After a relaunch: tasks still running in the session keep their records "downloading";
     /// records that lost their task become paused so the user can resume them.
     private func reconcile() {
+        let initial = records.filter { $0.state == .downloading || $0.state == .queued }
         session.getAllTasks { tasks in
-            let running = Set(tasks.compactMap(\.taskDescription))
             Task { @MainActor in
-                for record in self.records where record.state == .downloading && !running.contains(record.id) {
-                    self.update(record.id) { $0.state = .paused }
+                for record in initial {
+                    guard self.record(for: record.id)?.taskID == record.taskID,
+                          self.record(for: record.id)?.state == record.state else { continue }
+                    let running = tasks.contains { $0.taskDescription == record.id && $0.taskIdentifier == record.taskID }
+                    if !running { self.update(record.id) { $0.state = .paused; $0.taskID = nil } }
                 }
             }
         }
@@ -406,17 +646,30 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = downloadTask.taskDescription else { return }
+        let taskID = downloadTask.taskIdentifier
         Task { @MainActor [weak manager] in
-            manager?.progress(id: id, received: totalBytesWritten, total: totalBytesExpectedToWrite)
+            manager?.progress(id: id, taskID: taskID, received: totalBytesWritten, total: totalBytesExpectedToWrite)
         }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard let id = downloadTask.taskDescription else { return }
+        let taskID = downloadTask.taskIdentifier
         if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse,
-                                userInfo: [NSLocalizedDescriptionKey: "Server returned \(http.statusCode)"])
-            Task { @MainActor [weak manager] in manager?.failed(id: id, error: error, resumeData: nil) }
+            let code = http.statusCode
+            let message = String(localized: "Server returned \(code)")
+            let fresh = [401, 403, 404, 410, 416].contains(code)
+            Task { @MainActor [weak manager] in
+                manager?.failed(id: id, taskID: taskID, message: message, freshSource: fresh)
+            }
+            return
+        }
+        if let mime = downloadTask.response?.mimeType?.lowercased(),
+           ["text/html", "application/xhtml+xml", "application/json", "application/problem+json"].contains(mime) {
+            let message = String(localized: "The server didn’t return a video. Try another source.")
+            Task { @MainActor [weak manager] in
+                manager?.failed(id: id, taskID: taskID, message: message, freshSource: true)
+            }
             return
         }
         // The temporary file is deleted when this method returns, so move it first.
@@ -424,16 +677,24 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
         do {
             try FileManager.default.moveItem(at: location, to: staged)
         } catch {
-            Task { @MainActor [weak manager] in manager?.failed(id: id, error: error, resumeData: nil) }
+            let message = error.localizedDescription
+            Task { @MainActor [weak manager] in manager?.failed(id: id, taskID: taskID, message: message) }
             return
         }
-        Task { @MainActor [weak manager] in manager?.finished(id: id, file: staged) }
+        Task { @MainActor [weak manager] in
+            guard let manager else { try? FileManager.default.removeItem(at: staged); return }
+            manager.finished(id: id, taskID: taskID, file: staged)
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let id = task.taskDescription else { return }
         let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
-        Task { @MainActor [weak manager] in manager?.failed(id: id, error: error, resumeData: data) }
+        let taskID = task.taskIdentifier
+        let message = error.localizedDescription
+        Task { @MainActor [weak manager] in
+            manager?.failed(id: id, taskID: taskID, message: message, resumeData: data)
+        }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

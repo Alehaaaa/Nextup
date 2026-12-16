@@ -8,7 +8,8 @@ struct PlayerOverlayContext {
     let request: PlaybackRequest
     let position: Double
     let duration: Double
-    let info: PlayerInfo
+    let detailsFrame: CGRect
+    let detailTab: Binding<PlayerDetailTab>
     let showsPausedPanel: Bool
     let isCompact: Bool
     let isPaused: Bool
@@ -20,6 +21,22 @@ struct PlayerOverlayContext {
     let seek: (Double) -> Void
     /// Switches to another episode of the show being watched.
     var playEpisode: (Episode) -> Void = { _ in }
+}
+
+/// Shared coordinates and tab selection for overlays aligned with the player's normal details.
+enum PlayerOverlaySpace: Hashable { case player }
+
+enum PlayerDetailTab: String, Identifiable {
+    case info, insight, upNext
+    var id: String { rawValue }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .info: return "Info"
+        case .insight: return "InSight"
+        case .upNext: return "Up Next"
+        }
+    }
 }
 
 /// Extra layers over the video, above the picture and below the controls. Features register once at

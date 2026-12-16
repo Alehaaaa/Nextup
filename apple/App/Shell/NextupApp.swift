@@ -101,9 +101,12 @@ struct NextupApp: App {
                     guard !UserDefaults.standard.bool(forKey: MacLocalReset.marker) else { return }
                     #endif
                     if phase != .inactive { Task { await sync.syncNow() } }
-                    if phase == .active { Task { await model.refreshWatchedHistory() } }
                     if phase == .active {
-                        Task { await model.syncDownloadsFolder() }
+                        Task {
+                            await model.syncDownloadsFolder()
+                            await model.refreshWatchedHistory()
+                            await model.topUpAllAutoDownloads()
+                        }
                         Task { await prepareDefaultProviders() }
                         #if os(macOS)
                         if !sync.isConnected || sync.lastSync != nil {

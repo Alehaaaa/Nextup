@@ -9,7 +9,11 @@ struct ContinueCard: Identifiable, Hashable {
     var caption: String
     var date: Date
     var episodeArtwork: EpisodeArtworkRequest? = nil
+    var episodeTitle: String? = nil
     var id: String { item.id }
+    var episodeRoute: EpisodeTitleRoute? {
+        makeResumeEpisodeRoute(item, season: episodeArtwork?.season, episode: episodeArtwork?.number, title: episodeTitle)
+    }
 }
 
 /// What follows a finished episode.
@@ -21,35 +25,78 @@ enum NextEpisode: Hashable {
     case unknown
 }
 
+func makeResumeEpisodeRoute(_ item: MediaItem, season: Int?, episode: Int?, title: String?) -> EpisodeTitleRoute? {
+    guard let season, let episode else { return nil }
+    return EpisodeTitleRoute(item: item, episode: Episode(season: season, number: episode, title: title ?? ""), prefersFocusedPlayback: true)
+}
+
 extension AppModel {
+    func hiddenResumeTitles() -> [MediaItem] {
+        _ = resumeVisibilityRevision
+        return progress.visibility().filter(\.hidden).map(\.item)
+    }
+
+    func hideResume(_ item: MediaItem) {
+        let change = ResumeVisibility(item: item, hidden: true, updatedAt: nextVisibilityDate(for: item))
+        progress.setVisibility([change])
+        resumeVisibilityRevision += 1
+        profileSyncRequest += 1
+        resumeUndo = change
+    }
+
+    func showResume(_ item: MediaItem) {
+        progress.setVisibility([ResumeVisibility(item: item, hidden: false, updatedAt: nextVisibilityDate(for: item))])
+        resumeVisibilityRevision += 1
+        profileSyncRequest += 1
+        if resumeUndo?.item.isSameTitle(as: item) == true { resumeUndo = nil }
+    }
+
+    func undoResumeHide(_ change: ResumeVisibility) {
+        guard resumeUndo == change else { return }
+        if progress.visibility().first(where: { $0.item.isSameTitle(as: change.item) })?.updatedAt == change.updatedAt {
+            showResume(change.item)
+        }
+        resumeUndo = nil
+    }
+
+    private func nextVisibilityDate(for item: MediaItem) -> Date {
+        max(Date(), (progress.visibility().first { $0.item.isSameTitle(as: item) }?.updatedAt ?? .distantPast)
+            .addingTimeInterval(0.001))
+    }
+
+
     /// Continue Watching as shown. Finished titles never stay with a full bar: a movie leaves, and
     /// a show moves on to its next episode, or leaves when there is none out yet.
     func continueCards() -> [ContinueCard] {
-        continueWatching().compactMap { entry in
+        let hidden = hiddenResumeTitles()
+        return continueWatching().compactMap { entry in
+            guard !hidden.contains(where: { $0.isSameTitle(as: entry.item) }) else { return nil }
             guard isDone(entry) else {
                 var caption = Format.remaining(position: entry.position, duration: entry.duration)
                 if let season = entry.season, let episode = entry.episode {
                     caption = Episode.formatLine(season: season, episode: episode, title: entry.episodeTitle)
                 }
                 return ContinueCard(item: entry.item, progress: entry.fraction, caption: caption, date: entry.updatedAt,
-                                    episodeArtwork: EpisodeArtworkRequest(season: entry.season, number: entry.episode, started: entry.position > 0))
+                                    episodeArtwork: EpisodeArtworkRequest(season: entry.season, number: entry.episode, started: entry.position > 0), episodeTitle: entry.episodeTitle)
             }
             guard let last = lastFinished(entry) else { return nil }
             let line: String
             let artwork: EpisodeArtworkRequest?
+            var title: String?
             switch nextEpisodes[entry.item.playbackKey(season: last.season, episode: last.episode)] {
             case .episode(let next):
                 if let airDate = next.airDate, airDate > Date() { return nil }
                 let hidden = next.title.isEmpty || hidesSpoilers(entry.item, season: next.season, episode: next.number)
                 line = Episode.formatLine(season: next.season, episode: next.number, title: hidden ? nil : next.title)
                 artwork = EpisodeArtworkRequest(episode: next)
+                title = hidden ? nil : next.title
             case .unknown:
                 line = Episode.formatCode(season: last.season, episode: last.episode + 1)
-                artwork = EpisodeArtworkRequest(season: last.season, number: last.episode + 1)
+                artwork = nil
             case .some(.none), nil:
                 return nil
             }
-            return ContinueCard(item: entry.item, progress: 0, caption: "Next · \(line)", date: entry.updatedAt, episodeArtwork: artwork)
+            return ContinueCard(item: entry.item, progress: 0, caption: "Next · \(line)", date: entry.updatedAt, episodeArtwork: artwork, episodeTitle: title)
         }
     }
 
