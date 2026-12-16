@@ -17,7 +17,8 @@ permissions:
 jobs:
   signed-update:
     if: github.repository == 'Alehaaaa/nextup' && (github.ref == 'refs/heads/mac/trial' || github.ref == 'refs/heads/mac/normal')
-    runs-on: macos-26
+    # Build both architectures; use Intel hosted capacity when arm64 is unavailable.
+    runs-on: macos-26-intel
     timeout-minutes: 90
     environment: ${{ github.ref_name == 'mac/trial' && 'nextup-mac-trial-updates' || 'nextup-mac-normal-updates' }}
     permissions:
