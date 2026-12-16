@@ -63,6 +63,9 @@ struct NextupApp: App {
         _model = State(initialValue: model)
         _sync = State(initialValue: SyncController(model: model))
         XRayFeature.register(model: model)
+        #if os(macOS) && canImport(Sparkle)
+        _ = MacUpdateChannel.shared
+        #endif
     }
 
     private static var logHeader: String {
@@ -158,6 +161,9 @@ struct NextupApp: App {
         #if os(macOS)
         .defaultSize(width: 1280, height: 800)
         .commands {
+            #if canImport(Sparkle)
+            CommandGroup(after: .appInfo) { MacUpdateButton() }
+            #endif
             NextupCommands()
             PlaybackCommands()
             CommandGroup(replacing: .appSettings) { OpenSettingsCommand() }

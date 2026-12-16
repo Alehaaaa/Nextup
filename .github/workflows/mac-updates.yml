@@ -1,0 +1,134 @@
+name: Mac signed updates
+on:
+  push:
+    branches: [mac/trial, mac/normal]
+    paths:
+      - "apple/**"
+      - "scripts/mac/**"
+      - ".github/workflows/mac-updates.yml"
+
+concurrency:
+  group: mac-signed-updates-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  signed-update:
+    if: github.repository == 'Alehaaaa/nextup' && (github.ref == 'refs/heads/mac/trial' || github.ref == 'refs/heads/mac/normal')
+    runs-on: macos-26
+    timeout-minutes: 90
+    environment: ${{ github.ref_name == 'mac/trial' && 'nextup-mac-trial-updates' || 'nextup-mac-normal-updates' }}
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the exact source revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select this branch's update channel
+        env:
+          PUBLIC_KEY: ${{ vars.NEXTUP_MAC_UPDATE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF_NAME" in
+            mac/trial) edition=trial; scheme=Nextup-macOS-Trial; bundle=com.alehaaaa.nextup.native.trial.preview ;;
+            mac/normal) edition=normal; scheme=Nextup-macOS; bundle=com.alehaaaa.nextup.native ;;
+            *) exit 1 ;;
+          esac
+          printf '%s' "$PUBLIC_KEY" | grep -Eq '^[A-Za-z0-9+/]{43}=$'
+          build=$((1000 + GITHUB_RUN_NUMBER))
+          tag="nextup-mac-$edition-$build"
+          {
+            echo "EDITION=$edition"
+            echo "SCHEME=$scheme"
+            echo "BUNDLE_ID=$bundle"
+            echo "BUILD_NUMBER=$build"
+            echo "RELEASE_TAG=$tag"
+            echo "FEED=https://raw.githubusercontent.com/$GITHUB_REPOSITORY/refs/heads/$GITHUB_REF_NAME/updates/macos/appcast.xml"
+          } >> "$GITHUB_ENV"
+      - name: Build and verify the universal app
+        working-directory: apple
+        env:
+          PUBLIC_KEY: ${{ vars.NEXTUP_MAC_UPDATE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+          invite_origin=""
+          if [[ "$EDITION" == trial ]]; then invite_origin=https://nextup-trial.alehaaaa.workers.dev; fi
+          xcodebuild -project Nextup.xcodeproj -scheme "$SCHEME" -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build/mac-updates \
+            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=- PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO MARKETING_VERSION="0.1.$BUILD_NUMBER" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" TMDB_READ_ACCESS_TOKEN= \
+            NEXTUP_TRIAL_INVITE_ORIGIN="$invite_origin" NEXTUP_MAC_UPDATE_FEED="$FEED" \
+            NEXTUP_MAC_UPDATE_PUBLIC_KEY="$PUBLIC_KEY" build
+          app="$PWD/build/mac-updates/Build/Products/Release/Nextup.app"
+          p="$app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$p")" = "$BUNDLE_ID"
+          test "$(plutil -extract SUFeedURL raw "$p")" = "$FEED"
+          test "$(plutil -extract SUPublicEDKey raw "$p")" = "$PUBLIC_KEY"
+          test -d "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc"
+          test -z "$(plutil -extract NXTMDBToken raw "$p" 2>/dev/null || true)"
+          if [[ "$EDITION" == normal ]] && plutil -extract NXTrialInviteOrigin raw "$p" >/dev/null 2>&1; then
+            echo "Trial configuration is present in regular Nextup." >&2; exit 1
+          fi
+          echo "MAC_APP=$app" >> "$GITHUB_ENV"
+      - name: Verify the official signing toolkit and prepare the DMG
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/nextup-sparkle-tools"
+          mkdir -p "$d"
+          curl -fLsS https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-2.11.0.tar.xz -o "$d/Sparkle.tar.xz"
+          printf '34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e  %s\n' "$d/Sparkle.tar.xz" | shasum -a 256 -c -
+          tar -xf "$d/Sparkle.tar.xz" -C "$d"
+          python3 -m venv "$RUNNER_TEMP/nextup-dmg"
+          "$RUNNER_TEMP/nextup-dmg/bin/pip" install 'dmgbuild==1.6.7'
+          out="$RUNNER_TEMP/nextup-mac-release"
+          mkdir -p "$out"
+          "$RUNNER_TEMP/nextup-dmg/bin/dmgbuild" -s apple/Design/NextupDMGSettings.py -D "app=$MAC_APP" Nextup "$out/Nextup.dmg"
+          hdiutil verify "$out/Nextup.dmg"
+          echo "SPARKLE_TOOLS=$d/bin" >> "$GITHUB_ENV"
+          echo "UPDATE_OUT=$out" >> "$GITHUB_ENV"
+      - name: Sign the update archive and verify the signed feed
+        env:
+          SPARKLE_ED_SEED: ${{ secrets.NEXTUP_MAC_ED_SEED }}
+        run: |
+          bash scripts/mac/build-sparkle-update.sh "$MAC_APP" "$UPDATE_OUT" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
+      - name: Retain signed build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nextup-Mac-${{ env.EDITION }}-${{ env.BUILD_NUMBER }}
+          path: ${{ env.UPDATE_OUT }}
+          if-no-files-found: error
+      - name: Publish only to this branch's signed feed
+        if: vars.NEXTUP_MAC_RELEASE_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)"
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "This source revision was superseded; no release or feed was published."
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" "$UPDATE_OUT/Nextup.zip" "$UPDATE_OUT/Nextup.dmg" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Nextup for Mac ($EDITION) 0.1.$BUILD_NUMBER" \
+            --notes "Universal macOS build from $GITHUB_REF_NAME. Requires macOS 26 or newer."
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '[.assets[].name] | index("Nextup.zip") != null and index("Nextup.dmg") != null' | grep -Fx true
+          path="repos/$GITHUB_REPOSITORY/contents/updates/macos/appcast.xml"
+          existing="$(gh api "$path?ref=$GITHUB_REF_NAME" --jq .sha 2>/dev/null || true)"
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)"
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "The branch advanced during publication; its feed was not changed."
+            exit 0
+          fi
+          data=(--raw-field "message=Publish $RELEASE_TAG update feed [skip ci]" --raw-field "branch=$GITHUB_REF_NAME")
+          data+=(--raw-field "content=$(base64 < "$UPDATE_OUT/appcast.xml" | tr -d '\n')")
+          if [[ -n "$existing" ]]; then data+=(--raw-field "sha=$existing"); fi
+          gh api --method PUT "$path" "${data[@]}" --jq '.commit.sha'

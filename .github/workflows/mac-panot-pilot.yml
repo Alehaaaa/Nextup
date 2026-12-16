@@ -38,7 +38,7 @@ jobs:
             TMDB_READ_ACCESS_TOKEN= NEXTUP_TRIAL_INVITE_ORIGIN="$INVITE_ORIGIN" build | tee build-panot.log
           app="build/panot/Build/Products/Release/Nextup.app"
           plist="$app/Contents/Info.plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.alehaaaa.nextup.native.trial
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.alehaaaa.nextup.native.trial.preview
           test "$(/usr/libexec/PlistBuddy -c 'Print :NXTrialInviteOrigin' "$plist")" = "$INVITE_ORIGIN"
           test -z "$(/usr/libexec/PlistBuddy -c 'Print :NXTMDBToken' "$plist" 2>/dev/null || true)"
           archs="$(xcrun lipo -archs "$app/Contents/MacOS/Nextup")"
