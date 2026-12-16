@@ -10,6 +10,7 @@ final class SyncController {
     private let model: AppModel
     var account: WebDAVAccount { didSet { model.defaults.save(account, key: Self.accountKey) } }
     private(set) var isSyncing = false
+    private var profileSyncQueued = false
     private(set) var lastSync: Date? { didSet { model.defaults.defaults.set(lastSync?.timeIntervalSince1970, forKey: Self.lastSyncKey) } }
     private(set) var lastError: String?
     /// Mirrors whether the Keychain holds a password, so views update when it changes.
@@ -50,24 +51,80 @@ final class SyncController {
         lastError = nil
     }
 
+    func requestProfileSync() async {
+        if isSyncing { profileSyncQueued = true }
+        else { await syncNow() }
+    }
+
     /// Pull, merge, push. Quiet when sync is not set up.
     func syncNow() async {
         guard !isSyncing, let client = try? client() else { return }
+        let profile = account
         isSyncing = true
-        defer { isSyncing = false }
+        defer {
+            isSyncing = false
+            if profileSyncQueued {
+                profileSyncQueued = false
+                if isConnected && account == profile { Task { await syncNow() } }
+            }
+        }
         do {
-            let merged = try await NativeSync.sync(local: model.syncState(), client: client, folder: account.folder)
-            if merged != model.syncState() { model.apply(merged) }
+            try await syncSnapshot(client, profile: profile)
+            guard isConnected, account == profile else { return }
             // After the native merge, so what the other devices saved is in place first; then push
             // anything the Flutter app's sync added.
             if await fillFromFlutter(client: client) {
-                let again = try await NativeSync.sync(local: model.syncState(), client: client, folder: account.folder)
-                if again != model.syncState() { model.apply(again) }
+                try await syncSnapshot(client, profile: profile)
             }
+            guard isConnected, account == profile else { return }
+            try await syncSources(client, profile: profile)
+            guard isConnected, account == profile else { return }
+            try await syncFollows(client, profile: profile)
+            guard isConnected, account == profile else { return }
             lastSync = Date()
             lastError = nil
         } catch {
             lastError = error.localizedDescription
+        }
+    }
+
+    private func syncFollows(_ client: WebDAVClient, profile: WebDAVAccount) async throws {
+        while isConnected, account == profile, !Task.isCancelled {
+            let before = model.directorFollows
+            let synced = try await NativeSync.syncDirectorFollows(before, client: client, folder: profile.folder)
+            guard isConnected, account == profile, !Task.isCancelled else { return }
+            let current = model.directorFollows
+            let resolved = DirectorFollow.merged(synced + current)
+            if resolved != current { model.directorFollows = resolved }
+            if resolved == synced { return }
+        }
+    }
+
+    private func syncSources(_ client: WebDAVClient, profile: WebDAVAccount) async throws {
+        // Editing Settings during a pull must not undo the edit. Take another snapshot
+        // in that case so the latest local choices can still reach the server.
+        while isConnected, account == profile, !Task.isCancelled {
+            let local = model.sourcePreferencesState()
+            let merged = try await NativeSync.syncSourcePreferences(local: local, client: client, folder: profile.folder)
+            guard isConnected, account == profile, !Task.isCancelled else { return }
+            guard local == model.sourcePreferencesState() else { continue }
+            if let merged, merged != local { model.applySourcePreferences(merged) }
+            return
+        }
+    }
+
+    private func syncSnapshot(_ client: WebDAVClient, profile: WebDAVAccount) async throws {
+        while isConnected, account == profile, !Task.isCancelled {
+            let local = model.syncState()
+            let merged = try await NativeSync.sync(local: local, client: client, folder: profile.folder)
+            guard isConnected, account == profile, !Task.isCancelled else { return }
+            let current = model.syncState()
+            let resolved = current.merged(with: merged)
+            if resolved != current {
+                model.apply(resolved, preservingTrakt: current.secrets[SecretKey.traktSession] != local.secrets[SecretKey.traktSession])
+            }
+            // Changes since the request started still need to reach the server.
+            if resolved == merged { return }
         }
     }
 

@@ -6,8 +6,12 @@ struct DownloadSettingsView: View {
 
     var body: some View {
         @Bindable var model = model
+        @Bindable var downloads = model.downloads
         Form {
             Section {
+                Picker("When You Press Download", selection: $model.preferences.downloadMode) {
+                    ForEach(DownloadMode.allCases) { Text($0.title).tag($0) }
+                }
                 Picker("For Shows", selection: $model.preferences.seriesDownload) {
                     ForEach(SeriesDownload.allCases) { Text($0.title).tag($0) }
                 }
@@ -16,7 +20,7 @@ struct DownloadSettingsView: View {
                             value: $model.preferences.nextEpisodeCount, in: 2...20)
                 }
             } footer: {
-                Text("Several episodes always use the best source for each. What a single Download does is set in Sources & Filters.")
+                Text("When you download several episodes at once, Nextup automatically picks the best source for each.")
             }
 
             Section {
@@ -29,6 +33,24 @@ struct DownloadSettingsView: View {
                 #endif
             } footer: {
                 Text("Applies when Nextup picks the source. Sources you choose yourself download as they are.")
+            }
+
+            Section {
+                Picker("Storage Budget", selection: $downloads.automaticBudgetGB) {
+                    Text("No Limit").tag(0)
+                    ForEach([2, 5, 10, 20, 50, 100], id: \.self) { size in
+                        Text("\(size) GB").tag(size)
+                    }
+                }
+                Toggle("Remove Watched Auto-Downloads", isOn: $downloads.removesWatchedAutomatic)
+            } header: {
+                Text("Automatic Downloads")
+            } footer: {
+                Text("The budget applies on this device and only limits automatic downloads. After 24 hours, Nextup can remove watched episodes it downloaded automatically. It never removes files you downloaded or added yourself.")
+            }
+            .onChange(of: downloads.automaticBudgetGB) { _, _ in Task { await model.topUpAllAutoDownloads() } }
+            .onChange(of: downloads.removesWatchedAutomatic) { _, enabled in
+                if enabled { model.cleanWatchedDownloads() }
             }
 
             Section {

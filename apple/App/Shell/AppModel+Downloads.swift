@@ -29,48 +29,135 @@ extension AppModel {
         if count > 0 { Task { await topUpAutoDownloads(for: item) } }
     }
 
-    /// Every show with auto-download, when the app opens.
+    /// Low-cost for users without auto rules or downloaded episodes eligible for cleanup.
     func topUpAllAutoDownloads() async {
-        for rule in downloads.autoRules.values { await topUpAutoDownloads(for: rule.item) }
+        cleanWatchedDownloads()
+        guard !downloads.autoRules.isEmpty, !autoDownloadBatchRunning else { return }
+        autoDownloadBatchRunning = true
+        defer { autoDownloadBatchRunning = false }
+        let account = accountsRevision
+        let remote = (try? await traktPaused(includeArtwork: false)) ?? []
+        guard !Task.isCancelled, accountsRevision == account else { return }
+        for rule in Array(downloads.autoRules.values) {
+            guard !Task.isCancelled, accountsRevision == account else { return }
+            let paused = remote.first { $0.item.isSameTitle(as: rule.item) }
+            await topUpAutoDownloads(for: rule.item, paused: paused)
+        }
     }
 
-    /// Queues whichever of the show's next episodes aren't on the device yet: from the episode
-    /// Play would start (where Continue Watching is, else the first), as many as the show keeps.
-    /// Already-downloaded episodes count; unaired ones stop the list.
-    func topUpAutoDownloads(for item: MediaItem) async {
+    /// Start watching from a current local/Trakt pause, or the first episode after the furthest
+    /// completed one. Metadata is fetched at most once per season per pass.
+    func topUpAutoDownloads(for item: MediaItem, paused: TraktPausedEntry? = nil) async {
+        guard downloads.autoDownloadCount(for: item.id) > 0 else { return }
+        guard autoDownloadsRunning.insert(item.id).inserted else {
+            autoDownloadsPending.insert(item.id)
+            return
+        }
+        defer {
+            autoDownloadsRunning.remove(item.id)
+            if autoDownloadsPending.remove(item.id) != nil, !Task.isCancelled {
+                Task { await topUpAutoDownloads(for: item) }
+            }
+        }
         let count = downloads.autoDownloadCount(for: item.id)
-        guard count > 0, autoDownloadsRunning.insert(item.id).inserted else { return }
-        defer { autoDownloadsRunning.remove(item.id) }
-        var upcoming: [Episode] = []
-        var next = await firstEpisodeToKeep(item)
-        while let episode = next, upcoming.count < count {
-            if let aired = episode.airDate, aired > Date() { break }
-            upcoming.append(episode)
-            next = await nextEpisode(after: item, season: episode.season, episode: episode.number)
+        let account = accountsRevision
+        func stillValid() -> Bool {
+            !Task.isCancelled && accountsRevision == account && downloads.autoDownloadCount(for: item.id) == count
         }
-        let missing = upcoming.filter { downloads.record(for: item.playbackKey(season: $0.season, episode: $0.number)) == nil }
-        guard !missing.isEmpty else { return }
-        let started = await downloadEpisodes(item: item, episodes: missing)
-        Log.info("Auto-download \(item.title): queued \(started) of \(missing.count) episodes", "downloads")
+        let local = resumeEntry(for: item)
+        let localPartial: (season: Int, episode: Int, date: Date)? = local.flatMap { entry in
+            guard let season = entry.season, let episode = entry.episode, season > 0,
+                  !entry.isFinished, entry.position > 0,
+                  !watchedHistory.isWatched(item, season: season, episode: episode, since: entry.updatedAt) else { return nil }
+            return (season, episode, entry.updatedAt)
+        }
+        let traktPartial: (season: Int, episode: Int, date: Date)? = paused.flatMap { entry in
+            guard let season = entry.season, let episode = entry.episode, let date = entry.date,
+                  season > 0, entry.progress > 0 else { return nil }
+            return (season, episode, date)
+        }
+        let resume = [localPartial, traktPartial].compactMap { $0 }.max { $0.date < $1.date }
+        let last = watchedHistory.furthestEpisode(of: item)
+        let firstSeason = resume?.season ?? last?.season ?? 1
+        guard firstSeason > 0, firstSeason <= Int.max - 6 else { return }
+        let after = resume.map { max($0.episode, 1) - 1 } ?? last?.episode ?? 0
+
+        var remaining = count
+        var attempts = 0
+        for offset in 0..<6 {
+            let season = firstSeason + offset
+            guard let entries = await episodes(of: item, season: season), !entries.isEmpty, stillValid() else { return }
+            let ordered = OfflineQueuePolicy.airedEpisodes(entries, season: season, after: offset == 0 ? after : 0, asOf: Date())
+            for episode in ordered.episodes {
+                guard stillValid() else { return }
+                let isResume = resume?.season == episode.season && resume?.episode == episode.number
+                if !isResume && watchedHistory.isEpisodeWatched(item, season: episode.season, episode: episode.number)
+                    && !watchedHistory.isMarkedUnwatched(item, season: episode.season, episode: episode.number) { continue }
+                if let current = downloads.matchingRecord(item, season: episode.season, episode: episode.number) {
+                    // A failed download needs the user's explicit Retry, and doesn't fill the queue.
+                    if current.state != .failed { remaining -= 1 }
+                } else {
+                    // A provider outage shouldn't turn an offline top-up into a full-season crawl.
+                    guard attempts < count + 3 else { return }
+                    attempts += 1
+                    let target = SourceTarget(item: item, season: episode.season, episode: episode.number,
+                                              episodeTitle: episode.title, intent: .download)
+                    if await downloadAutomatically(target, automatic: true, shouldStart: stillValid) { remaining -= 1 }
+                    if downloads.automaticHold != nil { return }
+                }
+                if remaining <= 0 { return }
+            }
+            if ordered.reachedFuture { return }
+        }
     }
 
-    private func firstEpisodeToKeep(_ item: MediaItem) async -> Episode? {
-        if let entry = resumeEntry(for: item), let s = entry.season, let e = entry.episode {
-            if entry.isFinished { return await nextEpisode(after: item, season: s, episode: e) }
-            if let current = await episodes(of: item, season: s)?.first(where: { $0.number == e }) { return current }
+    func cleanWatchedDownloads() {
+        // Don't remove files while they're open in the embedded player, even after the end mark.
+        guard nowPlaying == nil else { return }
+        let history = watchedHistory
+        let verifiedTrakt = trakt.isSignedIn && verifiedTraktHistoryRevision == accountsRevision ? history.trakt : .init()
+        let confirmed = WatchedHistory(trakt: verifiedTrakt, local: history.local)
+        downloads.cleanWatchedAutomatic { record in
+            guard let season = record.season, let episode = record.episode,
+                  !history.isMarkedUnwatched(record.item, season: season, episode: episode),
+                  confirmed.isEpisodeWatched(record.item, season: season, episode: episode) else { return false }
+            if let progress = resumeEntry(for: record.item), !progress.isFinished,
+               progress.season == season, progress.episode == episode,
+               !confirmed.isWatched(record.item, season: season, episode: episode, since: progress.updatedAt) {
+                return false // rewatching a previously finished episode
+            }
+            return true
         }
-        return await episodes(of: item, season: 1)?.min { $0.number < $1.number }
     }
 
-    /// Downloads one movie or episode with the best source. Returns false when nothing could be opened.
+    /// Best Source retries resolve a fresh link when the saved request cannot be resumed.
+    /// An explicit source selection is never silently replaced with another provider.
+    func resumeDownload(_ id: String) {
+        guard downloads.needsFreshSource(for: id) else { downloads.resume(id); return }
+        guard let record = downloads.beginResolving(id) else { return }
+        let account = accountsRevision
+        Task {
+            defer { downloads.endResolving(id) }
+            let target = SourceTarget(item: record.item, season: record.season, episode: record.episode,
+                                      episodeTitle: record.episodeTitle, intent: .download)
+            let resolved = try? await autoResolve(target, freshSources: true)
+            guard !Task.isCancelled, account == accountsRevision else { return }
+            if let resolved { downloads.resumeWithFreshSource(record, resolved: resolved) }
+            else { downloads.resolutionFailed(record) }
+        }
+    }
+
+    /// Downloads one movie or episode with the best source. Automatic provenance is reserved
+    /// for a show the user explicitly asked Nextup to keep topped up.
     @discardableResult
-    func downloadAutomatically(_ target: SourceTarget) async -> Bool {
+    func downloadAutomatically(_ target: SourceTarget, automatic: Bool = false,
+                               shouldStart: @MainActor () -> Bool = { true }) async -> Bool {
         var target = target
         target.intent = .download
-        guard let resolved = try? await autoResolve(target) else { return false }
-        downloads.start(url: resolved.url, item: target.item, season: target.season, episode: target.episode,
-                        episodeTitle: target.episodeTitle, filename: resolved.filename)
-        return true
+        guard let resolved = try? await autoResolve(target), !Task.isCancelled, shouldStart() else { return false }
+        return downloads.start(url: resolved.url, item: target.item, season: target.season, episode: target.episode,
+                               episodeTitle: target.episodeTitle, filename: resolved.filename, sizeBytes: resolved.sizeBytes,
+                               automatic: automatic, usesBestSource: true)
     }
 
     /// Queues several episodes, picking sources automatically. Returns how many started.

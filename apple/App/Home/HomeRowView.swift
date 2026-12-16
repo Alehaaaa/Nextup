@@ -24,31 +24,36 @@ struct HomeRowView: View {
         let revision = model.accountsRevision
         if state.accountsRevision == revision { return state }
         if let cached = model.homeRowCache[row.id], cached.accountsRevision == revision { return cached }
-        return HomeRowState()
+        let saved = model.savedPublicHomeRow(row)
+        return saved.isEmpty ? HomeRowState() : HomeRowState(accountsRevision: revision, items: saved)
     }
     private var items: [MediaItem] { current.items }
     private var paused: [TraktPausedEntry] { current.paused }
 
     /// This device's progress and Trakt's (paused anywhere, or the next episode of a show watched
     /// elsewhere) by date, one card per title: whichever saw the title last wins.
-    private var mergedContinueWatching: [MergedResume] {
-        var merged: [(card: MergedResume, date: Date)] = model.continueCards().map { card in
+    private func mergedContinueWatching(kind: MediaKind?) -> [MergedResume] {
+        var merged: [(card: MergedResume, date: Date)] = model.continueCards().filter { kind == nil || $0.item.kind == kind }.map { card in
             (MergedResume(item: card.item, progress: card.progress, caption: card.caption, localItem: card.item,
-                          episodeArtwork: card.episodeArtwork), card.date)
+                          episodeArtwork: card.episodeArtwork, episodeRoute: card.episodeRoute), card.date)
         }
-        for entry in paused {
+        guard kind == nil, !paused.isEmpty else { return merged.map(\.card) }
+        let hidden = model.hiddenResumeTitles()
+        for entry in paused where !hidden.contains(where: { $0.isSameTitle(as: entry.item) }) {
             let date = entry.date ?? .distantPast
             if let index = merged.firstIndex(where: { $0.card.item.isSameTitle(as: entry.item) }) {
                 guard date > merged[index].date else { continue }
                 // Keep the Remove action, but use the winning entry’s episode and fill missing show art.
                 merged[index].card.item = merged[index].card.item.filled(from: entry.item)
-                merged[index].card.episodeArtwork = entry.episodeArtwork
+                merged[index].card.episodeArtwork = entry.episodeArtwork?.retainingStill(
+                    from: merged[index].card.episodeArtwork)
+                merged[index].card.episodeRoute = entry.resumeRoute
                 merged[index].card.progress = entry.progress
                 merged[index].card.caption = entry.caption
                 merged[index].date = date
             } else {
                 merged.append((MergedResume(item: entry.item, progress: entry.progress, caption: entry.caption, localItem: nil,
-                                            episodeArtwork: entry.episodeArtwork), date))
+                                            episodeArtwork: entry.episodeArtwork, episodeRoute: entry.resumeRoute), date))
             }
         }
         return merged.sorted { $0.date > $1.date }.map(\.card)
@@ -62,39 +67,26 @@ struct HomeRowView: View {
                 loadingRail
             }
             switch row.kind {
-            case .continueWatching(.none) where !paused.isEmpty:
-                let merged = mergedContinueWatching
-                if !merged.isEmpty {
-                    rail(merged) { entry in
-                        wideLink(entry.item, progress: entry.progress, caption: entry.caption,
-                                 episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
-                        .buttonStyle(.plain)
-                        .titleContextMenu(for: entry.item) {
-                            if let local = entry.localItem {
-                                TitleContextMenu(item: entry.item) { model.removeFromContinueWatching(local) }
-                            } else {
-                                TitleContextMenu(item: entry.item)
-                            }
-                        }
-                    }
-                }
             case .continueWatching(let kind):
-                let entries = model.continueCards().filter { kind == nil || $0.item.kind == kind }
+                // Use the same rail and card type before and after Trakt answers.
+                let entries = mergedContinueWatching(kind: kind)
                 if !entries.isEmpty {
                     rail(entries) { entry in
-                        wideLink(entry.item, progress: entry.progress, caption: entry.caption,
-                                 episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
+                        resumeLink(entry.item, route: entry.episodeRoute, progress: entry.progress, caption: entry.caption,
+                                   episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
                         .buttonStyle(.plain)
-                        .titleContextMenu(for: entry.item) { TitleContextMenu(item: entry.item) { model.removeFromContinueWatching(entry.item) } }
+                        .titleContextMenu(for: entry.item) { TitleContextMenu(item: entry.item) { model.hideResume(entry.item) } }
                     }
                 }
             case .traktPaused:
-                if !paused.isEmpty {
-                    rail(paused) { entry in
-                        wideLink(entry.item, progress: entry.progress, caption: entry.caption,
-                                 episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
+                let hidden = model.hiddenResumeTitles()
+                let visible = paused.filter { entry in !hidden.contains(where: { $0.isSameTitle(as: entry.item) }) }
+                if !visible.isEmpty {
+                    rail(visible) { entry in
+                        resumeLink(entry.item, route: entry.resumeRoute, progress: entry.progress, caption: entry.caption,
+                                   episodeArtwork: entry.episodeArtwork, artworkChoice: model.preferences.continueWatchingArtwork)
                         .buttonStyle(.plain)
-                        .titleContextMenu(for: entry.item) { TitleContextMenu(item: entry.item) }
+                        .titleContextMenu(for: entry.item) { TitleContextMenu(item: entry.item) { model.hideResume(entry.item) } }
                     }
                 }
             case .traktCalendar:
@@ -149,6 +141,11 @@ struct HomeRowView: View {
                 }
             case .because:
                 if !items.isEmpty { titles(items) }
+            case .followedDirectors:
+                if let id = current.featuredDirectorID, model.isFollowingDirector(id) {
+                    let unwatched = DirectorDiscovery.unwatched(items, history: model.watchedHistory)
+                    if !unwatched.isEmpty { titles(Array(unwatched.prefix(24))) }
+                }
             case .recentlyWatched:
                 if !items.isEmpty {
                     rail(items) { item in
@@ -188,8 +185,9 @@ struct HomeRowView: View {
                     loaded = await load(from: loaded, key: key)
                 }
             }
-            guard !Task.isCancelled, model.accountsRevision == revision else { return }
+            guard !Task.isCancelled, model.accountsRevision == revision, loadKey == key else { return }
             loaded.accountsRevision = revision
+            if loaded.loadedKey != nil { model.savePublicHomeRow(row, items: loaded.items) }
             model.homeRowCache[row.id] = loaded
             state = loaded
             attemptedRevision = revision
@@ -207,7 +205,7 @@ struct HomeRowView: View {
         case .allWatchlists:
             return model.watchlist.isEmpty && !model.connectedWatchlistServices.isEmpty
                 && model.connectedWatchlistServices.allSatisfy { model.remoteWatchlists[$0]?.isEmpty ?? true }
-        case .top10, .traktPaused, .traktWatchlist, .traktCalendar, .addon, .tmdb, .tracker, .because, .recentlyWatched:
+        case .top10, .traktPaused, .traktWatchlist, .traktCalendar, .addon, .tmdb, .tracker, .because, .recentlyWatched, .followedDirectors:
             return true
         default:
             return false
@@ -267,6 +265,19 @@ struct HomeRowView: View {
     /// Zoom only when both screens display the same backdrop, not when the card falls back
     /// to a portrait poster. Every other title still uses the shared standard destination.
     @ViewBuilder
+    private func resumeLink(_ item: MediaItem, route: EpisodeTitleRoute?, progress: Double, caption: String,
+                            episodeArtwork: EpisodeArtworkRequest?, artworkChoice: EpisodeArtworkChoice) -> some View {
+        if let route {
+            NavigationLink(value: route) {
+                WideCard(item: item, progress: progress, caption: caption,
+                         episodeArtwork: episodeArtwork, episodeArtworkChoice: artworkChoice, artworkRevision: refresh)
+            }
+        } else {
+            wideLink(item, progress: progress, caption: caption, episodeArtwork: episodeArtwork, artworkChoice: artworkChoice)
+        }
+    }
+
+    @ViewBuilder
     private func wideLink(_ item: MediaItem, progress: Double? = nil,
                           caption: String? = nil, showsTitle: Bool = true,
                           episodeArtwork: EpisodeArtworkRequest? = nil,
@@ -305,7 +316,11 @@ struct HomeRowView: View {
         return "\(refresh)-" + model.pendingNextEpisodes.joined(separator: "|")
     }
 
-    private var loadKey: String { "\(refresh)-\(model.accountsRevision)" }
+    private var loadKey: String {
+        let base = "\(refresh)-\(model.accountsRevision)"
+        guard case .followedDirectors = row.kind else { return base }
+        return base + ":" + model.followedDirectors.map { "\($0.id):\($0.role ?? "")" }.joined(separator: ",")
+    }
 
     /// A failed fetch keeps what the row already shows; it never empties it.
     private func load(from start: HomeRowState, key: String) async -> HomeRowState {
@@ -314,7 +329,8 @@ struct HomeRowView: View {
         switch row.kind {
         case .continueWatching(.none) where model.trakt.isSignedIn:
             // The single row also shows what was paused on other Trakt apps, and Trakt's Up Next.
-            state.paused = (try? await model.traktContinueWatching()) ?? []
+            do { state.paused = try await model.traktContinueWatching() }
+            catch { failed = true; Log.error("Trakt Continue Watching: \(Log.describe(error))", "home") }
         case .continueWatching, .watchlist, .favorites, .collection:
             break
         case .traktPaused:
@@ -338,6 +354,34 @@ struct HomeRowView: View {
                 state.seeAll = .traktRelated(found.seed)
             } else {
                 state.items = []
+            }
+        case .followedDirectors:
+            let candidates = DirectorDiscovery.candidates(model.followedDirectors, rotation: model.becauseRotation + refresh)
+            var found = false
+            var hadFailure = false
+            for director in candidates {
+                guard !Task.isCancelled else { return start }
+                do {
+                    let films = try await model.tmdb.followedMovies(person: director)
+                    guard !DirectorDiscovery.unwatched(films, history: model.watchedHistory).isEmpty else { continue }
+                    state.items = films
+                    state.featuredDirectorID = director.id
+                    state.title = BrowseSource.unwatchedByDirector(director).title(in: model)
+                    state.seeAll = .unwatchedByDirector(director)
+                    found = true
+                    break
+                } catch {
+                    hadFailure = true
+                }
+            }
+            if !found {
+                failed = hadFailure
+                if !failed || !model.isFollowingDirector(start.featuredDirectorID ?? -1) {
+                    state.items = []
+                    state.featuredDirectorID = nil
+                    state.title = nil
+                    state.seeAll = nil
+                }
             }
         case .recentlyWatched:
             let entries = await model.recentlyWatchedEntries(limit: 20)
@@ -416,6 +460,7 @@ struct HomeRowState {
     var served = 0
     var hasMore = true
     var loadedKey: String?
+    var featuredDirectorID: Int?
 }
 
 /// One card in the single Continue Watching row, from this device or from Trakt.
@@ -425,5 +470,6 @@ struct MergedResume: Identifiable, Hashable {
     var caption: String
     var localItem: MediaItem?
     var episodeArtwork: EpisodeArtworkRequest?
+    var episodeRoute: EpisodeTitleRoute?
     var id: String { localItem?.id ?? item.id }
 }

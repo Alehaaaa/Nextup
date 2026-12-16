@@ -56,6 +56,7 @@ struct ConnectionsSettingsView: View {
                 Section {
                     ServiceLink(title: "TMDB", connected: model.hasTMDB) { MetadataSection() }
                     ServiceLink(title: "OMDb", connected: model.omdb.isConfigured) { OMDbSection() }
+                    NavigationLink("Amazon X-Ray") { AmazonXRaySettingsView() }
                 } header: {
                     Text("Metadata")
                 } footer: {

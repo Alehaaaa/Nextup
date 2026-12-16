@@ -20,7 +20,9 @@ struct HomeView: View {
 
     var body: some View {
         let rows = model.homeRows
-        let showHero = !heroes.isEmpty && model.preferences.showHero
+        let saved = !didResolveSpotlight && model.hasTMDB ? model.savedPublicSpotlight() : []
+        let visibleHeroes = heroes.isEmpty && !didResolveSpotlight ? saved : heroes
+        let showHero = !visibleHeroes.isEmpty && model.preferences.showHero
         let waitingForHero = model.preferences.showHero && !didResolveSpotlight
             && (model.hasTMDB || !model.browsableCatalogs.isEmpty)
         let needsSetup = !model.hasTMDB && model.browsableCatalogs.isEmpty
@@ -38,7 +40,7 @@ struct HomeView: View {
                 ScrollView {
                     HomeStack {
                         if showHero {
-                            HeroCarousel(items: heroes, info: heroInfo, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
+                            HeroCarousel(items: visibleHeroes, info: heroInfo, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
                                          open: openDetails, shown: prepareDetails)
                                 // The art runs on under the first row, which draws on top of it.
                                 .padding(.bottom, 16 - HeroPage.overlap)
@@ -151,14 +153,19 @@ struct HomeView: View {
     /// Top 10, so the carousel and that row show different titles), else the first addon catalog.
     private func loadHero() async {
         let tmdb = model.tmdb
+        let revision = model.accountsRevision
         var items: [MediaItem] = []
+        var mayReplaceSnapshot = false
         if tmdb.isConfigured {
             async let first = tmdb.trendingThisWeek()
             async let second = tmdb.trendingThisWeek(page: 2)
             async let third = tmdb.trendingThisWeek(page: 3)
             async let today = tmdb.trendingToday()
             let topTen = Set(((try? await today) ?? []).prefix(10).map(\.id))
-            let week = ((try? await first) ?? []) + ((try? await second) ?? []) + ((try? await third) ?? [])
+            let pages = await [try? first, try? second, try? third]
+            let week = pages.compactMap { $0 }.flatMap { $0 }
+            guard !week.isEmpty || pages.allSatisfy({ $0 != nil }) else { return }
+            mayReplaceSnapshot = pages.allSatisfy { $0 != nil }
             items = AppModel.uniqued(week).filter { !topTen.contains($0.id) }
         } else if let first = model.browsableCatalogs.first {
             items = ((try? await model.addonClient.catalog(from: first.addon, catalog: first.catalog,
@@ -171,9 +178,12 @@ struct HomeView: View {
             chosen.append(item)
             if chosen.count == 10 { break }
         }
-        guard !Task.isCancelled else { return }
-        if chosen.map(\.id) != heroes.map(\.id) { heroes = chosen }
-        didResolveSpotlight = true
+        guard !Task.isCancelled, model.accountsRevision == revision else { return }
+        if !chosen.isEmpty || mayReplaceSnapshot || !tmdb.isConfigured {
+            heroes = chosen
+            didResolveSpotlight = true
+        }
+        if mayReplaceSnapshot { model.savePublicSpotlight(chosen) }
         guard tmdb.isConfigured else { return }
         // Logo, genres and rating for each page's title card.
         var info: [String: HeroInfo] = [:]
@@ -187,7 +197,7 @@ struct HomeView: View {
             }
             for await (id, value) in group { if let value { info[id] = value } }
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, model.accountsRevision == revision else { return }
         heroInfo = info
         // The visible page owns its image tasks. Warm just its neighbour, not every hero.
         if let next = heroes.dropFirst().first, let artwork = next.backdropURL {

@@ -49,6 +49,7 @@ extension AppModel {
     /// once a minute unless forced; signed out, Trakt's copy is dropped.
     func refreshWatchedHistory(force: Bool = false) async {
         guard trakt.isSignedIn else {
+            verifiedTraktHistoryRevision = nil
             if watchedHistory.trakt != .init() || watchedHistory.traktActivity != nil {
                 watchedHistory.trakt = .init()
                 watchedHistory.traktActivity = nil
@@ -60,17 +61,25 @@ extension AppModel {
         if let running = historyRefresh { await running.value; return }
         if !force, let checked = historyCheckedAt, Date().timeIntervalSince(checked) < 60 { return }
         historyCheckedAt = Date()
-        let task = Task { await fetchWatchedHistory(force: force) }
+        let revision = accountsRevision
+        verifiedTraktHistoryRevision = nil
+        let task = Task { await fetchWatchedHistory(force: force, revision: revision) }
         historyRefresh = task
         await task.value
         historyRefresh = nil
     }
 
-    private func fetchWatchedHistory(force: Bool) async {
+    private func fetchWatchedHistory(force: Bool, revision: Int) async {
         do {
             let activity = try await trakt.watchedActivity()
-            guard force || activity != watchedHistory.traktActivity else { return }
+            guard !Task.isCancelled, accountsRevision == revision, trakt.isSignedIn else { return }
+            if !force, activity == watchedHistory.traktActivity {
+                verifiedTraktHistoryRevision = revision
+                return
+            }
             let snapshot = try await trakt.watchedHistory()
+            guard !Task.isCancelled, accountsRevision == revision, trakt.isSignedIn else { return }
+            verifiedTraktHistoryRevision = revision
             watchedHistory.trakt = snapshot
             watchedHistory.traktActivity = activity
             upNextCache = nil

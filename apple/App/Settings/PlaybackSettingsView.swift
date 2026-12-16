@@ -15,7 +15,6 @@ struct PlaybackSettingsView: View {
                 }
                 Toggle("Show Skip Intro", isOn: $model.preferences.showSkipIntro)
                 Toggle("Skip Intros Automatically", isOn: $model.preferences.autoSkipIntro)
-                Toggle("Show X-Ray", isOn: $model.preferences.showXRay)
                 Picker("Audio", selection: $model.preferences.audioLanguage) {
                     Text("File's Default").tag("")
                     ForEach(["eng", "spa", "fre", "ger", "ita", "por", "dut", "rus", "jpn", "kor", "chi", "ara", "tur", "pol"], id: \.self) {
@@ -29,13 +28,10 @@ struct PlaybackSettingsView: View {
                     }
                 }
                 NavigationLink("Subtitle Style") { SubtitleStyleView() }
-                if model.preferences.showXRay {
-                    NavigationLink("Amazon X-Ray") { AmazonXRaySettingsView() }
-                }
             } header: {
                 Text("Playback")
             } footer: {
-                Text("Audio plays in the title's original language when the file has it, otherwise in the language chosen here. Subtitles turn on in this language when available; the captions button in the player changes them. X-Ray shows who is on screen when the controls are up.")
+                Text("Audio plays in the title's original language when the file has it, otherwise in the language chosen here. Subtitles turn on in this language when available; the captions button in the player changes them.")
             }
 
             Section {

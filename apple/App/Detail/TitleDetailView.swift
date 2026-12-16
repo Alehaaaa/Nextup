@@ -13,12 +13,15 @@ struct TitleDetailView: View {
     @State var addonEpisodes: [Episode] = []
     @State var season: Int = 1
     let focusedEpisode: Episode?
+    let prefersFocusedPlayback: Bool
     @State private var didFocusEpisodeRail = false
     private enum FocusAnchor: Hashable { case episodeRail }
     @State var seasonEpisodes: [SeasonEpisodeKey: [Episode]] = [:]
     @State var failedEpisodeRequest: SeasonEpisodeKey?
     @State var episodeLoadAttempt = 0
     @State var didChooseSeason = false
+    /// A separate scroll target: moving the season rail never changes the selected season.
+    @State var seasonPickerScroll: Int?
     /// The episode the rail is scrolled to: the next one to watch when the page opens.
     @State var episodeScroll: String?
     /// Episodes whose spoilers were shown with Show Spoilers, by "S1E2", for as long as the page is open.
@@ -30,6 +33,11 @@ struct TitleDetailView: View {
     @Environment(\.play) var play
     @Environment(\.isCompactWidth) var isCompact
     @Environment(\.verticalSizeClass) var detailVerticalSize
+    @State var headerLookupFinished = false
+    var expectsHeaderMetadata: Bool {
+        !headerLookupFinished && detail == nil && model.tmdb.isConfigured
+            && (item.tmdbID != nil || item.imdbID != nil)
+    }
     @State var error: String?
     @State var overviewExpanded = false
     @State var collection: CollectionDetail?
@@ -59,12 +67,13 @@ struct TitleDetailView: View {
     @State private var arrivedWith: URL?
 
     init(item: MediaItem, handoff: HeroHandoff? = nil,
-         animateHandoff: Bool = true, matchedArtwork: URL? = nil, focusedEpisode: Episode? = nil) {
+         animateHandoff: Bool = true, matchedArtwork: URL? = nil, focusedEpisode: Episode? = nil,
+         prefersFocusedPlayback: Bool = false) {
         self.focusedEpisode = focusedEpisode
+        self.prefersFocusedPlayback = prefersFocusedPlayback
         if let focusedEpisode {
             _season = State(initialValue: focusedEpisode.season)
             _episodeScroll = State(initialValue: focusedEpisode.id)
-            _didChooseSeason = State(initialValue: true)
         }
         _arrivedWith = State(initialValue: matchedArtwork)
         guard let handoff, handoff.item == item else {
@@ -259,9 +268,13 @@ struct TitleDetailView: View {
                         .disabled(loadingTrailer)
                 }
             }
-            if resumeEntry != nil {
-                Button(role: .destructive) { model.removeFromContinueWatching(item) } label: {
-                    Label("Remove from Continue Watching", systemImage: "xmark.circle")
+            if model.hiddenResumeTitles().contains(where: { $0.isSameTitle(as: item) }) {
+                Button { model.showResume(item) } label: {
+                    Label("Show in Continue Watching", systemImage: "eye")
+                }
+            } else if resumeEntry != nil {
+                Button { model.hideResume(item) } label: {
+                    Label("Hide from Continue Watching", systemImage: "eye.slash")
                 }
             }
         } label: {
@@ -327,7 +340,19 @@ struct TitleDetailView: View {
                 }
                 if let id = item.tmdbID {
                     let loaded = try await tmdb.detail(kind: item.kind, tmdbID: id)
+                    guard !Task.isCancelled else { return }
                     detail = loaded
+                    let keepIMDb = item.imdbID
+                    let keepSimklAnime = item.simklAnimeID
+                    let priorOverview = item.overview
+                    item = loaded.item
+                    if item.overview.isEmpty { item.overview = priorOverview }
+                    item.simklAnimeID = keepSimklAnime
+                    if item.imdbID == nil || keepSimklAnime != nil { item.imdbID = keepIMDb }
+                    if let arrivedWith,
+                       item.backdropURL.map({ TMDBArtworkRendition.canUpgrade(arrivedWith, to: $0) }) != true {
+                        item.backdropURL = arrivedWith
+                    }
                     // Look the trailer up now, so Watch Trailer starts at once.
                     if let key = loaded.trailerYouTubeKey { YouTubePlayback.prefetch(key) }
                     if let ref = loaded.collection {
@@ -335,15 +360,6 @@ struct TitleDetailView: View {
                     }
                     providers = try? await tmdb.watchProviders(kind: item.kind, tmdbID: id,
                                                                region: Locale.current.region?.identifier ?? "US")
-                    let keepIMDb = item.imdbID
-                    let keepSimklAnime = item.simklAnimeID
-                    item = loaded.item
-                    item.simklAnimeID = keepSimklAnime
-                    if item.imdbID == nil || keepSimklAnime != nil { item.imdbID = keepIMDb }
-                    if let arrivedWith,
-                       item.backdropURL.map({ TMDBArtworkRendition.canUpgrade(arrivedWith, to: $0) }) != true {
-                        item.backdropURL = arrivedWith
-                    }
                 }
             }
             if item.kind == .series, detail?.seasons.isEmpty ?? true, let imdb = item.imdbID {
@@ -354,7 +370,8 @@ struct TitleDetailView: View {
             self.error = error.localizedDescription
         }
         guard !Task.isCancelled else { return }
-        if item.kind == .series, !didChooseSeason {
+        headerLookupFinished = true
+        if item.kind == .series, focusedEpisode == nil, !didChooseSeason {
             if let resume = nextUp?.season, seasonNumbers.contains(resume) { selectEpisodeSeason(resume) }
             else if let first = seasonNumbers.first { selectEpisodeSeason(first) }
         }

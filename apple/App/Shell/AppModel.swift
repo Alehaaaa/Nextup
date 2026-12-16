@@ -34,6 +34,9 @@ final class AppModel {
     let secrets: SecretStoring
     let defaults: DefaultsStore
     let progress: WatchProgressStore
+    var resumeUndo: ResumeVisibility?
+    var resumeVisibilityRevision = 0
+    var profileSyncRequest = 0
     let addonClient = AddonClient()
     let trakt: TraktClient
     let simkl: SimklClient
@@ -60,6 +63,7 @@ final class AppModel {
     /// Watched and unwatched marks on their way to Trakt, one after the other.
     @ObservationIgnored var historyWrites: Task<Void, Never>?
     @ObservationIgnored var historyRefresh: Task<Void, Never>?
+    @ObservationIgnored var verifiedTraktHistoryRevision: Int?
     /// Trakt's Up Next and hidden shows, worked out once per history change.
     /// What follows each finished episode in Continue Watching, by the finished one's key.
     var nextEpisodes: [String: NextEpisode] = [:]
@@ -78,7 +82,13 @@ final class AppModel {
             downloads.allowsCellular = preferences.downloadOverCellular
             // Home's setup travels with sync, so a change to it is a settings change.
             if preferences.homeLayout != oldValue.homeLayout { settingsChanged() }
+            if !applyingSync, preferences.syncedSources != oldValue.syncedSources {
+                defaults.defaults.set(Date(), forKey: Keys.sourcePreferencesChangedAt)
+            }
         }
+    }
+    var directorFollows: [DirectorFollow] {
+        didSet { defaults.save(directorFollows, key: Keys.followedDirectors) }
     }
     /// Saved on this device; shown as Home rows and in Discover.
     var favorites: [MediaItem] { didSet { defaults.save(favorites, key: Keys.favorites); settingsChanged() } }
@@ -111,9 +121,14 @@ final class AppModel {
     private(set) var accountsRevision = 0
 
     /// What each Home row last loaded, so rows keep their titles while they reload.
+    @ObservationIgnored var episodeStillCache = EpisodeStillCache()
     @ObservationIgnored var homeRowCache: [String: HomeRowState] = [:]
+    @ObservationIgnored lazy var publicHomeRowSnapshots =
+        defaults.load([String: PublicHomeRowSnapshot].self, key: PublicHomeRowSnapshot.storageKey) ?? [:]
     /// Shows whose auto-downloads are being topped up right now.
     @ObservationIgnored var autoDownloadsRunning: Set<String> = []
+    @ObservationIgnored var autoDownloadsPending: Set<String> = []
+    @ObservationIgnored var autoDownloadBatchRunning = false
     /// A Downloads folder scan is running; another request runs it once more afterwards.
     @ObservationIgnored var folderSyncRunning = false
     @ObservationIgnored var folderSyncAgain = false
@@ -144,6 +159,7 @@ final class AppModel {
         self.watchedHistory = history
         self.watchedSeriesByID = history.watchedSeriesIndex()
         self.addons = defaults.load([InstalledAddon].self, key: Keys.addons) ?? []
+        self.directorFollows = DirectorFollow.merged(defaults.load([DirectorFollow].self, key: Keys.followedDirectors) ?? [])
         self.favorites = defaults.load([MediaItem].self, key: Keys.favorites) ?? []
         self.watchlist = defaults.load([MediaItem].self, key: Keys.watchlist) ?? []
         self.preferences = defaults.load(Preferences.self, key: Keys.preferences) ?? Preferences()
@@ -157,10 +173,12 @@ final class AppModel {
     enum Keys {
         static let addons = "nextup.addons.v1"
         static let preferredDebrid = "nextup.preferredDebrid"
+        static let followedDirectors = "nextup.followedDirectors.v1"
         static let favorites = "nextup.favorites.v1"
         static let watchlist = "nextup.watchlist.v1"
         static let settingsChangedAt = "nextup.settingsChangedAt"
         static let preferences = "nextup.preferences.v1"
+        static let sourcePreferencesChangedAt = "nextup.sourcePreferencesChangedAt"
     }
 
     // MARK: Sync
@@ -173,19 +191,38 @@ final class AppModel {
         defaults.defaults.set(Date().timeIntervalSinceReferenceDate, forKey: Keys.settingsChangedAt)
     }
 
+    func sourcePreferencesState() -> SourcePreferencesState<Preferences.SyncedSources>? {
+        let values = preferences.syncedSources
+        if let changedAt = defaults.defaults.object(forKey: Keys.sourcePreferencesChangedAt) as? Date {
+            return .init(changedAt: changedAt, values: values)
+        }
+        // Before this release Nextup didn't date edits to these settings. Seed customized
+        // settings only if the server doesn't already have them; never upload untouched defaults.
+        return values == Preferences().syncedSources ? nil : .init(changedAt: .distantPast, values: values)
+    }
+
+    func applySourcePreferences(_ state: SourcePreferencesState<Preferences.SyncedSources>) {
+        applyingSync = true
+        defer { applyingSync = false }
+        if preferences.syncedSources != state.values { preferences.syncedSources = state.values }
+        defaults.defaults.set(state.changedAt, forKey: Keys.sourcePreferencesChangedAt)
+    }
+
     func syncState() -> SyncState {
         var values: [String: String] = [:]
         for key in SecretKey.synced { if let value = secrets.string(for: key), !value.isEmpty { values[key] = value } }
         var state = SyncState(settingsChangedAt: Date(timeIntervalSinceReferenceDate: defaults.defaults.double(forKey: Keys.settingsChangedAt)),
                               addons: addons, favorites: favorites, watchlist: watchlist,
-                              secrets: values, progress: progress.all())
+                              secrets: values, progress: progress.syncSnapshot())
+        let visibility = progress.visibility()
+        state.resumeVisibility = visibility.isEmpty ? nil : visibility
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         state.homeLayout = try? encoder.encode(preferences.homeLayout)
         return state
     }
 
-    func apply(_ state: SyncState) {
+    func apply(_ state: SyncState, preservingTrakt: Bool = false) {
         applyingSync = true
         defer { applyingSync = false }
         if addons != state.addons { addons = state.addons }
@@ -197,6 +234,7 @@ final class AppModel {
             preferences.homeLayout = layout
         }
         for key in SecretKey.synced where secrets.string(for: key) != state.secrets[key] {
+            if preservingTrakt && key == SecretKey.traktSession { continue }
             // Trakt rotates refresh tokens: never replace a session with an older one.
             if key == SecretKey.traktSession, let local = trakt.session,
                let remote = state.secrets[key].flatMap({ try? JSONDecoder().decode(TraktSession.self, from: Data($0.utf8)) }),
@@ -205,6 +243,10 @@ final class AppModel {
         }
         defaults.defaults.set(state.settingsChangedAt.timeIntervalSinceReferenceDate, forKey: Keys.settingsChangedAt)
         progress.replaceAll(state.progress)
+        if let visibility = state.resumeVisibility, !visibility.isEmpty {
+            progress.setVisibility(visibility)
+            resumeVisibilityRevision += 1
+        }
         progressRevision += 1
         accountsRevision += 1
     }

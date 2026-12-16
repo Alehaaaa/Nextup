@@ -152,10 +152,14 @@ extension TitleDetailView {
     /// The TV app's season row: every season as a capsule, the chosen one filled.
     @ViewBuilder
     var seasonPicker: some View {
-        if seasonNumbers.count > 1 {
+        let numbers = seasonNumbers
+        if numbers.count > 1 {
+            // The handoff can preselect a season, or metadata can resolve it after entry.
+            // After a tap, leave the horizontal offset wherever the user had it.
+            let entryTarget = !didChooseSeason && numbers.contains(season) ? season : nil
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    ForEach(seasonNumbers, id: \.self) { number in
+                    ForEach(numbers, id: \.self) { number in
                         let selected = number == season
                         Button {
                             didChooseSeason = true
@@ -172,8 +176,13 @@ extension TitleDetailView {
                     }
                 }
                 .padding(.vertical, 2)
+                .scrollTargetLayout()
             }
             .scrollClipDisabled()
+            .scrollPosition(id: $seasonPickerScroll, anchor: .center)
+            .onChange(of: entryTarget, initial: true) { _, target in
+                if let target { seasonPickerScroll = target }
+            }
             .animation(.smooth, value: season)
         } else {
             Text(season == 0 ? "Specials" : "Season \(season)").font(.title3.bold())
@@ -256,10 +265,15 @@ extension TitleDetailView {
             case .finished:
                 Button {} label: { Label("Downloaded", systemImage: "arrow.down.circle.fill") }
                     .disabled(true)
+                if record.automatic == true {
+                    Button { model.downloads.keepDownload(record.id) } label: {
+                        Label("Keep Download", systemImage: "pin")
+                    }
+                }
             case .downloading, .queued:
                 Button { model.downloads.pause(record.id) } label: { Label("Pause Download", systemImage: "pause") }
             case .paused, .failed:
-                Button { model.downloads.resume(record.id) } label: {
+                Button { model.resumeDownload(record.id) } label: {
                     Label(record.state == .failed ? "Retry Download" : "Resume Download", systemImage: "arrow.clockwise")
                 }
             }

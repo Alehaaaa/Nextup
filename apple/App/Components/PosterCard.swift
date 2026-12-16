@@ -5,6 +5,7 @@ struct ArtworkImage: View {
     let url: URL?
     var contentMode: ContentMode = .fill
     var fallbackURL: URL? = nil
+    var keepsFallbackSharp = false
 
     var body: some View {
         // The image is an overlay on a shape that takes exactly the offered size. A filled image
@@ -13,7 +14,7 @@ struct ArtworkImage: View {
         Rectangle()
             .fill(.clear)
             .overlay {
-                HeroImage(url: url, contentMode: contentMode, showsCachedPreview: true, previewURL: fallbackURL) { failed in
+                HeroImage(url: url, contentMode: contentMode, showsCachedPreview: true, previewURL: fallbackURL, keepsFallbackSharp: keepsFallbackSharp) { failed in
                     if failed, let fallbackURL, fallbackURL != url {
                         HeroImage(url: fallbackURL, contentMode: contentMode, showsCachedPreview: true) { _ in
                             ArtworkPlaceholder()
@@ -49,7 +50,7 @@ private struct CardWatchState {
     var finishedSeries = false
 
     @MainActor
-    init(item: MediaItem, model: AppModel?, titleLevel: Bool) {
+    init(item: MediaItem, model: AppModel?, titleLevel: Bool, showsRemainingEpisodes: Bool = true) {
         guard titleLevel, let model else { return }
         if item.kind == .movie {
             dimmed = model.isMovieWatched(item)
@@ -60,7 +61,8 @@ private struct CardWatchState {
         guard !seen.isEmpty else { return }
         coverageID = id
         switch model.seriesCardCoverage[id]?.value?.state(watched: seen) {
-        case .remaining(let count): remaining = count
+        case .remaining(let count):
+            if showsRemainingEpisodes { remaining = count }
         case .finished:
             dimmed = true
             finishedSeries = true
@@ -122,10 +124,12 @@ struct PosterCard: View {
     /// A download still arriving: the poster is uncovered by a sweep with the percentage on top.
     var downloadFraction: Double? = nil
     var downloadStatus: String? = nil
+    var showsRemainingEpisodes = true
 
     var body: some View {
         let width = self.width ?? Theme.railPosterWidth
-        let watch = CardWatchState(item: item, model: model, titleLevel: (progress ?? 0) <= 0)
+        let watch = CardWatchState(item: item, model: model, titleLevel: (progress ?? 0) <= 0,
+                                   showsRemainingEpisodes: showsRemainingEpisodes)
         return VStack(alignment: .leading, spacing: 8) {
             ArtworkImage(url: item.posterURL)
                 .frame(width: width, height: width / Theme.posterAspect)
@@ -383,8 +387,8 @@ struct TitleContextMenu: View {
         }
         if let onRemove {
             Section {
-                Button(role: .destructive, action: onRemove) {
-                    Label("Remove from Continue Watching", systemImage: "xmark.circle")
+                Button(action: onRemove) {
+                    Label("Hide from Continue Watching", systemImage: "eye.slash")
                 }
             }
         }
