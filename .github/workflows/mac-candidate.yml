@@ -1,7 +1,5 @@
 name: Nextup for Mac
 on:
-  push:
-    branches: ["mac/normal"]
   workflow_dispatch:
 
 permissions:
