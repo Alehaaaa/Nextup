@@ -57,6 +57,7 @@ struct TraktSection: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 case .reconnect: EmptyView()
                 }
+                ManualHistorySyncRows(tracker: .trakt)
                 Button("Sync History Now") { Task { await model.refreshWatchedHistory(force: true) } }
                     .disabled(model.traktHistoryStatus == .syncing)
                 Button("Sign Out", role: .destructive) { signOut() }
@@ -167,6 +168,7 @@ struct SimklSection: View {
         Section {
             if signedIn {
                 LabeledContent("Status", value: "Connected")
+                ManualHistorySyncRows(tracker: .simkl)
                 Button("Sign Out", role: .destructive) {
                     model.simkl.signOut()
                     model.accountsChanged()
@@ -215,6 +217,35 @@ struct SimklSection: View {
             } catch {
                 message = error.localizedDescription
             }
+        }
+    }
+}
+
+
+private struct ManualHistorySyncRows: View {
+    @Environment(AppModel.self) private var model
+    let tracker: HistoryTracker
+
+    var body: some View {
+        let pending = model.manualHistoryStatus(for: tracker)
+        if pending.count > 0 {
+            LabeledContent("Pending Watch Edits") { Text(pending.count.formatted()) }
+            if pending.blocked {
+                Text("The tracker didn’t confirm the whole batch. Your changes are still saved in Nextup.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Retry Pending Edits") { model.scheduleManualHistory(after: .zero, retryBlocked: true) }
+            } else {
+                Text("Saved in Nextup. Edits sync in batches when the tracker is reachable.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        if pending.held > 0 {
+            Text("Edits from a previous connection won’t be sent to this account.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        if model.manualHistoryStorageFailed {
+            Text("Nextup couldn’t save its pending tracker edits to disk yet. It will try again.")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 }

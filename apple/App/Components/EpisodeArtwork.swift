@@ -44,6 +44,20 @@ struct EpisodeArtworkRequest: Hashable {
         self.started = started
     }
 
+    private init(season: Int, number: Int, still: URL, started: Bool) {
+        self.season = season
+        self.number = number
+        self.still = still
+        self.started = started
+    }
+
+    /// Trakt can win by timestamp without supplying the still we already knew.
+    func retainingStill(from other: Self?) -> Self {
+        guard still == nil, let other, other.season == season, other.number == number,
+              let url = other.still else { return self }
+        return Self(season: season, number: number, still: url, started: started)
+    }
+
     init(episode: Episode) {
         season = episode.season
         number = episode.number
@@ -62,7 +76,7 @@ struct EpisodeStillImage: View {
 
     var body: some View {
         let urls = choice.urls(still: still, backdrop: backdrop, poster: poster, hidesSpoilers: hidesSpoilers)
-        ArtworkImage(url: urls.primary, fallbackURL: urls.fallback)
+        ArtworkImage(url: urls.primary, fallbackURL: urls.fallback, keepsFallbackSharp: true)
     }
 }
 
@@ -75,36 +89,42 @@ struct EpisodeArtworkView: View {
     var revision = 0
 
     private struct Lookup: Hashable {
-        let tmdbID: Int?
-        let imdbID: String?
-        let season: Int
-        let number: Int
-        let accounts: Int
+        let episode: EpisodeStillCache.Key
         let revision: Int
     }
 
-    @State private var result: (lookup: Lookup, url: URL?)?
+    @State private var completed: Lookup?
+    @State private var resolved: (key: EpisodeStillCache.Key, value: EpisodeStillCache.Entry)?
 
     var body: some View {
         let hidden = !request.started && model.hidesSpoilers(item, season: request.season, episode: request.number)
-        let lookup = Lookup(tmdbID: item.tmdbID, imdbID: item.imdbID, season: request.season,
-                            number: request.number, accounts: model.accountsRevision, revision: revision)
-        // Do not blank a previously loaded still during pull-to-refresh of the same episode.
-        let previous = result.flatMap { value in
-            value.lookup.tmdbID == lookup.tmdbID && value.lookup.imdbID == lookup.imdbID
-                && value.lookup.season == lookup.season && value.lookup.number == lookup.number
-                && value.lookup.accounts == lookup.accounts ? value.url : nil
+        let identity = item.tmdbID.map { "tmdb:\($0)" } ?? item.imdbID.map { "imdb:\($0)" }
+        let episode = identity.map {
+            EpisodeStillCache.Key(title: $0, season: request.season, episode: request.number,
+                                  accounts: model.accountsRevision)
         }
-        let task = choice.needsStill(known: request.still, backdrop: item.backdropURL, hidesSpoilers: hidden)
-            && (item.tmdbID != nil || item.imdbID != nil) ? lookup : nil
-        EpisodeStillImage(still: request.still ?? previous, backdrop: item.backdropURL,
+        let previous = episode.flatMap { key in
+            resolved?.key == key ? resolved?.value : model.episodeStillCache[key]
+        }
+        let task = episode.flatMap { key in
+            choice.needsStill(known: request.still, backdrop: item.backdropURL, hidesSpoilers: hidden)
+                ? Lookup(episode: key, revision: revision) : nil
+        }
+        EpisodeStillImage(still: request.still ?? previous?.url, backdrop: item.backdropURL,
                           poster: item.posterURL, choice: choice, hidesSpoilers: hidden)
             .task(id: task) {
-                guard let task, result?.lookup != task else { return }
-                let still = await model.episodes(of: item, season: task.season)?
-                    .first(where: { $0.number == task.number })?.stillURL
-                guard !Task.isCancelled else { return }
-                result = (task, still)
+                guard let task, completed != task else { return }
+                if completed == nil, previous?.isFresh(at: Date()) == true {
+                    completed = task
+                    return
+                }
+                // Failed requests are not evidence that the still was removed.
+                guard let episodes = await model.episodes(of: item, season: task.episode.season),
+                      !Task.isCancelled, model.accountsRevision == task.episode.accounts else { return }
+                let url = episodes.first(where: { $0.number == task.episode.episode })?.stillURL
+                let value = model.episodeStillCache.remember(url, for: task.episode, at: Date())
+                resolved = (task.episode, value)
+                completed = task
             }
     }
 }

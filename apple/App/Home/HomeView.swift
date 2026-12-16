@@ -263,7 +263,7 @@ struct HeroInfo: Hashable {
 final class HeroStage {
     /// Back from a page: the title card starts where the page left it.
     var returning = false
-    @ObservationIgnored var ready: [String: HeroHandoff.Ready] = [:]
+    var ready: [String: HeroHandoff.Ready] = [:]
 }
 
 /// Frames of the actual visible Spotlight content, measured in window coordinates.
@@ -393,7 +393,7 @@ private struct HeroCarousel: View {
 
     private func heroPage(_ number: Int) -> some View {
         let item = items[position(number)]
-        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), height: height, width: width,
+        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), ratings: stage.ready[item.id]?.ratings ?? [], height: height, width: width,
                         stage: stage) { open(item, $0) }
     }
 
@@ -428,6 +428,7 @@ struct HeroPage: View {
     @Environment(\.play) private var play
     let item: MediaItem
     let info: HeroInfo
+    let ratings: [Rating]
     let height: CGFloat
     let width: CGFloat
     let stage: HeroStage
@@ -499,12 +500,15 @@ struct HeroPage: View {
                     #if os(iOS)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.logo = $0 }
                     #endif
-                HeroFacts(item: item, info: info)
+                HeroFacts(item: item, detail: info.detail, ratings: ratings)
                     #if os(iOS)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.facts = $0 }
                     #endif
-                // Where the page has its ratings.
-                if stage.returning { Color.clear.frame(width: 1, height: 19 * scale) }
+                if !ratings.isEmpty {
+                    RatingsRow(ratings: ratings)
+                } else if stage.returning {
+                    Color.clear.frame(width: 1, height: 19 * scale)
+                }
                 if !item.overview.isEmpty {
                     Text(item.overview)
                         .heroFont(.subheadline)
@@ -524,10 +528,7 @@ struct HeroPage: View {
                                 .heroFont(.headline)
                                 .heroPlayLabel()
                         }
-                        .buttonStyle(.glassProminent)
-                        .tint(.white)
-                        .foregroundStyle(.black)
-                        .buttonBorderShape(.capsule)
+                        .heroPlayStyle()
                         // Plain Liquid Glass circles, untinted, like the TV app's.
                         Button { model.toggleWatchlist(item) } label: {
                             HeroIcon(systemName: model.isOnWatchlist(item) ? "checkmark" : "plus")
@@ -581,10 +582,11 @@ struct HeroPage: View {
             }
             var target = SourceTarget(item: full)
             if full.kind == .series {
-                let next = model.nextUp(of: full, seasons: seasons)
-                target.season = next?.season ?? 1
-                target.episode = next?.episode ?? 1
-                if next?.resume == true { target.episodeTitle = model.resumeEntry(for: full)?.episodeTitle }
+                let selection = model.seriesPlayback(of: full, seasons: seasons)
+                let episode = selection.target
+                target.season = episode.season
+                target.episode = episode.episode
+                if case .resume = selection { target.episodeTitle = model.resumeEntry(for: full)?.episodeTitle }
             }
             model.startPlayback(target, logoURL: logo, play: play) { target, _ in sourceTarget = target }
         }
@@ -600,26 +602,38 @@ struct HeroPage: View {
 /// "Movie · Drama · Thriller · 2026 · ★ 8.0 · PG-13", as one line under the title.
 struct HeroFacts: View {
     let item: MediaItem
-    let info: HeroInfo
-    var detailLine: String? = nil
+    let detail: MediaDetail?
+    let ratings: [Rating]
     @Environment(\.heroScale) private var scale
 
     var body: some View {
+        let title = detail.map { item.filled(from: $0.item) } ?? item
         HStack(spacing: 6 * scale) {
-            Text(detailLine ?? ([item.kind == .movie ? "Movie" : "TV Show"] + info.genres + (item.year.map { [String($0)] } ?? []))
-                .joined(separator: " · "))
-                .contentTransition(.identity)
-            if detailLine == nil, let rating = item.rating {
-                Text("·")
-                Label(String(format: "%.1f", rating), systemImage: "star.fill").labelStyle(.titleAndIcon)
-                    .transition(.identity)
-            }
-            if let certification = info.certification {
+            Text(facts(for: title)).contentTransition(.identity)
+            if let certification = detail?.certification, !certification.isEmpty {
                 CertificationBadge(text: certification)
             }
         }
         .heroFont(.subheadline, .medium)
         .lineLimit(1)
+    }
+
+    private func facts(for title: MediaItem) -> String {
+        var parts = [title.kind == .movie ? "Movie" : "TV Show"]
+        parts += (detail?.genres ?? []).prefix(2)
+        if let year = title.year { parts.append(String(year)) }
+        if title.kind == .series, let seasons = detail?.seasons.count, seasons > 0 {
+            parts.append(seasons == 1 ? "1 Season" : "\(seasons) Seasons")
+        } else if let runtime = Format.runtime(detail?.runtimeMinutes) {
+            parts.append(runtime)
+        }
+        if ratings.isEmpty, let rating = title.rating, rating.isFinite, rating > 0 {
+            parts.append(String(format: "★ %.1f", rating))
+        }
+        if title.kind == .series, let status = detail?.status, status == "Ended" || status == "Canceled" {
+            parts.append(status)
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -630,10 +644,14 @@ private struct GetStartedCard: View {
         ContentUnavailableView {
             Label("Set up Nextup", systemImage: "sparkles")
         } description: {
+            #if os(macOS)
+            Text(error ?? "Connect TMDB or add a catalog to fill your Home and Discover.")
+            #else
             Text(error ?? "Add a TMDB token for Home rows and search, install addons for catalogs and streams, and connect a debrid service to play.")
+            #endif
         } actions: {
             #if os(macOS)
-            OpenSettingsButton { Text("Open Settings") }
+            OpenSettingsButton { Text("Open Settings") }.buttonStyle(.glassProminent)
             #else
             SettingsButton()
             #endif

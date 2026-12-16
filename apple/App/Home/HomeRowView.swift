@@ -44,7 +44,8 @@ struct HomeRowView: View {
                 guard date > merged[index].date else { continue }
                 // Keep the Remove action, but use the winning entry’s episode and fill missing show art.
                 merged[index].card.item = merged[index].card.item.filled(from: entry.item)
-                merged[index].card.episodeArtwork = entry.episodeArtwork
+                merged[index].card.episodeArtwork = entry.episodeArtwork?.retainingStill(
+                    from: merged[index].card.episodeArtwork)
                 merged[index].card.episodeRoute = entry.resumeRoute
                 merged[index].card.progress = entry.progress
                 merged[index].card.caption = entry.caption

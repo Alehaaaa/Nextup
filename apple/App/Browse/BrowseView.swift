@@ -18,10 +18,14 @@ struct BrowseView: View {
     @State private var isLoading = false
     @State private var loadError: String?
     @State private var generation = 0
+    #if os(macOS)
+    @State private var viewportSize = CGSize.zero
+    #endif
 
     // Filters
     @State private var kindFilter: KindFilter = .all
     @State private var sort: TitleSort = .standard
+    @State private var hideWatched = false
     @State private var addonGenre: String?
     @State private var discover: DiscoverFilter?
     @State private var tmdbGenres: [TMDBRef] = []
@@ -41,7 +45,7 @@ struct BrowseView: View {
         _discover = State(initialValue: source.initialDiscoverFilter)
     }
 
-    private var displayed: [MediaItem] {
+    private var unfilteredByWatched: [MediaItem] {
         if case .traktCalendar = source, calendarRevision != model.accountsRevision { return [] }
         let visible: [MediaItem]
         switch source {
@@ -59,12 +63,37 @@ struct BrowseView: View {
         return sort.apply(visible.filter { kindFilter.includes($0.kind) })
     }
 
+    private var canHideWatched: Bool {
+        switch source {
+        case .continueWatching, .traktPaused, .traktCalendar, .recentlyWatched,
+             .traktLibrary(.history), .unwatchedByDirector:
+            return false
+        default:
+            return true
+        }
+    }
+
+    private var filtersWatched: Bool { canHideWatched && hideWatched }
+
+    private var displayed: [MediaItem] {
+        let titles = unfilteredByWatched
+        guard filtersWatched else { return titles }
+        return titles.filter { !CardWatchState(item: $0, model: model, titleLevel: true,
+                                               showsRemainingEpisodes: false).dimmed }
+    }
+
     var body: some View {
         let shown = displayed
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if let ref = personRef {
-                    PersonHeader(ref: ref, detail: person, isLoading: person == nil && loadingFirstPage)
+                    #if os(macOS)
+                    PersonHeader(ref: ref, detail: person, isLoading: person == nil && loadingFirstPage,
+                                 hideWatched: filtersWatched, viewportWidth: viewportSize.width)
+                    #else
+                    PersonHeader(ref: ref, detail: person, isLoading: person == nil && loadingFirstPage,
+                                 hideWatched: filtersWatched)
+                    #endif
                     personCreditsHeader
                 }
                 if let collection, !collection.overview.isEmpty {
@@ -79,15 +108,27 @@ struct BrowseView: View {
                         .frame(maxWidth: 820, alignment: .leading)
                 }
                 if shown.isEmpty {
-                    if personRef != nil {
+                    if filtersWatched && !unfilteredByWatched.isEmpty && loadError == nil && !isLoading {
+                        ContentUnavailableView {
+                            Label("No Unwatched Titles Here", systemImage: "eye.slash")
+                        } description: {
+                            Text(hasMore ? "Look for more titles or show watched titles again." : "All matching titles are marked watched.")
+                        } actions: {
+                            Button("Show Watched") { hideWatched = false }
+                                .buttonStyle(.bordered)
+                        }
+                    } else if personRef != nil {
                         personCreditsStatus
                     } else if isLoading || (page == 0 && hasMore && loadError == nil) {
                         LoadingPosterGrid()
                     } else {
-                        ContentUnavailableView("Nothing Here", systemImage: "square.grid.2x2",
-                                               description: Text(loadError ?? emptyMessage))
+                        browseEmptyState
+                            #if os(macOS)
+                            .frame(minHeight: collection?.overview.isEmpty == false ? 0 : max(0, viewportSize.height - 44))
+                            #else
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
+                            #endif
                     }
                 }
                 LazyVGrid(columns: Theme.posterGrid, alignment: .leading, spacing: 22) {
@@ -108,11 +149,19 @@ struct BrowseView: View {
                 }
                 if isLoading && !items.isEmpty {
                     ProgressView().frame(maxWidth: .infinity).padding()
+                } else if filtersWatched && hasMore && page > 0 && loadError == nil {
+                    // A fully filtered page has no last visible poster to trigger pagination.
+                    Button("Load More") { Task { await loadMore() } }
+                        .buttonStyle(.bordered)
+                        .frame(maxWidth: .infinity)
                 }
             }
             .padding(.horizontal, Theme.gutter)
             .padding(.vertical)
         }
+        #if os(macOS)
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { viewportSize = $0 }
+        #endif
         .navigationTitle(title ?? person?.ref.name ?? source.title(in: model))
         .navigationSubtitle(filterSummary)
         .inlineTitle()
@@ -124,6 +173,14 @@ struct BrowseView: View {
         .task(id: ReloadKey(discover: discover, addonGenre: addonGenre, accounts: model.accountsRevision)) { await reload() }
         .task(id: discover?.kind) { await loadGenres() }
         .refreshable { await reload() }
+    }
+
+    private var browseEmptyState: some View {
+        ContentUnavailableView("Nothing Here", systemImage: "square.grid.2x2",
+                               description: Text(loadError ?? emptyMessage))
+            #if os(macOS)
+            .nextupCenteredEmptyState()
+            #endif
     }
 
     private struct ReloadKey: Hashable {
@@ -186,11 +243,17 @@ struct BrowseView: View {
                         .padding(.vertical, 6)
                 } else if kindFilter != .all || (items.contains(where: { $0.kind == .movie })
                     && items.contains(where: { $0.kind == .series })) {
+                    #if os(macOS)
+                    MacGlassSegmentedPicker(selection: $kindFilter, options: Array(KindFilter.allCases), title: "Credit type") {
+                        Text($0.title)
+                    }
+                    #else
                     Picker("Credit type", selection: $kindFilter) {
                         ForEach(KindFilter.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 360)
+                    #endif
                 }
             }
         }
@@ -227,6 +290,7 @@ struct BrowseView: View {
 
     /// Genre, language or runtime changed from the page's start (Type and Sort have their own buttons).
     private var isFiltered: Bool {
+        if filtersWatched { return true }
         if let discover, let initial = source.initialDiscoverFilter {
             return discover.genreID != initial.genreID || discover.language != initial.language
                 || discover.shortRuntime != initial.shortRuntime
@@ -249,6 +313,7 @@ struct BrowseView: View {
             if let genre = addonGenre ?? addonCatalog?.catalog.requiredGenre { parts.append(genre) }
             if sort != .standard { parts.append(sort.title) }
         }
+        if filtersWatched { parts.append(String(localized: "Unwatched Only")) }
         return parts.joined(separator: " · ")
     }
 
@@ -297,12 +362,14 @@ struct BrowseView: View {
 
     /// Genre, and on TMDB's own Discover page language and runtime.
     private var hasFilterMenu: Bool {
+        if canHideWatched { return true }
         if discover != nil { return !isGenrePage || source == .tmdbDiscover }
         return !(addonCatalog?.catalog.genreOptions.isEmpty ?? true)
     }
 
     private var filterMenu: some View {
         FilterMenu(isActive: isFiltered) {
+            if canHideWatched { Toggle("Hide Watched", isOn: $hideWatched) }
             if discover != nil {
                 if !isGenrePage {
                     Picker("Genre", selection: Binding(get: { discover?.genreID }, set: { discover?.genreID = $0 })) {
@@ -466,55 +533,56 @@ private struct PersonHeader: View {
     let ref: TMDBRef
     let detail: PersonDetail?
     let isLoading: Bool
+    var hideWatched = false
+    var viewportWidth: CGFloat = 0
+
+    #if os(macOS)
+    private var wideColumnWidth: CGFloat? {
+        // The scroll viewport is independent of the bio and of its loading state.
+        let available = viewportWidth - Theme.gutter * 2
+        guard available >= 580, !typeSize.isAccessibilitySize else { return nil }
+        return min(535, available - 170 - 27)
+    }
+    #endif
 
     private var birthplace: String? {
         guard let place = detail?.placeOfBirth?.trimmingCharacters(in: .whitespacesAndNewlines),
               !place.isEmpty else { return nil }
         return place
     }
+    private var knownFor: [PersonCredit] {
+        guard let detail else { return [] }
+        guard hideWatched else { return detail.displayedKnownFor() }
+        return detail.displayedKnownFor(excluding: {
+            CardWatchState(item: $0.item, model: model, titleLevel: true, showsRemainingEpisodes: false).dimmed
+        })
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(spacing: 12) {
-                    PersonPortrait(ref: detail?.ref ?? ref, fallbackURL: ref.imageURL,
-                                   width: isCompact ? 184 : 203, thumbnailAspect: 0.74)
-                        .shadow(color: .black.opacity(0.20), radius: 11, x: 0, y: 5)
-                    VStack(spacing: 3) {
-                        Text(detail?.ref.name ?? ref.name)
-                            .font(.title2.weight(.semibold))
-                            .multilineTextAlignment(.center)
-                            .accessibilityAddTraits(.isHeader)
-                        if let department = detail?.knownFor, !department.isEmpty {
-                            Text(department).font(.subheadline).foregroundStyle(.secondary)
-                        } else if isLoading {
-                            LoadingText(sample: "Department", font: .subheadline, centered: true)
-                        }
+            #if os(macOS)
+            if let columnWidth = wideColumnWidth {
+                HStack(alignment: .top, spacing: 27) {
+                    portrait(width: 170).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 11) {
+                        identity(centered: false)
+                        profileActions(compact: true)
+                        wideProfileFacts
+                        biography(compact: true)
                     }
-                    referenceBar.padding(.top, 2)
-                    profileFacts.padding(.top, 4)
+                    .frame(width: columnWidth, alignment: .leading)
                 }
-                .frame(maxWidth: 440)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 10)
-
-                if let biography = detail?.biography.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !biography.isEmpty {
-                    PersonBiography(text: biography, birthplace: birthplace)
-                        .id(ref.id)
-                } else if isLoading {
-                    VStack(alignment: .leading, spacing: 8) {
-                        LoadingText(sample: LoadingText.paragraph, font: .subheadline, lines: 4)
-                        LoadingText(sample: "Read More", font: .subheadline.weight(.semibold))
-                            .frame(minHeight: 44, alignment: .leading)
-                    }
-                    .frame(maxWidth: 820, alignment: .leading)
-                    .accessibilityHidden(true)
-                } else if let birthplace {
-                    fact(birthplace, symbol: "mappin")
-                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 12)
+            } else {
+                stackedProfile
             }
+            #else
+            stackedProfile
+            #endif
 
-            if let credits = detail?.knownForCredits, !credits.isEmpty {
+            let credits = knownFor
+            if !credits.isEmpty {
                 PosterRail(title: "Known For", items: credits) { credit in
                     NavigationLink(value: credit.item) {
                         PosterCard(item: credit.item, caption: personCreditCaption(credit.item, role: credit.role))
@@ -530,6 +598,107 @@ private struct PersonHeader: View {
             }
         }
     }
+
+    private var stackedProfile: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(spacing: 12) {
+                portrait(width: isCompact ? 184 : 203)
+                identity(centered: true)
+                profileActions().padding(.top, 2)
+                profileFacts.padding(.top, 4)
+            }
+            .frame(maxWidth: 440)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 10)
+            biography()
+        }
+    }
+
+    private func portrait(width: CGFloat) -> some View {
+        PersonPortrait(ref: detail?.ref ?? ref, fallbackURL: ref.imageURL,
+                       width: width, thumbnailAspect: 0.74)
+            .shadow(color: .black.opacity(0.20), radius: 11, x: 0, y: 5)
+    }
+
+    private func identity(centered: Bool) -> some View {
+        VStack(alignment: centered ? .center : .leading, spacing: 3) {
+            Text(detail?.ref.name ?? ref.name)
+                .font(centered ? .title2.weight(.semibold) : .largeTitle.weight(.semibold))
+                .multilineTextAlignment(centered ? .center : .leading)
+                .accessibilityAddTraits(.isHeader)
+            if let department = detail?.knownFor, !department.isEmpty {
+                Text(department).font(.subheadline).foregroundStyle(.secondary)
+            } else if isLoading {
+                LoadingText(sample: "Department", font: .subheadline, centered: centered)
+            }
+        }
+    }
+
+    @ViewBuilder private func biography(compact: Bool = false) -> some View {
+        if let text = detail?.biography.trimmingCharacters(in: .whitespacesAndNewlines),
+           !text.isEmpty {
+            PersonBiography(text: text, birthplace: birthplace, compact: compact)
+                .id(ref.id)
+        } else if isLoading {
+            VStack(alignment: .leading, spacing: 8) {
+                LoadingText(sample: LoadingText.paragraph, font: .subheadline, lines: 4)
+                LoadingText(sample: "Read More", font: .subheadline.weight(.semibold))
+                    .frame(minHeight: compact ? 28 : 44, alignment: .leading)
+            }
+            .frame(maxWidth: 820, alignment: .leading)
+            .accessibilityHidden(true)
+        } else if let birthplace {
+            fact(birthplace, symbol: "mappin")
+        }
+    }
+
+    #if os(macOS)
+    @ViewBuilder private var wideProfileFacts: some View {
+        if let detail {
+            let age = PersonLifeDates.age(born: detail.birthday, died: detail.deathday)
+            if detail.birthday != nil || detail.deathday != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 20) {
+                        inlineLifeFacts(detail, age: age)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 5) { inlineLifeFacts(detail, age: age) }
+                }
+            }
+        } else if isLoading {
+            LoadingText(sample: "Birthday   Aug 1, 1979      Age   47", font: .subheadline)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private func inlineLifeFacts(_ detail: PersonDetail, age: Int?) -> some View {
+        if let birthday = detail.birthday {
+            inlineLifeFact("Birthday") { Text(dateLabel(birthday)) }
+        }
+        if let deathday = detail.deathday {
+            inlineLifeFact("Date of death") {
+                HStack(spacing: 4) {
+                    TombstoneMark().stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+                        .frame(width: 10, height: 11)
+                        .accessibilityHidden(true)
+                    if let age { Text("\(dateLabel(deathday)) (\(age))") }
+                    else { Text(dateLabel(deathday)) }
+                }
+            }
+        } else if let age {
+            inlineLifeFact("Age") { Text(age.formatted()) }
+        }
+    }
+
+    private func inlineLifeFact<Value: View>(_ label: LocalizedStringKey, @ViewBuilder value: () -> Value) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(label).foregroundStyle(.secondary)
+            value().fontWeight(.medium)
+        }
+        .font(.subheadline)
+        .accessibilityElement(children: .combine)
+    }
+    #endif
 
     @ViewBuilder private var profileFacts: some View {
         VStack(spacing: 8) {
@@ -605,33 +774,52 @@ private struct PersonHeader: View {
             calendar: PersonLifeDates.calendar, timeZone: PersonLifeDates.calendar.timeZone))
     }
 
-    private var referenceBar: some View {
+    private func profileActions(compact: Bool = false) -> some View {
         let references = detail?.references ?? PersonReference.make(tmdbID: ref.id)
-        let limit = typeSize.isAccessibilitySize ? 1 : 3
-        return HStack(spacing: 9) {
-            ForEach(references.prefix(limit)) { reference in
-                Link(destination: reference.url) {
-                    Group {
-                        if reference.kind == .imdb {
-                            Text(verbatim: "IMDb").font(.caption.weight(.heavy))
-                        } else {
-                            Image(systemName: referenceSymbol(reference.kind))
-                                .font(.body.weight(.medium))
+        // Replacing only the last icon with the overflow menu doesn't save any space.
+        let limits = [references.count] + Array(stride(from: references.count - 2, through: 0, by: -1))
+        return GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                if !references.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(limits, id: \.self) { limit in
+                            referenceBar(references, limit: limit, compact: compact)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
-                    .frame(minWidth: 44, minHeight: 44)
+                    .layoutPriority(-1)
+                }
+                followButton
+            }
+        }
+    }
+
+    private func referenceBar(_ references: [PersonReference], limit: Int, compact: Bool) -> some View {
+        let controlWidth: CGFloat = compact ? 34 : 40
+        return HStack(spacing: compact ? 5 : 9) {
+            ForEach(references.prefix(limit)) { reference in
+                Link(destination: reference.url) {
+                    referenceIcon(reference.kind)
+                    .frame(minWidth: controlWidth, minHeight: 40)
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel(referenceName(reference.kind))
+                .help(referenceName(reference.kind))
             }
             if references.count > limit {
                 Menu {
                     ForEach(references.dropFirst(limit)) { reference in
-                        Link(destination: reference.url) { referenceName(reference.kind) }
+                        Link(destination: reference.url) {
+                            Label {
+                                referenceName(reference.kind)
+                            } icon: {
+                                referenceIcon(reference.kind)
+                            }
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis").font(.body.weight(.medium))
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minWidth: controlWidth, minHeight: 40)
                 }
                 .accessibilityLabel("More links")
                 #if os(macOS)
@@ -639,27 +827,45 @@ private struct PersonHeader: View {
                 .menuIndicator(.hidden)
                 #endif
             }
-            followButton
         }
         .foregroundStyle(.primary)
         .tint(.primary)
         .buttonStyle(.plain)
-        .padding(.horizontal, 14)
-        .background(.thinMaterial, in: Capsule())
+        .padding(.horizontal, compact ? 7 : 10)
+        .frame(height: 40)
+        .glassEffect(.regular, in: .capsule)
     }
 
     private func referenceName(_ kind: PersonReference.Kind) -> Text {
         kind == .website ? Text("Official Website") : Text(verbatim: kind.rawValue)
     }
 
-    private func referenceSymbol(_ kind: PersonReference.Kind) -> String {
+    @ViewBuilder private func referenceIcon(_ kind: PersonReference.Kind) -> some View {
+        if let asset = referenceAsset(kind) {
+            Image(asset)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 19, height: 19)
+                .foregroundStyle(.primary)
+                .accessibilityHidden(true)
+        } else {
+            // Personal sites have no single known brand mark.
+            Image(systemName: "globe")
+                .font(.body.weight(.medium))
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func referenceAsset(_ kind: PersonReference.Kind) -> String? {
         switch kind {
-        case .website: "globe"
-        case .instagram: "camera"
-        case .wikidata: "book.closed"
-        case .x: "bubble"
-        case .facebook: "person.2"
-        case .imdb, .tmdb: "film"
+        case .website: nil
+        case .imdb: "person-reference-imdb"
+        case .instagram: "person-reference-instagram"
+        case .x: "person-reference-x"
+        case .facebook: "person-reference-facebook"
+        case .wikidata: "person-reference-wikidata"
+        case .tmdb: "person-reference-themoviedatabase"
         }
     }
 
@@ -673,11 +879,9 @@ private struct PersonHeader: View {
                 person.role = actor && (!director || detail?.knownFor == "Acting") ? "actor" : nil
                 model.toggleDirectorFollow(person)
             } label: {
-                Image(systemName: following ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus")
-                    .font(.body.weight(.medium))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+                HeroIcon(systemName: following ? "checkmark" : "plus")
             }
+            .heroCircleStyle()
             .help(following ? "Following" : "Follow")
             .accessibilityLabel(following ? Text("Unfollow \(ref.name)") : Text("Follow \(ref.name)"))
         }
@@ -718,9 +922,10 @@ private struct PersonBiography: View {
     @State private var collapsedHeight: CGFloat = 0
     let text: String
     let birthplace: String?
+    var compact = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: compact ? 4 : 8) {
             biography
                 .stableCollapsedLines(4, expanded: expanded)
                 .fixedSize(horizontal: false, vertical: true)
@@ -747,11 +952,22 @@ private struct PersonBiography: View {
                     if reduceMotion { expanded.toggle() }
                     else { withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() } }
                 } label: {
-                    Label(expanded ? "Read Less" : "Read More",
-                          systemImage: expanded ? "chevron.up" : "chevron.down")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+                    Group {
+                        if compact {
+                            HStack(spacing: 5) {
+                                Text(expanded ? "Read Less" : "Read More")
+                                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                                    .accessibilityHidden(true)
+                            }
+                        } else {
+                            Label(expanded ? "Read Less" : "Read More",
+                                  systemImage: expanded ? "chevron.up" : "chevron.down")
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: compact ? 28 : 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
             }

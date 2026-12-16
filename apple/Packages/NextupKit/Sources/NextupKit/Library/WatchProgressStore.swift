@@ -161,6 +161,16 @@ public final class WatchProgressStore: @unchecked Sendable {
         store.save(entries, key: key)
     }
 
+    /// A manual reset also removes old seek positions for the affected episodes.
+    public func clearPositions(for item: MediaItem, season: Int, episodes: [Int]) {
+        lock.lock(); defer { lock.unlock() }
+        var positions = store.load([String: Double].self, key: positionsKey) ?? [:]
+        for episode in episodes {
+            for key in item.playbackKeys(season: season, episode: episode) { positions[key] = nil }
+        }
+        store.save(positions, key: positionsKey)
+    }
+
     public func remove(_ item: MediaItem) {
         lock.lock(); defer { lock.unlock() }
         var list = WatchProgress.onePerTitle(store.load([WatchProgress].self, key: key) ?? [])

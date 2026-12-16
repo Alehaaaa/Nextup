@@ -8,6 +8,8 @@ public struct TraktSession: Codable, Hashable, Sendable {
     public var refreshToken: String
     public var expiresAt: Date
 
+    public var historyQueueID: String? = nil
+
     public var needsRefresh: Bool { expiresAt.timeIntervalSinceNow < 24 * 3600 }
 }
 
@@ -95,6 +97,29 @@ public final class TraktClient: @unchecked Sendable {
 
     public func setReauthorizationHandler(_ handler: @escaping @Sendable () -> Void) {
         lock.withLock { rejectionHandler = handler }
+    }
+
+    public var manualHistoryAccountKey: String? {
+        lock.withLock {
+            guard let current = storedSession(), !isRejected(current.refreshToken) else { return nil }
+            if let key = current.historyQueueID { return key }
+            // Deterministic for legacy sessions, so reading this cannot race a refresh or rewrite Keychain.
+            #if canImport(CryptoKit)
+            return Data(SHA256.hash(data: Data(current.refreshToken.utf8))).base64EncodedString()
+            #else
+            return nil
+            #endif
+        }
+    }
+
+    public func sendManualHistory(_ edits: [ManualHistoryEdit], watched: Bool, account: String) async throws {
+        guard manualHistoryAccountKey == account else { throw HistoryBatchError.connectionChanged }
+        let headers = try await self.headers()
+        guard manualHistoryAccountKey == account else { throw HistoryBatchError.connectionChanged }
+        let body = try ManualHistoryEdit.payload(edits, tracker: .trakt, watched: watched)
+        let path = watched ? "/sync/history" : "/sync/history/remove"
+        let result = try await http.send("POST", try URL.build(base + path), headers: headers, body: .json(body))
+        try ManualHistoryEdit.validateResponse(result)
     }
 
     public func signOut() { session = nil }
@@ -198,7 +223,11 @@ public final class TraktClient: @unchecked Sendable {
             return try lock.withLock {
                 // A reconnect, sign-out or sync from another device may have replaced this session.
                 guard storedSession() == current else { throw CancellationError() }
-                let updated = makeSession(from: token)
+                var updated = makeSession(from: token)
+                #if canImport(CryptoKit)
+                updated.historyQueueID = current.historyQueueID
+                    ?? Data(SHA256.hash(data: Data(current.refreshToken.utf8))).base64EncodedString()
+                #endif
                 writeSession(updated)
                 guard storedSession() == updated else { throw TraktAuthorizationError.couldNotSaveSession }
                 return token.access_token

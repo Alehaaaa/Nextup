@@ -65,7 +65,7 @@ extension TitleDetailView {
                 // One over the other, so the line changes in place.
                 ZStack(alignment: centered ? .center : .leading) {
                 if arriving {
-                    HeroFacts(item: item, info: HeroInfo(detail: detail)).transition(.opacity)
+                    HeroFacts(item: item, detail: detail, ratings: ratings).transition(.opacity)
                 } else {
                     HStack(spacing: 6 * scale) {
                         Text(facts).lineLimit(1)
@@ -133,7 +133,7 @@ extension TitleDetailView {
                 }
                 HeroLogo(url: detail?.logoURL, title: cardItem.title, centered: centered,
                          frozen: spotlightTransitionComplete ? nil : spotlightHandoff?.logoSnapshot)
-                HeroFacts(item: cardItem, info: HeroInfo(detail: detail), detailLine: arriving ? nil : facts)
+                HeroFacts(item: cardItem, detail: detail, ratings: ratings)
                     .transaction { $0.animation = nil }
                 SpotlightClippedSlot(centered: centered) {
                     if !ratings.isEmpty { RatingsRow(ratings: ratings) }

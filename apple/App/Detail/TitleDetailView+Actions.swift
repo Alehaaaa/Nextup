@@ -6,11 +6,7 @@ extension TitleDetailView {
     /// The TV app's row: a white Play (or Resume S1E3) capsule, then untinted glass circles for
     /// Watchlist, Download and the trailer. Favorites, Random and the rest live in the ⋯ menu.
     var actions: some View {
-        #if os(iOS)
         let spacing = 10 * HeroScale.factor(for: headerViewport)
-        #else
-        let spacing = 10 * HeroScale.factor(for: CGSize(width: viewportWidth, height: viewportHeight))
-        #endif
         return GlassEffectContainer(spacing: spacing) {
             HStack(spacing: spacing) {
                 Button { playPrimary() } label: {
@@ -25,11 +21,8 @@ extension TitleDetailView {
                 }
                 .heroPlayStyle()
                 .controlSize(.large)
-                #if os(iOS)
-                .disabled(!arriving && item.imdbID == nil && model.localPlaybackURL(for: primaryTarget) == nil)
-                #else
-                .disabled(item.imdbID == nil && model.localPlaybackURL(for: primaryTarget) == nil)
-                #endif
+                .disabled((item.kind == .series && !didResolveInitialSeason)
+                          || (!arriving && item.imdbID == nil && model.localPlaybackURL(for: primaryTarget) == nil))
 
                 actionButton(model.isOnWatchlist(item) ? "Remove from Watchlist" : "Add to Watchlist",
                              symbol: model.isOnWatchlist(item) ? "checkmark" : "plus") {
@@ -46,11 +39,7 @@ extension TitleDetailView {
     }
 
     private var spotlightArriving: Bool {
-        #if os(iOS)
         arriving && spotlightHandoff != nil
-        #else
-        false
-        #endif
     }
 
     var movieDownload: DownloadRecord? { model.downloads.record(for: item.id) }
@@ -189,15 +178,20 @@ extension TitleDetailView {
     }
 
     var primaryLabel: (title: String, code: String?) {
-        if arriving { return ("Play", nil) }
+        if arriving || (item.kind == .series && !didResolveInitialSeason) { return ("Play", nil) }
         if prefersFocusedPlayback, let episode = focusedEpisode {
-            let position = model.progress.position(for: item, season: episode.season, episode: episode.number)
+            let position = model.resumePosition(for: item, season: episode.season, episode: episode.number)
             return ((position ?? 0) > 0 ? "Resume" : "Play", Episode.formatCode(season: episode.season, episode: episode.number))
         }
         if let next = nextUp {
             return (next.resume ? "Resume" : "Next", Episode.formatCode(season: next.season, episode: next.episode))
         }
-        if item.kind == .series { return ("Play", "S01E01") }
+        if item.kind == .series {
+            let selection = seriesPlayback
+            if case .replay = selection { return ("Play Again", nil) }
+            let target = selection.target
+            return ("Play", Episode.formatCode(season: target.season, episode: target.episode))
+        }
         if let entry = resumeEntry, !entry.isFinished { return ("Resume", nil) }
         return model.isMovieWatched(item) ? ("Play Again", nil) : ("Play", nil)
     }
@@ -211,12 +205,9 @@ extension TitleDetailView {
             let title = episodes.first { $0.id == episode.id }?.title ?? episode.title
             return SourceTarget(item: item, season: episode.season, episode: episode.number, episodeTitle: title)
         }
-        if let next = nextUp {
-            let title = episodes.first { $0.season == next.season && $0.number == next.episode }?.title
-            return SourceTarget(item: item, season: next.season, episode: next.episode, episodeTitle: title)
-        }
-        let first = episodes.first
-        return SourceTarget(item: item, season: first?.season ?? 1, episode: first?.number ?? 1, episodeTitle: first?.title)
+        let target = seriesPlayback.target
+        let title = episodeForPlayback(season: target.season, episode: target.episode)?.title
+        return SourceTarget(item: item, season: target.season, episode: target.episode, episodeTitle: title)
     }
 
     /// Play follows the Play setting (see `AppModel.startPlayback`); anything else opens the sources sheet.

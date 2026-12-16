@@ -79,7 +79,7 @@ struct DiscoverView: View {
                 ForEach(options) { group in
                     Section(group.name) {
                         ForEach(group.sources, id: \.self) { source in
-                            Text(label(for: source)).tag(source)
+                            Text(menuRowLabel(for: source)).tag(source)
                         }
                     }
                 }
@@ -88,10 +88,18 @@ struct DiscoverView: View {
         } label: {
             HStack(spacing: 4) {
                 Text(label(for: current)).lineLimit(1)
+                #if !os(macOS)
                 Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                #endif
             }
         }
         .accessibilityLabel("Source: \(label(for: current))")
+    }
+
+    /// The section heading already names the provider; keep actual catalog titles intact.
+    private func menuRowLabel(for source: BrowseSource) -> String {
+        if case .traktPaused = source { return String(localized: "Continue Watching") }
+        return source.title(in: model)
     }
 
     private func label(for source: BrowseSource) -> String {

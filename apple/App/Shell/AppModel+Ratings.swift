@@ -10,6 +10,12 @@ extension AppModel {
     /// Whether any service beyond TMDB can supply scores.
     var hasRatingProvider: Bool { omdb.isConfigured || mdblist.isConfigured }
 
+    /// Used by both headers to refresh when the title, rating preferences, or connections change.
+    func ratingRequestKey(for item: MediaItem) -> String {
+        let p = preferences
+        return "\(item.imdbID ?? item.id)|\(p.ratingOrderFull.map(\.rawValue))|\(p.hiddenRatings.map(\.rawValue).sorted())|\(accountsRevision)"
+    }
+
     /// The title's scores from OMDb and MDBList, in the user's order, without the ones switched off.
     /// Cached per title (see `RatingsStore`), so opening the page again costs nothing.
     func ratings(for item: MediaItem) async -> [Rating] {
