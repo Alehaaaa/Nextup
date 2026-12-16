@@ -54,11 +54,24 @@ struct NextupApp: App {
         return "version \(version) · \(ProcessInfo.processInfo.operatingSystemVersionString) · \(machine)"
     }
 
+    @MainActor
+    private func prepareDefaultProviders() async {
+        if await model.providers.installDefaultsIfNeeded() > 0 { model.providersChanged() }
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(model)
                 .environment(sync)
+                .task { await prepareDefaultProviders() }
+                // Restore a connected profile before the default addition could mark its
+                // local settings newer than another device's saved setup.
+                .task(id: sync.isConnected ? sync.lastSync?.timeIntervalSinceReferenceDate ?? -1 : 0) {
+                    if !sync.isConnected || sync.lastSync != nil {
+                        await model.installCinemetaIfNeeded()
+                    }
+                }
                 // Sync when the app opens, comes back, or goes away.
                 .task {
                     // Files added to or deleted from the Downloads folder (Files app) since last time.
@@ -72,7 +85,13 @@ struct NextupApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase != .inactive { Task { await sync.syncNow() } }
                     if phase == .active { Task { await model.refreshWatchedHistory() } }
-                    if phase == .active { Task { await model.syncDownloadsFolder() } }
+                    if phase == .active {
+                        Task { await model.syncDownloadsFolder() }
+                        Task { await prepareDefaultProviders() }
+                        if !sync.isConnected || sync.lastSync != nil {
+                            Task { await model.installCinemetaIfNeeded() }
+                        }
+                    }
                     #if os(iOS)
                     if phase == .active { Task { await model.updates.checkAutomatically() } }
                     #endif

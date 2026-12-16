@@ -222,6 +222,32 @@ final class AppModel {
 
     // MARK: Addons
 
+    static let cinemetaURL = "https://v3-cinemeta.strem.io/manifest.json"
+
+    @ObservationIgnored private var addingDefaultCinemeta = false
+    private static let cinemetaPrepared = "nextup.defaultCinemeta.v1"
+
+    func installCinemetaIfNeeded() async {
+        guard !addingDefaultCinemeta, !defaults.defaults.bool(forKey: Self.cinemetaPrepared) else { return }
+        if addons.contains(where: { $0.manifest.id == "com.linvo.cinemeta" }) {
+            defaults.defaults.set(true, forKey: Self.cinemetaPrepared)
+            return
+        }
+        addingDefaultCinemeta = true
+        defer { addingDefaultCinemeta = false }
+        guard var addon = try? await addonClient.install(Self.cinemetaURL),
+              addon.manifest.id == "com.linvo.cinemeta",
+              addon.manifestURL.host == "v3-cinemeta.strem.io",
+              !Task.isCancelled,
+              !defaults.defaults.bool(forKey: Self.cinemetaPrepared) else { return }
+        addon.manifest.resources.removeAll { $0.name != "catalog" && $0.name != "meta" }
+        guard !addon.manifest.catalogs.isEmpty else { return }
+        if !addons.contains(where: { $0.manifest.id == addon.manifest.id }) {
+            addons.append(addon)
+        }
+        defaults.defaults.set(true, forKey: Self.cinemetaPrepared)
+    }
+
     func install(addonURL: String) async throws {
         let addon = try await addonClient.install(addonURL)
         if let index = addons.firstIndex(where: { $0.manifest.id == addon.manifest.id }) {
@@ -232,6 +258,9 @@ final class AppModel {
     }
 
     func removeAddons(at offsets: IndexSet) {
+        if offsets.contains(where: { addons.indices.contains($0) && addons[$0].manifest.id == "com.linvo.cinemeta" }) {
+            defaults.defaults.set(true, forKey: Self.cinemetaPrepared)
+        }
         addons.remove(atOffsets: offsets)
     }
 

@@ -18,6 +18,17 @@ public final class ProviderStore: @unchecked Sendable {
     private let http: HTTPClient
     private let lock = NSLock()
     private static let disabledKey = "nextup.providers.disabled"
+    private static let defaultsPreparedKey = "nextup.providers.defaultInstall.v1"
+    private static let defaultsStartedKey = "nextup.providers.defaultInstallStarted.v1"
+    private static let removedKey = "nextup.providers.removed"
+    private var preparingDefaults = false
+
+    private static func safeID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 100 && id.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) ||
+            (97...122).contains($0) || $0 == 45 || $0 == 95
+        }
+    }
 
     public init(directory: URL? = nil, defaults: UserDefaults = .standard, http: HTTPClient = .shared) {
         let base = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -38,32 +49,119 @@ public final class ProviderStore: @unchecked Sendable {
         let root = try MiniYAML.parse(text) as? [String: Any]
         return (root?["engines"] as? [[String: Any]] ?? []).compactMap { entry in
             guard let name = entry["name"] as? String, let path = entry["path"] as? String else { return nil }
-            return CatalogEntry(name: name, path: path)
+            let candidate = CatalogEntry(name: name, path: path)
+            guard Self.catalogURL(for: candidate) != nil else { return nil }
+            return candidate
         }
+    }
+
+    private static func catalogURL(for entry: CatalogEntry) -> URL? {
+        guard safeID(entry.id), entry.path == "torrents/\(entry.id).yaml" else { return nil }
+        return URL(string: rawBase + entry.path)
+    }
+
+    private func definition(_ entry: CatalogEntry) async throws -> (TorrentEngine, String) {
+        guard let url = Self.catalogURL(for: entry) else { throw TorrentEngine.Failure.invalid("unrecognised catalog path") }
+        let (data, response) = try await http.data("GET", url, timeout: 12)
+        guard (200..<300).contains(response.statusCode) else { throw HTTPError.status(response.statusCode, entry.name) }
+        guard data.count <= 262_144, !data.isEmpty else { throw TorrentEngine.Failure.invalid("invalid catalog response size") }
+        let yaml = TextDecoding.string(from: data)
+        let engine = try TorrentEngine(yaml: yaml)
+        guard engine.id == entry.id, Self.safeID(engine.id) else { throw TorrentEngine.Failure.invalid("catalog ID did not match") }
+        return (engine, yaml)
     }
 
     /// Downloads one provider file, checks it, and saves it.
     @discardableResult
     public func install(_ entry: CatalogEntry) async throws -> TorrentEngine {
-        let (data, response) = try await http.data("GET", try URL.build(Self.rawBase + entry.path))
-        guard (200..<300).contains(response.statusCode), case let text = TextDecoding.string(from: data), !text.isEmpty else {
-            throw HTTPError.status(response.statusCode, entry.name)
-        }
-        return try install(yaml: text)
+        let (engine, yaml) = try await definition(entry)
+        try persist(engine, yaml: yaml, automatic: false)
+        return engine
     }
 
     /// Saves a provider file the user picked or pasted.
     @discardableResult
     public func install(yaml: String) throws -> TorrentEngine {
         let engine = try TorrentEngine(yaml: yaml)
-        lock.lock(); defer { lock.unlock() }
-        try Data(yaml.utf8).write(to: directory.appendingPathComponent("\(engine.id).yaml"), options: .atomic)
+        try persist(engine, yaml: yaml, automatic: false)
         return engine
     }
 
+    @discardableResult
+    private func persist(_ engine: TorrentEngine, yaml: String, automatic: Bool) throws -> Bool {
+        guard Self.safeID(engine.id) else { throw TorrentEngine.Failure.invalid("invalid ID") }
+        return try lock.withLock {
+            var removed = Set(defaults.stringArray(forKey: Self.removedKey) ?? [])
+            let path = directory.appendingPathComponent("\(engine.id).yaml")
+            if automatic, removed.contains(engine.id) || FileManager.default.fileExists(atPath: path.path) {
+                return false
+            }
+            try Data(yaml.utf8).write(to: path, options: .atomic)
+            if !automatic { removed.remove(engine.id); defaults.set(removed.sorted(), forKey: Self.removedKey) }
+            return true
+        }
+    }
+
     public func remove(id: String) {
-        lock.lock(); defer { lock.unlock() }
-        try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(id).yaml"))
+        guard Self.safeID(id) else { return }
+        lock.withLock {
+            var removed = Set(defaults.stringArray(forKey: Self.removedKey) ?? [])
+            removed.insert(id)
+            defaults.set(removed.sorted(), forKey: Self.removedKey)
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(id).yaml"))
+        }
+    }
+
+    /// First-run defaults, shared by iOS and macOS. An existing provider
+    /// setup is left alone. Interrupted first runs resume only missing files.
+    /// Definitions are fetched, not executed, here; search starts on demand.
+    @discardableResult
+    public func installDefaultsIfNeeded() async -> Int {
+        let alreadyInstalled = Set(installed().map(\.id))
+        let start = lock.withLock {
+            guard !preparingDefaults, !defaults.bool(forKey: Self.defaultsPreparedKey) else { return false }
+            if !defaults.bool(forKey: Self.defaultsStartedKey),
+               (!alreadyInstalled.isEmpty || defaults.object(forKey: Self.disabledKey) != nil ||
+                defaults.object(forKey: Self.removedKey) != nil) {
+                defaults.set(true, forKey: Self.defaultsPreparedKey)
+                return false
+            }
+            defaults.set(true, forKey: Self.defaultsStartedKey)
+            preparingDefaults = true
+            return true
+        }
+        guard start else { return 0 }
+        defer { lock.withLock { preparingDefaults = false } }
+        guard let catalog = try? await catalog(), !catalog.isEmpty else { return 0 }
+        var seen = Set<String>()
+        let entries = catalog.filter { seen.insert($0.id).inserted && !alreadyInstalled.contains($0.id) }
+        var count = 0
+        var failed = false
+        for offset in stride(from: 0, to: entries.count, by: 3) {
+            let batch = entries[offset..<min(offset + 3, entries.count)]
+            guard !Task.isCancelled else { return count }
+            await withTaskGroup(of: Bool?.self) { group in
+                for entry in batch {
+                    group.addTask { [self] in
+                        do {
+                            let (engine, yaml) = try await definition(entry)
+                            try Task.checkCancellation()
+                            return try persist(engine, yaml: yaml, automatic: true)
+                        } catch { return nil }
+                    }
+                }
+                for await result in group {
+                    if let result { if result { count += 1 } } else { failed = true }
+                }
+            }
+        }
+        if !failed, !Task.isCancelled {
+            lock.withLock {
+                defaults.set(true, forKey: Self.defaultsPreparedKey)
+                defaults.removeObject(forKey: Self.defaultsStartedKey)
+            }
+        }
+        return count
     }
 
     // MARK: Installed
@@ -77,12 +175,17 @@ public final class ProviderStore: @unchecked Sendable {
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 
-    public func isEnabled(_ id: String) -> Bool { !(defaults.stringArray(forKey: Self.disabledKey) ?? []).contains(id) }
+    public func isEnabled(_ id: String) -> Bool {
+        lock.withLock { !(defaults.stringArray(forKey: Self.disabledKey) ?? []).contains(id) }
+    }
 
     public func setEnabled(_ enabled: Bool, id: String) {
-        var disabled = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
-        if enabled { disabled.remove(id) } else { disabled.insert(id) }
-        defaults.set(Array(disabled).sorted(), forKey: Self.disabledKey)
+        guard Self.safeID(id) else { return }
+        lock.withLock {
+            var disabled = Set(defaults.stringArray(forKey: Self.disabledKey) ?? [])
+            if enabled { disabled.remove(id) } else { disabled.insert(id) }
+            defaults.set(disabled.sorted(), forKey: Self.disabledKey)
+        }
     }
 
     public var enabledEngines: [TorrentEngine] { installed().filter { isEnabled($0.id) } }

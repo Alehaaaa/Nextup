@@ -33,7 +33,7 @@ struct AddonsSection: View {
             }
             if !model.addons.contains(where: { $0.manifest.id == "com.linvo.cinemeta" }) {
                 Button("Install Cinemeta (catalogs and metadata)") {
-                    Task { await install("https://v3-cinemeta.strem.io/manifest.json") }
+                    Task { await install(AppModel.cinemetaURL) }
                 }
             }
             if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }

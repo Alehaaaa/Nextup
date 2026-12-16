@@ -41,7 +41,7 @@ struct SearchView: View {
             ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
         }
         .task { await loadDiscover() }
-        .task(id: "\(scope.rawValue):\(query)") {
+        .task(id: "\(scope.rawValue):\(query):\(scope == .titles && !model.hasTMDB ? model.addons.filter(\.enabled).map(\.manifest.id).joined(separator: ",") : "")") {
             // Debounce typing; torrent providers are slower and rate-limited, so wait a little longer.
             try? await Task.sleep(nanoseconds: scope == .torrents ? 700_000_000 : 350_000_000)
             guard !Task.isCancelled else { return }
@@ -236,18 +236,20 @@ struct SearchView: View {
 
     private func search(_ text: String) async {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { results = []; people = []; message = nil; return }
+        guard !text.isEmpty else { results = []; people = []; message = nil; isSearching = false; return }
         isSearching = true
-        defer { isSearching = false }
+        defer { if !Task.isCancelled { isSearching = false } }
         message = nil
 
         let tmdb = model.tmdb
         if tmdb.isConfigured {
             do {
                 let found = try await tmdb.searchAll(text)
+                guard !Task.isCancelled else { return }
                 results = found.titles
                 people = found.people
             } catch {
+                guard !Task.isCancelled else { return }
                 results = []
                 people = []
                 message = error.localizedDescription
@@ -265,6 +267,7 @@ struct SearchView: View {
                 }
             }
         }
+        guard !Task.isCancelled else { return }
         var seen = Set<String>()
         people = []
         results = found.filter { seen.insert($0.id).inserted }

@@ -83,7 +83,24 @@ private struct CardWatchState {
 private extension View {
     func watchedArtwork(_ state: CardWatchState) -> some View {
         overlay {
-            if state.dimmed { Color.black.opacity(0.29).allowsHitTesting(false).accessibilityHidden(true) }
+            if state.dimmed {
+                Color.black.opacity(0.49)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if state.dimmed {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 23, height: 23)
+                    .background(.black.opacity(0.65), in: Circle())
+                    .overlay { Circle().strokeBorder(.white.opacity(0.24), lineWidth: 1) }
+                    .padding(7)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true) // the card already reads out its watched state
+            }
         }
     }
 
