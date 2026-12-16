@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 public struct TraktSession: Codable, Hashable, Sendable {
     public var accessToken: String
@@ -24,14 +27,25 @@ public enum TraktPollResult: Sendable, Equatable {
     case denied
 }
 
+public enum TraktAuthorizationError: LocalizedError, Sendable {
+    case reconnectRequired
+
+    public var errorDescription: String? { "Reconnect Trakt to sync your account again." }
+}
+
 /// Trakt API v2. Uses the same public client as the Flutter app so existing authorizations look the same.
 public final class TraktClient: @unchecked Sendable {
     public static let clientID = "76697eeb2143258ec076134ed0a1d99fa075ef6e1e68263b00cd61e86540794b"
     static let clientSecret = "74f0994f0783dfb470645685dbf39675f0102fd66f475579ae1de7b2ec2bd466"
     let base = "https://api.trakt.tv"
+    private let authBase = "https://auth.trakt.tv"
     let http: HTTPClient
     private let secrets: SecretStoring
     private let lock = NSLock()
+    private var rejectedRefreshToken: String?
+    private static let rejectionKey = "trakt.rejectedRefreshFingerprint"
+    private var rejectionHandler: (@Sendable () -> Void)?
+    private var inFlight: (id: UUID, session: TraktSession, task: Task<String, Error>)?
 
     public init(secrets: SecretStoring, http: HTTPClient = .shared) {
         self.secrets = secrets
@@ -41,19 +55,52 @@ public final class TraktClient: @unchecked Sendable {
     // MARK: Session
 
     public var session: TraktSession? {
-        get {
-            guard let raw = secrets.string(for: SecretKey.traktSession), let data = raw.data(using: .utf8) else { return nil }
-            return try? JSONDecoder().decode(TraktSession.self, from: data)
-        }
-        set {
-            let raw = newValue.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
-            secrets.set(raw, for: SecretKey.traktSession)
-        }
+        get { lock.withLock { storedSession() } }
+        set { lock.withLock { writeSession(newValue) } }
     }
 
-    public var isSignedIn: Bool { session != nil }
+    private func storedSession() -> TraktSession? {
+        guard let raw = secrets.string(for: SecretKey.traktSession) else { return nil }
+        return try? JSONDecoder().decode(TraktSession.self, from: Data(raw.utf8))
+    }
+
+    private func writeSession(_ session: TraktSession?) {
+        let raw = session.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) }
+        secrets.set(raw, for: SecretKey.traktSession)
+    }
+
+    /// The rejection is local, so a sync snapshot cannot resurrect a rejected token or sign out another device.
+    private func isRejected(_ token: String) -> Bool {
+        if rejectedRefreshToken == token { return true }
+        #if canImport(CryptoKit)
+        return secrets.string(for: Self.rejectionKey) == Data(SHA256.hash(data: Data(token.utf8))).base64EncodedString()
+        #else
+        return false
+        #endif
+    }
+
+    public var isSignedIn: Bool {
+        lock.withLock { storedSession().map { !isRejected($0.refreshToken) } ?? false }
+    }
+
+    public var requiresReauthorization: Bool {
+        lock.withLock { storedSession().map { isRejected($0.refreshToken) } ?? false }
+    }
+
+    public func setReauthorizationHandler(_ handler: @escaping @Sendable () -> Void) {
+        lock.withLock { rejectionHandler = handler }
+    }
 
     public func signOut() { session = nil }
+
+    public func applySyncedSession(_ raw: String?) {
+        lock.withLock {
+            let remote = raw.flatMap { try? JSONDecoder().decode(TraktSession.self, from: Data($0.utf8)) }
+            if let raw, remote == nil, !raw.isEmpty { return }
+            if let local = storedSession(), let remote, local.expiresAt > remote.expiresAt { return }
+            if storedSession() != remote { writeSession(remote) }
+        }
+    }
 
     struct TokenResponse: Decodable {
         let access_token: String
@@ -62,27 +109,38 @@ public final class TraktClient: @unchecked Sendable {
         let created_at: Int?
     }
 
-    private func store(_ token: TokenResponse) {
+    private func makeSession(from token: TokenResponse) -> TraktSession {
         let created = token.created_at.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date()
-        session = TraktSession(accessToken: token.access_token, refreshToken: token.refresh_token,
+        return TraktSession(accessToken: token.access_token, refreshToken: token.refresh_token,
                                expiresAt: created.addingTimeInterval(TimeInterval(token.expires_in)))
     }
 
     public func requestDeviceCode() async throws -> TraktDeviceCode {
         let body = try JSONSerialization.data(withJSONObject: ["client_id": Self.clientID])
-        return try await http.json(TraktDeviceCode.self, "POST", try URL.build("\(base)/oauth/device/code"), body: .json(body))
+        return try await http.json(TraktDeviceCode.self, "POST", try URL.build("\(authBase)/oauth/device/code"), body: .json(body))
     }
 
     public func poll(deviceCode: String) async throws -> TraktPollResult {
         let body = try JSONSerialization.data(withJSONObject: [
             "code": deviceCode, "client_id": Self.clientID, "client_secret": Self.clientSecret,
         ])
-        let (data, response) = try await http.data("POST", try URL.build("\(base)/oauth/device/token"), body: .json(body))
+        let (data, response) = try await http.data("POST", try URL.build("\(authBase)/oauth/device/token"), body: .json(body))
         switch response.statusCode {
         case 200:
-            store(try JSONDecoder().decode(TokenResponse.self, from: data))
+            try Task.checkCancellation()
+            session = makeSession(from: try JSONDecoder().decode(TokenResponse.self, from: data))
             return .authorized
-        case 400: return .pending
+        case 400:
+            if let oauth = try? JSONDecoder().decode(OAuthFailure.self, from: data),
+               !["authorization_pending", "pending"].contains(oauth.error) {
+                switch oauth.error {
+                case "slow_down": return .slowDown
+                case "expired_token": return .expired
+                case "access_denied": return .denied
+                default: throw HTTPError.status(response.statusCode, String(decoding: data, as: UTF8.self))
+                }
+            }
+            return .pending
         case 429: return .slowDown
         case 410, 404: return .expired
         case 418: return .denied
@@ -90,16 +148,63 @@ public final class TraktClient: @unchecked Sendable {
         }
     }
 
+    private struct OAuthFailure: Decodable { let error: String }
+
+    private enum Authorization {
+        case access(String)
+        case refresh(Task<String, Error>)
+    }
+
     private func refreshIfNeeded() async throws -> String {
-        guard let current = session else { throw HTTPError.notConfigured("Trakt") }
-        guard current.needsRefresh else { return current.accessToken }
-        let body = try JSONSerialization.data(withJSONObject: [
-            "refresh_token": current.refreshToken, "client_id": Self.clientID, "client_secret": Self.clientSecret,
-            "redirect_uri": "urn:ietf:wg:oauth:2.0:oob", "grant_type": "refresh_token",
-        ])
-        let token = try await http.json(TokenResponse.self, "POST", try URL.build("\(base)/oauth/token"), body: .json(body))
-        store(token)
-        return token.access_token
+        try Task.checkCancellation()
+        let authorization = try lock.withLock { () throws -> Authorization in
+            guard let current = storedSession() else { throw HTTPError.notConfigured("Trakt") }
+            guard !isRejected(current.refreshToken) else { throw TraktAuthorizationError.reconnectRequired }
+            guard current.needsRefresh else { return .access(current.accessToken) }
+            if let flight = inFlight, flight.session == current { return .refresh(flight.task) }
+            // Refresh tokens are single-use. All simultaneous Home and history requests join this task.
+            let id = UUID()
+            let task = Task { try await self.refresh(current, id: id) }
+            inFlight = (id, current, task)
+            return .refresh(task)
+        }
+        switch authorization {
+        case .access(let token): return token
+        case .refresh(let task):
+            let token = try await task.value
+            try Task.checkCancellation()
+            return token
+        }
+    }
+
+    private func refresh(_ current: TraktSession, id: UUID) async throws -> String {
+        defer { lock.withLock { if inFlight?.id == id { inFlight = nil } } }
+        do {
+            let body = try JSONSerialization.data(withJSONObject: [
+                "refresh_token": current.refreshToken, "client_id": Self.clientID, "client_secret": Self.clientSecret,
+                "redirect_uri": "urn:ietf:wg:oauth:2.0:oob", "grant_type": "refresh_token",
+            ])
+            let token = try await http.json(TokenResponse.self, "POST", try URL.build("\(authBase)/oauth/token"), body: .json(body))
+            return try lock.withLock {
+                // A reconnect, sign-out or sync from another device may have replaced this session.
+                guard storedSession() == current else { throw CancellationError() }
+                writeSession(makeSession(from: token))
+                return token.access_token
+            }
+        } catch HTTPError.status(400, let body)
+            where (try? JSONDecoder().decode(OAuthFailure.self, from: Data(body.utf8)))?.error == "invalid_grant" {
+            let handler = try lock.withLock {
+                guard storedSession() == current else { throw CancellationError() }
+                rejectedRefreshToken = current.refreshToken
+                #if canImport(CryptoKit)
+                let digest = Data(SHA256.hash(data: Data(current.refreshToken.utf8))).base64EncodedString()
+                secrets.set(digest, for: Self.rejectionKey)
+                #endif
+                return rejectionHandler
+            }
+            handler?()
+            throw TraktAuthorizationError.reconnectRequired
+        }
     }
 
     func headers() async throws -> [String: String] {

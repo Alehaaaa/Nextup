@@ -52,6 +52,9 @@ jobs:
         sudo xcode-select -s "$XCODE/Contents/Developer"
         xcodebuild -version
 
+    - name: Test Trakt sign-in and refresh
+      run: swift test --package-path apple/Packages/NextupKit --filter TraktAuthTests
+
     - name: Generate Xcode project
       working-directory: apple
       run: |

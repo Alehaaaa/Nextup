@@ -120,6 +120,12 @@ final class AppModel {
         seedBuildTimeTMDBToken()
         downloads.onStart = { [weak self] record in self?.keepForOffline(record) }
         downloads.onFolderChange = { [weak self] in Task { await self?.syncDownloadsFolder() } }
+        trakt.setReauthorizationHandler { [weak self] in
+            Task { @MainActor in
+                guard let self, self.trakt.requiresReauthorization else { return }
+                self.accountsRevision += 1
+            }
+        }
     }
 
     enum Keys {
@@ -165,10 +171,10 @@ final class AppModel {
             preferences.homeLayout = layout
         }
         for key in SecretKey.synced where secrets.string(for: key) != state.secrets[key] {
-            // Trakt rotates refresh tokens: never replace a session with an older one.
-            if key == SecretKey.traktSession, let local = trakt.session,
-               let remote = state.secrets[key].flatMap({ try? JSONDecoder().decode(TraktSession.self, from: Data($0.utf8)) }),
-               local.expiresAt > remote.expiresAt { continue }
+            if key == SecretKey.traktSession {
+                trakt.applySyncedSession(state.secrets[key])
+                continue
+            }
             secrets.set(state.secrets[key], for: key)
         }
         defaults.defaults.set(state.settingsChangedAt.timeIntervalSinceReferenceDate, forKey: Keys.settingsChangedAt)

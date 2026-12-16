@@ -32,7 +32,12 @@ struct TraktSection: View {
                     Task { await model.refreshWatchedHistory() }
                 }
             } else {
-                Button("Connect Trakt") { showingSignIn = true }
+                if model.trakt.requiresReauthorization {
+                    LabeledContent("Status", value: "Reconnect required")
+                    Button("Reconnect Trakt") { showingSignIn = true }
+                } else {
+                    Button("Connect Trakt") { showingSignIn = true }
+                }
             }
             Toggle("Hide Watched in Discovery", isOn: Binding(get: { model.preferences.hideWatchedInDiscovery },
                                                                set: { model.preferences.hideWatchedInDiscovery = $0 }))
@@ -74,8 +79,8 @@ struct TraktSignInView: View {
                             Button("Open \(url.host ?? "trakt.tv")") { openURL(url) }.buttonStyle(.borderedProminent)
                         }
                     }
-                    ProgressView("Waiting for approval…")
-                } else {
+                    if message == nil { ProgressView("Waiting for approval…") }
+                } else if message == nil {
                     ProgressView()
                 }
                 if let message { Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center) }
@@ -105,11 +110,12 @@ struct TraktSignInView: View {
                     dismiss()
                     return
                 case .pending: continue
-                case .slowDown: interval += 1
+                case .slowDown: interval += 5
                 case .expired: message = "The code expired. Close and try again."; return
                 case .denied: message = "Access was denied on Trakt."; return
                 }
             }
+            if !Task.isCancelled { message = "The code expired. Close and try again." }
         } catch is CancellationError {
             return
         } catch {
