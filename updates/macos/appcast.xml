@@ -5,15 +5,15 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Nextup</title>
         <sparkle:bundleIdentifier>com.alehaaaa.nextup.native.trial.preview</sparkle:bundleIdentifier>
         <item>
-            <title>0.1.1019</title>
-            <pubDate>Wed, 16 Dec 2026 22:19:11 +0000</pubDate>
-            <sparkle:version>1019</sparkle:version>
-            <sparkle:shortVersionString>0.1.1019</sparkle:shortVersionString>
+            <title>0.1.1020</title>
+            <pubDate>Wed, 16 Dec 2026 22:51:52 +0000</pubDate>
+            <sparkle:version>1020</sparkle:version>
+            <sparkle:shortVersionString>0.1.1020</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/Alehaaaa/Nextup/releases/download/nextup-mac-trial-1019/Nextup.zip" length="47083756" type="application/octet-stream" sparkle:edSignature="uKvU4XyEeyNR5cdJhP+WqoKBSKGUs0ytAgsYlTdyWi7rdfbdS4aLo4/bv7pOpSEXvJM/4kdjC6KBNMm8Zp5tBQ=="></enclosure>
+            <enclosure url="https://github.com/Alehaaaa/Nextup/releases/download/nextup-mac-trial-1020/Nextup.zip" length="47276366" type="application/octet-stream" sparkle:edSignature="JB8q2O8GA4w6mET8RBBHcMMXr5x08xqolmX07RQ7inChMydhWCeqn+k5qi2mMsV0WJVwOoKs3eVTGWENivGBCQ=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: em3X9uVMBRgfkQslq0v+vaq2M9WAOCENECTgpomxtBfTlg9BcPk3PYZNwP5AzY2xsbtgdWlf9W5YbDdQxNWCCg==
+edSignature: KB30nPi+AJHuZiF7hgXSVqCjfmMwszhkchJogIMgMHC0PNS1xW/AoFE3wg6vCyZOHdX55xkqSdCuqNDQqIn8Dg==
 length: 1156
 -->
