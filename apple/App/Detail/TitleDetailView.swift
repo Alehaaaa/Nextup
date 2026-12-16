@@ -294,10 +294,7 @@ struct TitleDetailView: View {
     }
 
     /// Changes when the title's IMDb id or the rating settings change, to reload the chips.
-    var ratingsKey: String {
-        let p = model.preferences
-        return "\(item.imdbID ?? item.id)|\(p.ratingOrderFull.map(\.rawValue))|\(p.hiddenRatings.map(\.rawValue).sorted())|\(model.accountsRevision)"
-    }
+    var ratingsKey: String { model.ratingRequestKey(for: item) }
 
     var seasonNumbers: [Int] {
         var numbers = detail?.seasons.map(\.number) ?? []

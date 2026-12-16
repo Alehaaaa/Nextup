@@ -59,22 +59,8 @@ extension TitleDetailView {
             ], startPoint: .top, endPoint: .bottom)
             VStack(alignment: centered ? .center : .leading, spacing: 10 * scale) {
                 HeroLogo(url: detail?.logoURL, title: item.title, centered: centered)
-                // One over the other, so the line changes in place.
-                ZStack(alignment: centered ? .center : .leading) {
-                if arriving {
-                    HeroFacts(item: item, info: HeroInfo(detail: detail)).transition(.opacity)
-                } else {
-                    HStack(spacing: 6 * scale) {
-                        Text(facts).lineLimit(1)
-                        if let rating = detail?.certification {
-                            CertificationBadge(text: rating)
-                        }
-                    }
-                    .heroFont(.subheadline, .medium)
-                    .transition(.opacity)
-                }
-                }
-                if !ratings.isEmpty, !arriving { RatingsRow(ratings: ratings).transition(.opacity) }
+                HeroFacts(item: item, detail: detail, ratings: ratings)
+                if !ratings.isEmpty { RatingsRow(ratings: ratings) }
                 if !item.overview.isEmpty {
                     Text(item.overview)
                         .heroFont(.subheadline)
@@ -140,14 +126,13 @@ extension TitleDetailView {
                 }
                 HeroLogo(url: detail?.logoURL, title: cardItem.title, centered: centered,
                          frozen: spotlightTransitionComplete ? nil : spotlightHandoff?.logoSnapshot)
-                HeroFacts(item: cardItem, info: HeroInfo(detail: detail), detailLine: arriving ? nil : facts)
+                HeroFacts(item: cardItem, detail: detail, ratings: ratings)
                     .transaction { $0.animation = nil }
                 SpotlightClippedSlot(centered: centered) {
                     if !ratings.isEmpty { RatingsRow(ratings: ratings) }
                     else { Color.clear.frame(height: 0) }
                 }
                 .clipped()
-                .accessibilityHidden(arriving)
                 Group {
                     if !cardItem.overview.isEmpty {
                         Text(cardItem.overview)
@@ -172,21 +157,7 @@ extension TitleDetailView {
         .accessibilityHidden(!spotlightTransitionComplete)
     }
 
-    var facts: String {
-        var parts: [String] = [item.kind == .movie ? "Movie" : "TV Show"]
-        parts += (detail?.genres ?? []).prefix(2)
-        if let year = item.year { parts.append(String(year)) }
-        if item.kind == .series, let seasons = detail?.seasons.count, seasons > 0 {
-            parts.append(seasons == 1 ? "1 Season" : "\(seasons) Seasons")
-        } else if let runtime = Format.runtime(detail?.runtimeMinutes) {
-            parts.append(runtime)
-        }
-        if ratings.isEmpty, let rating = item.rating, rating > 0 { parts.append(String(format: "★ %.1f", rating)) }
-        if item.kind == .series, let status = detail?.status, status == "Ended" || status == "Canceled" { parts.append(status) }
-        return parts.joined(separator: " · ")
-    }
 }
-
 
 /// The ratings occupy only their interpolated space while the card rearranges.
 private struct SpotlightClippedSlot: Layout {
@@ -241,7 +212,7 @@ private struct SpotlightHeaderLayout: Layout {
 
         let art = interpolate(source.art, CGRect(x: 0, y: 0, width: bounds.width, height: targetHeight))
         place(subviews[0], at: art, in: bounds)
-        let ratingOrigin = CGRect(x: source.facts.midX, y: source.facts.maxY, width: 0, height: 0)
+        let ratingOrigin = source.ratings.isEmpty ? CGRect(x: source.facts.midX, y: source.facts.maxY, width: 0, height: 0) : source.ratings
         let overviewOrigin = source.overview.isEmpty ? CGRect(x: source.facts.midX, y: source.facts.maxY, width: 0, height: 0) : source.overview
         let origins = [source.logo, source.facts, ratingOrigin, overviewOrigin, source.actions]
         for index in content.indices {
