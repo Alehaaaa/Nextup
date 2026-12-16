@@ -81,6 +81,20 @@ final class TraktAuthTests: XCTestCase {
         XCTAssertEqual(TraktStub.state.requests, ["auth.trakt.tv/oauth/device/code", "auth.trakt.tv/oauth/device/token"])
     }
 
+    func testApprovedCodeDoesNotReportConnectedWhenStorageFails() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [TraktStub.self]
+        TraktStub.state.reset { _ in
+            (200, #"{"access_token":"test-access","refresh_token":"test-refresh","expires_in":604800}"#)
+        }
+        let client = TraktClient(secrets: UnwritableTraktStore(), http: HTTPClient(session: URLSession(configuration: config)))
+        do {
+            _ = try await client.poll(deviceCode: "test")
+            XCTFail("An unsaved session must not report authorization.")
+        } catch TraktAuthorizationError.couldNotSaveSession {}
+        XCTAssertFalse(client.isSignedIn)
+    }
+
     private func makeClient(_ handler: @escaping @Sendable (String) -> (Int, String)) -> TraktClient {
         TraktStub.state.reset(handler)
         let config = URLSessionConfiguration.ephemeral
@@ -124,4 +138,9 @@ private final class TraktStub: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
+}
+
+private struct UnwritableTraktStore: SecretStoring {
+    func string(for key: String) -> String? { nil }
+    func set(_ value: String?, for key: String) {}
 }

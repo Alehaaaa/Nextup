@@ -35,6 +35,9 @@ final class AppModel {
     /// Watched and unwatched marks on their way to Trakt, one after the other.
     @ObservationIgnored var historyWrites: Task<Void, Never>?
     @ObservationIgnored var historyRefresh: Task<Void, Never>?
+    @ObservationIgnored var historyRefreshRevision: Int?
+    enum TraktHistoryStatus: Equatable { case notChecked, syncing, synced, failed, reconnect }
+    var traktHistoryStatus: TraktHistoryStatus = .notChecked
     /// Trakt's Up Next and hidden shows, worked out once per history change.
     /// The spotlight title being opened, so its page starts from what is already on screen.
     @ObservationIgnored var heroHandoff: HeroHandoff?
@@ -159,7 +162,7 @@ final class AppModel {
         return state
     }
 
-    func apply(_ state: SyncState) {
+    func apply(_ state: SyncState, preservingTrakt: Bool = false) {
         applyingSync = true
         defer { applyingSync = false }
         if addons != state.addons { addons = state.addons }
@@ -172,7 +175,14 @@ final class AppModel {
         }
         for key in SecretKey.synced where secrets.string(for: key) != state.secrets[key] {
             if key == SecretKey.traktSession {
-                trakt.applySyncedSession(state.secrets[key])
+                if !preservingTrakt {
+                    let before = trakt.session
+                    trakt.applySyncedSession(state.secrets[key])
+                    if trakt.session != before {
+                        historyCheckedAt = nil
+                        traktHistoryStatus = .notChecked
+                    }
+                }
                 continue
             }
             secrets.set(state.secrets[key], for: key)
@@ -209,6 +219,12 @@ final class AppModel {
     func accountsChanged() {
         accountsRevision += 1
         settingsChanged()
+    }
+
+    func traktConnectionChanged() {
+        historyCheckedAt = nil
+        traktHistoryStatus = .notChecked
+        accountsChanged()
     }
 
     func secret(_ key: String) -> String { secrets.string(for: key) ?? "" }

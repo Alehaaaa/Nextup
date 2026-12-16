@@ -29,7 +29,8 @@ struct ConnectionsSettingsView: View {
             }
 
             Section {
-                ServiceLink(title: "Trakt", connected: model.trakt.isSignedIn) { TraktSection() }
+                ServiceLink(title: "Trakt", connected: model.trakt.isSignedIn,
+                            statusOverride: traktStatus) { TraktSection() }
                 ServiceLink(title: "Simkl", connected: model.simkl.isSignedIn) { SimklSection() }
                 ServiceLink(title: "MDBList", connected: model.mdblist.isConfigured) { MDBListSection() }
             } header: {
@@ -60,19 +61,31 @@ struct ConnectionsSettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("Connections")
     }
+
+    private var traktStatus: LocalizedStringKey? {
+        if model.trakt.requiresReauthorization { return "Reconnect required" }
+        guard model.trakt.isSignedIn else { return nil }
+        switch model.traktHistoryStatus {
+        case .notChecked, .syncing: return "Connecting…"
+        case .failed: return "Sync failed"
+        case .reconnect: return "Reconnect required"
+        case .synced: return "Connected"
+        }
+    }
 }
 
 /// A row that opens one service's page, saying whether it is connected.
 private struct ServiceLink<Page: View>: View {
     let title: String
     let connected: Bool
+    var statusOverride: LocalizedStringKey? = nil
     @ViewBuilder let page: () -> Page
 
     var body: some View {
         NavigationLink {
             Form { page() }.formStyle(.grouped).navigationTitle(title)
         } label: {
-            LabeledContent(title, value: connected ? "Connected" : "Not set")
+            LabeledContent(title) { Text(statusOverride ?? (connected ? "Connected" : "Not set")) }
         }
     }
 }

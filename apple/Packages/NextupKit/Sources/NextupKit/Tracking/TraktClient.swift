@@ -29,8 +29,14 @@ public enum TraktPollResult: Sendable, Equatable {
 
 public enum TraktAuthorizationError: LocalizedError, Sendable {
     case reconnectRequired
+    case couldNotSaveSession
 
-    public var errorDescription: String? { "Reconnect Trakt to sync your account again." }
+    public var errorDescription: String? {
+        switch self {
+        case .reconnectRequired: return "Reconnect Trakt to sync your account again."
+        case .couldNotSaveSession: return "Nextup couldn’t save the Trakt connection. Try again."
+        }
+    }
 }
 
 /// Trakt API v2. Uses the same public client as the Flutter app so existing authorizations look the same.
@@ -128,7 +134,11 @@ public final class TraktClient: @unchecked Sendable {
         switch response.statusCode {
         case 200:
             try Task.checkCancellation()
-            session = makeSession(from: try JSONDecoder().decode(TokenResponse.self, from: data))
+            let authorized = makeSession(from: try JSONDecoder().decode(TokenResponse.self, from: data))
+            try lock.withLock {
+                writeSession(authorized)
+                guard storedSession() == authorized else { throw TraktAuthorizationError.couldNotSaveSession }
+            }
             return .authorized
         case 400:
             if let oauth = try? JSONDecoder().decode(OAuthFailure.self, from: data),
@@ -188,7 +198,9 @@ public final class TraktClient: @unchecked Sendable {
             return try lock.withLock {
                 // A reconnect, sign-out or sync from another device may have replaced this session.
                 guard storedSession() == current else { throw CancellationError() }
-                writeSession(makeSession(from: token))
+                let updated = makeSession(from: token)
+                writeSession(updated)
+                guard storedSession() == updated else { throw TraktAuthorizationError.couldNotSaveSession }
                 return token.access_token
             }
         } catch HTTPError.status(400, let body)

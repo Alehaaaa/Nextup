@@ -48,7 +48,13 @@ extension AppModel {
     /// Downloads Trakt's watched history again when it changed on any Trakt app. Checks at most
     /// once a minute unless forced; signed out, Trakt's copy is dropped.
     func refreshWatchedHistory(force: Bool = false) async {
+        let revision = accountsRevision
         guard trakt.isSignedIn else {
+            if trakt.requiresReauthorization {
+                traktHistoryStatus = .reconnect
+                return
+            }
+            traktHistoryStatus = .notChecked
             if watchedHistory.trakt != .init() || watchedHistory.traktActivity != nil {
                 watchedHistory.trakt = .init()
                 watchedHistory.traktActivity = nil
@@ -56,27 +62,49 @@ extension AppModel {
             }
             return
         }
-        // Rows loading together share one check, and all wait for it.
-        if let running = historyRefresh { await running.value; return }
-        if !force, let checked = historyCheckedAt, Date().timeIntervalSince(checked) < 60 { return }
+        // Share checks for this account, but never let an earlier account paint a new one's history.
+        if let running = historyRefresh, historyRefreshRevision == revision { await running.value; return }
+        if !force, historyRefreshRevision == nil, traktHistoryStatus == .synced,
+           let checked = historyCheckedAt, Date().timeIntervalSince(checked) < 60 { return }
+        historyRefresh?.cancel()
         historyCheckedAt = Date()
-        let task = Task { await fetchWatchedHistory(force: force) }
+        traktHistoryStatus = .syncing
+        let task = Task { await fetchWatchedHistory(force: force, revision: revision) }
         historyRefresh = task
+        historyRefreshRevision = revision
         await task.value
-        historyRefresh = nil
+        if historyRefreshRevision == revision {
+            historyRefresh = nil
+            historyRefreshRevision = nil
+            if accountsRevision != revision, traktHistoryStatus == .syncing {
+                traktHistoryStatus = trakt.requiresReauthorization ? .reconnect : .notChecked
+            }
+        }
     }
 
-    private func fetchWatchedHistory(force: Bool) async {
+    private func fetchWatchedHistory(force: Bool, revision: Int) async {
         do {
             let activity = try await trakt.watchedActivity()
-            guard force || activity != watchedHistory.traktActivity else { return }
-            let snapshot = try await trakt.watchedHistory()
-            watchedHistory.trakt = snapshot
-            watchedHistory.traktActivity = activity
-            upNextCache = nil
-            let episodes = snapshot.shows.reduce(0) { $0 + $1.episodes.count }
-            Log.info("Trakt history: \(snapshot.movies.count) movies, \(snapshot.shows.count) shows, \(episodes) episodes", "trakt")
+            guard !Task.isCancelled, accountsRevision == revision else { return }
+            if force || activity != watchedHistory.traktActivity {
+                let snapshot = try await trakt.watchedHistory()
+                guard !Task.isCancelled, accountsRevision == revision else { return }
+                watchedHistory.trakt = snapshot
+                watchedHistory.traktActivity = activity
+                upNextCache = nil
+                let episodes = snapshot.shows.reduce(0) { $0 + $1.episodes.count }
+                Log.info("Trakt history: \(snapshot.movies.count) movies, \(snapshot.shows.count) shows, \(episodes) episodes", "trakt")
+            }
+            traktHistoryStatus = .synced
         } catch {
+            guard !Task.isCancelled, accountsRevision == revision else { return }
+            if let auth = error as? TraktAuthorizationError, case .reconnectRequired = auth {
+                traktHistoryStatus = .reconnect
+            } else if let http = error as? HTTPError, case .status(401, _) = http {
+                traktHistoryStatus = .reconnect
+            } else {
+                traktHistoryStatus = .failed
+            }
             Log.error("Trakt history: \(Log.describe(error))", "trakt")
         }
     }
