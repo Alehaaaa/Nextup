@@ -89,10 +89,22 @@ public struct PersonDetail: Hashable, Sendable {
     public var imdbID: String?
     /// Every title, most popular first, with the person's role in it.
     public var credits: [PersonCredit]
-    /// Their best-known work in their main department, most voted first, for the Known For row.
+    /// All eligible Known For candidates in rank order, before applying the rail's display limit.
     public var knownForCredits: [PersonCredit] = []
+
+    /// Rank first, filter second, cap the displayed row last. If none of the major
+    /// credits remain, fall back to the person's other unwatched work.
+    public func displayedKnownFor(excluding shouldHide: ((PersonCredit) -> Bool)? = nil) -> [PersonCredit] {
+        let limit = 12
+        guard let shouldHide else { return Array(knownForCredits.prefix(limit)) }
+        let visible = Array(knownForCredits.lazy.filter { !shouldHide($0) }.prefix(limit))
+        return visible.isEmpty
+            ? Array(credits.lazy.filter { !shouldHide($0) }.prefix(limit))
+            : visible
+    }
     public var hasDirectedMovies = false
     public var hasActed = false
+    public var references: [PersonReference] = []
 }
 
 public struct PersonCredit: Identifiable, Hashable, Sendable {
@@ -173,6 +185,13 @@ extension TMDBClient {
             }
         }
         struct Credits: Decodable { let cast: [Credit]?; let crew: [Credit]? }
+        struct ExternalIDs: Decodable {
+            let imdb_id: String?
+            let instagram_id: String?
+            let twitter_id: String?
+            let facebook_id: String?
+            let wikidata_id: String?
+        }
         struct Raw: Decodable {
             let id: Int
             let name: String
@@ -184,8 +203,10 @@ extension TMDBClient {
             let profile_path: String?
             let imdb_id: String?
             let combined_credits: Credits?
+            let homepage: String?
+            let external_ids: ExternalIDs?
         }
-        let raw: Raw = try await get("/person/\(id)", ["append_to_response": "combined_credits"])
+        let raw: Raw = try await get("/person/\(id)", ["append_to_response": "combined_credits,external_ids"])
         let cast = raw.combined_credits?.cast ?? []
         let crew = raw.combined_credits?.crew ?? []
         let entries = cast.map { KnownForEntry(title: $0.title_, role: $0.character ?? "", department: "Acting",
@@ -195,19 +216,23 @@ extension TMDBClient {
                                        voteCount: $0.vote_count ?? 0, genreIDs: $0.genre_ids ?? [], popularity: $0.popularity ?? 0,
                                        episodeCount: $0.episode_count) }
         let famous = (try? await tmdbKnownFor(personID: raw.id, name: raw.name)) ?? []
-        let knownFor = Self.knownFor(entries, department: raw.known_for_department, famous: famous)
+        let knownFor = Self.knownFor(entries, department: raw.known_for_department, famous: famous, limit: entries.count)
         return PersonDetail(
             ref: TMDBRef(id: raw.id, name: raw.name, imageURL: Self.image(raw.profile_path, "h632")),
             biography: raw.biography ?? "",
             knownFor: raw.known_for_department,
-            birthday: raw.birthday.flatMap(Self.dateFormatter.date(from:)),
-            deathday: raw.deathday.flatMap(Self.dateFormatter.date(from:)),
+            birthday: PersonLifeDates.parse(raw.birthday),
+            deathday: PersonLifeDates.parse(raw.deathday),
             placeOfBirth: raw.place_of_birth,
             imdbID: raw.imdb_id,
             credits: Self.mergeCredits(entries, department: raw.known_for_department),
             knownForCredits: knownFor,
             hasDirectedMovies: crew.contains { $0.job == "Director" && $0.media_type == "movie" },
-            hasActed: !cast.isEmpty
+            hasActed: !cast.isEmpty,
+            references: PersonReference.make(tmdbID: raw.id, homepage: raw.homepage,
+                imdb: raw.external_ids?.imdb_id ?? raw.imdb_id, instagram: raw.external_ids?.instagram_id,
+                x: raw.external_ids?.twitter_id, facebook: raw.external_ids?.facebook_id,
+                wikidata: raw.external_ids?.wikidata_id)
         )
     }
 
@@ -365,10 +390,21 @@ extension TMDBClient {
 }
 
 extension TMDBClient {
+    /// Small title response for a card whose source did not provide artwork.
+    public func cardArtwork(for item: MediaItem) async throws -> MediaItem? {
+        guard isConfigured else { return nil }
+        if let id = item.tmdbID {
+            let raw: Title = try await get("/\(item.kind.tmdbPath)/\(id)", [:])
+            return raw.item(defaultKind: item.kind)
+        }
+        guard let id = item.imdbID, let found = try await find(imdbID: id), found.kind == item.kind else { return nil }
+        return found
+    }
+
     /// Fills in posters, backdrops, synopsis and rating for titles that arrive bare (Trakt lists),
     /// in parallel, for the first `limit` titles with a TMDB id. Titles that fail stay as they were.
     public func withArtwork(_ items: [MediaItem], limit: Int = 40) async -> [MediaItem] {
-        guard isConfigured else { return items }
+        guard isConfigured, limit > 0 else { return items }
         var result = items
         await withTaskGroup(of: (Int, MediaItem?).self) { group in
             for (index, item) in items.enumerated().prefix(limit) where item.posterURL == nil {

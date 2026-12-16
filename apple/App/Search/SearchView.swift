@@ -23,6 +23,12 @@ struct SearchView: View {
     @State private var scope: SearchScope = .titles
     #else
     private let scope: SearchScope = .titles
+    @State private var toolbarViewportWidth: CGFloat = 840
+
+    private var toolbarSearchWidth: CGFloat {
+        // Leave a corridor for Back and the native tab control at compact window sizes.
+        min(320, max(110, (toolbarViewportWidth - 420) * 0.62))
+    }
     #endif
     @State private var torrents: [TorrentResult] = []
     @State private var torrentNote: String?
@@ -42,14 +48,14 @@ struct SearchView: View {
         .toolbar { SettingsToolbarItem() }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: scope.prompt)
         #else
-        // A system AppKit field in the page keeps the native toolbar and its centered
-        // tabs independent of the search field's width.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            MacTitleSearchField(query: $query)
-                .frame(maxWidth: 380)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, Theme.gutter)
-                .padding(.vertical, 12)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+            if width > 0 { toolbarViewportWidth = width }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                MacTitleSearchField(query: $query)
+                    .frame(width: toolbarSearchWidth)
+            }
         }
         #endif
         #if os(iOS)
@@ -57,10 +63,13 @@ struct SearchView: View {
             ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
         }
         #endif
-        .task { await loadDiscover() }
+        .task(id: query.isEmpty) {
+            guard query.isEmpty else { return }
+            await loadDiscover()
+        }
         .task(id: searchTaskID) {
             // Debounce typing; torrent providers are slower and rate-limited, so wait a little longer.
-            try? await Task.sleep(nanoseconds: scope == .torrents ? 700_000_000 : 350_000_000)
+            try? await Task.sleep(nanoseconds: scope == .torrents ? 700_000_000 : 225_000_000)
             guard !Task.isCancelled else { return }
             if scope == .torrents { await searchTorrents(query) } else { await search(query) }
         }
@@ -75,11 +84,12 @@ struct SearchView: View {
     }
 
     private var waitingForDiscovery: Bool {
-        query.isEmpty && model.tmdb.isConfigured && !didLoadDiscovery
+        query.isEmpty && model.tmdb.isConfigured && !didLoadDiscovery && !showsDiscovery
     }
 
     private var showsDiscovery: Bool {
-        query.isEmpty && !(trendingMovies.isEmpty && trendingSeries.isEmpty && movieGenres.isEmpty)
+        query.isEmpty && !(trendingMovies.isEmpty && trendingSeries.isEmpty && movieGenres.isEmpty
+                           && seriesGenres.isEmpty && popularPeople.isEmpty && picks.isEmpty)
     }
 
     private var hasTitleMatches: Bool {
@@ -271,27 +281,47 @@ struct SearchView: View {
         .padding(.vertical, 16)
     }
 
+    private enum LandingSection: Sendable {
+        case trendingMovies([MediaItem]), trendingSeries([MediaItem]), picks([MediaItem])
+        case people([TMDBRef]), movieGenres([TMDBRef]), seriesGenres([TMDBRef])
+    }
+
     private func loadDiscover() async {
         let tmdb = model.tmdb
-        guard tmdb.isConfigured, trendingMovies.isEmpty else { return }
-        async let movies = tmdb.list(.trendingMovies)
-        async let series = tmdb.list(.trendingSeries)
-        async let topMovies = tmdb.list(.topRatedMovies)
-        async let topSeries = tmdb.list(.topRatedSeries)
-        async let peopleNow = tmdb.popularPeople()
-        async let genresMovie = tmdb.genres(kind: .movie)
-        async let genresSeries = tmdb.genres(kind: .series)
-        let result = await (try? movies, try? series, try? topMovies, try? topSeries,
-                            try? peopleNow, try? genresMovie, try? genresSeries)
-        guard !Task.isCancelled else { return }
-        trendingMovies = result.0 ?? []
-        trendingSeries = result.1 ?? []
-        // Ranked mix of well-rated titles, alternating movies and shows.
-        picks = Array(zip(result.2 ?? [], result.3 ?? []).flatMap { [$0, $1] }.prefix(8))
-        popularPeople = result.4 ?? []
-        movieGenres = result.5 ?? []
-        seriesGenres = result.6 ?? []
-        didLoadDiscovery = true
+        let revision = model.accountsRevision
+        guard tmdb.isConfigured, !didLoadDiscovery else { return }
+        await withTaskGroup(of: LandingSection.self) { group in
+            group.addTask { .trendingMovies((try? await tmdb.list(.trendingMovies)) ?? []) }
+            group.addTask { .trendingSeries((try? await tmdb.list(.trendingSeries)) ?? []) }
+            group.addTask { .people((try? await tmdb.popularPeople()) ?? []) }
+            group.addTask { .movieGenres((try? await tmdb.genres(kind: .movie)) ?? []) }
+            group.addTask { .seriesGenres((try? await tmdb.genres(kind: .series)) ?? []) }
+            group.addTask {
+                async let movies = try? tmdb.list(.topRatedMovies)
+                async let series = try? tmdb.list(.topRatedSeries)
+                let (movieItems, showItems) = await (movies, series)
+                let films = movieItems ?? []
+                let shows = showItems ?? []
+                let combined = if films.isEmpty || shows.isEmpty { films + shows }
+                    else { Array(zip(films, shows).flatMap { [$0, $1] }) }
+                return .picks(Array(combined.prefix(8)))
+            }
+            for await section in group {
+                guard !Task.isCancelled, query.isEmpty, model.accountsRevision == revision else {
+                    group.cancelAll()
+                    return
+                }
+                switch section {
+                case .trendingMovies(let items): trendingMovies = items
+                case .trendingSeries(let items): trendingSeries = items
+                case .picks(let items): picks = items
+                case .people(let items): popularPeople = items
+                case .movieGenres(let items): movieGenres = items
+                case .seriesGenres(let items): seriesGenres = items
+                }
+            }
+            if !Task.isCancelled, query.isEmpty, model.accountsRevision == revision { didLoadDiscovery = true }
+        }
     }
 
     private func search(_ text: String) async {

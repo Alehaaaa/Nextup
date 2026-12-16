@@ -96,12 +96,14 @@ struct NextupApp: App {
                     // Shows set to keep their next episodes: queue whatever became due elsewhere.
                     await model.topUpAllAutoDownloads()
                 }
+                .task(id: model.accountsRevision) { model.scheduleManualHistory() }
                 .onChange(of: scenePhase) { _, phase in
                     #if os(macOS)
                     guard !UserDefaults.standard.bool(forKey: MacLocalReset.marker) else { return }
                     #endif
                     if phase != .inactive { Task { await sync.syncNow() } }
                     if phase == .active {
+                        model.scheduleManualHistory()
                         Task {
                             await model.syncDownloadsFolder()
                             await model.refreshWatchedHistory()

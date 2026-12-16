@@ -50,6 +50,8 @@ private struct TitleContextPresentation<Actions: View>: ViewModifier {
             .popover(isPresented: preview, arrowEdge: .trailing) {
                 TitleContextPreview(item: item, initialDetail: detail)
                     .environment(model)
+                    .accessibilityAction(.escape) { previewID = nil }
+                    .onExitCommand { previewID = nil }
             }
             .onChange(of: item.id) { previewID = nil }
         #endif

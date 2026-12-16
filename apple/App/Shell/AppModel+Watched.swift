@@ -89,7 +89,9 @@ extension AppModel {
             if force || activity != watchedHistory.traktActivity {
                 let snapshot = try await trakt.watchedHistory()
                 guard !Task.isCancelled, accountsRevision == revision else { return }
-                watchedHistory.trakt = snapshot
+                let account = trakt.manualHistoryAccountKey
+                let pending = manualHistoryPending.filter { $0.tracker == .trakt && $0.account == account }
+                watchedHistory.trakt = WatchedHistory.applyingPendingTrakt(pending, to: snapshot)
                 watchedHistory.traktActivity = activity
                 upNextCache = nil
                 let episodes = snapshot.shows.reduce(0) { $0 + $1.episodes.count }
@@ -109,40 +111,34 @@ extension AppModel {
         }
     }
 
-    /// Marks a movie, or episodes of a show, watched or unwatched here and on Trakt.
+    /// Commit the local change immediately, then independently sync the configured trackers.
     func setWatched(_ watched: Bool, item: MediaItem, season: Int? = nil, episodes: [Int] = []) {
         let pairs = season.map { s in episodes.map { (season: s, episode: $0) } } ?? []
-        watchedHistory.set(watched, item: item, episodes: pairs, alsoTrakt: trakt.isSignedIn)
+        let editedAt = Date()
+        watchedHistory.set(watched, item: item, episodes: pairs, alsoTrakt: trakt.isSignedIn, at: editedAt)
         upNextCache = nil
         let current = resumeEntry(for: item)
         if watched, let season, let last = episodes.max() {
             // Continue Watching moves on to the episode after the last one marked, unless it is
             // already further along.
-            if let s = current?.season, let e = current?.episode, (s, e) > (season, last) { /* stays */ } else {
+            let hasLaterResume = current.map {
+                watchedHistory.permitsResume($0, for: item) && ($0.season ?? 0, $0.episode ?? 0) > (season, last)
+            } ?? false
+            if !hasLaterResume {
                 record(WatchProgress(item: item, season: season, episode: last, position: 1, duration: 1))
             }
         } else if watched, item.kind == .movie {
             record(WatchProgress(item: item, position: 1, duration: 1))
         }
-        if !watched, let current, current.season == season, current.isFinished, current.episode.map(episodes.contains) ?? true {
+        if !watched, let season {
+            progress.clearPositions(for: item, season: season, episodes: episodes)
+            if let current, current.season == season, current.episode.map(episodes.contains) == true {
+                removeFromContinueWatching(item)
+            }
+        } else if !watched, item.kind == .movie, current?.isFinished == true {
             removeFromContinueWatching(item)
         }
-        guard trakt.isSignedIn, item.imdbID != nil || item.tmdbID != nil else { return }
-        let trakt = self.trakt
-        // One at a time: Trakt takes one change a second.
-        let previous = historyWrites
-        historyWrites = Task {
-            if let previous {
-                await previous.value
-                try? await Task.sleep(for: .seconds(1))
-            }
-            do {
-                try await trakt.setWatched(watched, item: item, season: season, episodes: episodes.isEmpty ? nil : episodes)
-                historyCheckedAt = nil
-            } catch {
-                Log.error("Trakt history change: \(Log.describe(error))", "trakt")
-            }
-        }
+        enqueueManualHistory(watched, item: item, episodes: pairs, at: editedAt)
     }
 
     /// Marks whole seasons watched or unwatched. Only episodes that are out count as watched.
@@ -161,17 +157,6 @@ extension AppModel {
     /// How many episodes of a season are in the watched history.
     func watchedCount(of item: MediaItem, season: Int) -> Int {
         watchedHistory.watchedEpisodes(of: item).count { $0.hasPrefix("\(season):") }
-    }
-
-    /// Where to pick up a show from its watched history: the episode after the furthest one
-    /// watched, moving to the next season when that one is over (`seasons` from TMDB, if known).
-    func historyNextEpisode(of item: MediaItem, seasons: [SeasonSummary]) -> (season: Int, episode: Int)? {
-        guard item.kind == .series, let last = watchedHistory.furthestEpisode(of: item) else { return nil }
-        if let current = seasons.first(where: { $0.number == last.season }), current.episodeCount > 0, last.episode >= current.episodeCount {
-            guard let next = seasons.map(\.number).filter({ $0 > last.season }).min() else { return nil }
-            return (next, 1)
-        }
-        return (last.season, last.episode + 1)
     }
 
     /// Shows with an episode waiting, from Trakt's progress for the most recently watched shows

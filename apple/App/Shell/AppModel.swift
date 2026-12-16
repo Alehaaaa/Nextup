@@ -10,6 +10,7 @@ final class AppModel {
     let secrets: SecretStoring
     let defaults: DefaultsStore
     let progress: WatchProgressStore
+    let posterArtwork = CardPosterResolver()
     var resumeUndo: ResumeVisibility?
     var resumeVisibilityRevision = 0
     var profileSyncRequest = 0
@@ -36,8 +37,14 @@ final class AppModel {
     let historyStore = WatchedHistoryStore()
     /// When Trakt's activity was last checked, so foregrounding the app often doesn't refetch.
     @ObservationIgnored var historyCheckedAt: Date?
-    /// Watched and unwatched marks on their way to Trakt, one after the other.
-    @ObservationIgnored var historyWrites: Task<Void, Never>?
+    let manualHistoryStore = ManualHistoryOutboxStore()
+    var manualHistoryPending: [ManualHistoryEdit] = []
+    var manualHistoryBlocked: Set<HistoryTracker> = []
+    var manualHistoryStorageFailed = false
+    @ObservationIgnored var manualHistoryLoadFailed = false
+    @ObservationIgnored var manualHistoryTimer: Task<Void, Never>?
+    @ObservationIgnored var manualHistorySending = false
+    @ObservationIgnored var manualHistoryRetry = 0
     @ObservationIgnored var historyRefresh: Task<Void, Never>?
     @ObservationIgnored var historyRefreshRevision: Int?
     enum TraktHistoryStatus: Equatable { case notChecked, syncing, synced, failed, reconnect }
@@ -95,6 +102,9 @@ final class AppModel {
 
     /// Bumped when Continue Watching changes so rails reload.
     private(set) var progressRevision = 0
+    @ObservationIgnored private var progressSnapshot: (revision: Int, entries: [WatchProgress])?
+    /// Reuse the paused movies that Home already fetches; tiles never start tracker requests.
+    var traktMovieCardProgress: (accounts: Int, entries: [TraktPausedEntry])?
     /// Bumped when an account or token changes.
     private(set) var accountsRevision = 0
 
@@ -139,6 +149,12 @@ final class AppModel {
         self.preferences = defaults.load(Preferences.self, key: Keys.preferences) ?? Preferences()
         self.preferredDebrid = defaults.defaults.string(forKey: Keys.preferredDebrid).flatMap(DebridService.init(rawValue:))
         downloads.allowsCellular = preferences.downloadOverCellular
+        do { manualHistoryPending = try manualHistoryStore.load() }
+        catch {
+            manualHistoryLoadFailed = true
+            manualHistoryStorageFailed = true
+            Log.error("Couldn’t load pending history edits: \(Log.describe(error))", "trackers")
+        }
         seedBuildTimeTMDBToken()
         downloads.onStart = { [weak self] record in self?.keepForOffline(record) }
         downloads.onFolderChange = { [weak self] in Task { await self?.syncDownloadsFolder() } }
@@ -363,19 +379,22 @@ final class AppModel {
     }
 
     /// Marks a movie or episode finished: it leaves Continue Watching, joins the watched history,
-    /// and Trakt (history), Simkl and MDBList (scrobble) hear about it.
+    /// and the trackers are notified without waiting for them.
     func markWatched(_ item: MediaItem, season: Int? = nil, episode: Int? = nil) {
         setWatched(true, item: item, season: season, episodes: episode.map { [$0] } ?? [])
-        guard simkl.isSignedIn || mdblist.isConfigured else { return }
+        guard mdblist.isConfigured else { return }
         let ep = season.flatMap { s in episode.map { (season: s, number: $0) } }
-        scrobble(.stop, item: item, episode: ep, progress: 100, trakt: false)
+        scrobble(.stop, item: item, episode: ep, progress: 100, trakt: false, simkl: false)
     }
 
     // MARK: Progress
 
     func continueWatching() -> [WatchProgress] {
-        _ = progressRevision
-        return progress.all()
+        let revision = progressRevision
+        if let progressSnapshot, progressSnapshot.revision == revision { return progressSnapshot.entries }
+        let entries = progress.all()
+        progressSnapshot = (revision, entries)
+        return entries
     }
 
     func record(_ entry: WatchProgress) {
@@ -398,6 +417,16 @@ final class AppModel {
     func resumeEntry(for item: MediaItem) -> WatchProgress? {
         let entries = continueWatching()
         return entries.firstIndex(of: item).map { entries[$0] }
+    }
+
+    @ObservationIgnored var manualWatchEdit: Task<Void, Never>?
+
+    func queueManualWatchEdit(_ edit: @escaping @MainActor () async -> Void) {
+        let previous = manualWatchEdit
+        manualWatchEdit = Task {
+            await previous?.value
+            await edit()
+        }
     }
 
     func removeFromContinueWatching(_ item: MediaItem) {

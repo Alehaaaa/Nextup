@@ -18,12 +18,25 @@ extension View {
     }
 }
 
+extension View {
+    /// Keep a state swap perceptible but quicker than the default native symbol replacement.
+    func quickIconSwap() -> some View { modifier(QuickIconSwap()) }
+}
+
+private struct QuickIconSwap: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.contentTransition(reduceMotion ? .identity : .symbolEffect(.replace, options: .speed(1.7)))
+    }
+}
+
 /// The icon inside a round hero button, sized so every circle matches.
 struct HeroIcon: View {
     let systemName: String
     var body: some View {
         Image(systemName: systemName)
-            .contentTransition(.symbolEffect(.replace))
+            .quickIconSwap()
             .heroFont(.headline)
             .heroFrame(width: 40, height: 40)
             .contentShape(.circle)

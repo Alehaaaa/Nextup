@@ -11,7 +11,7 @@ final class TraktHistoryTests: XCTestCase {
                                                         hasEnded: false))
         XCTAssertEqual(coverage.state(watched: ["1:1", "1:3", "2:2", "0:2", "2:7", "3:1"]), .remaining(2))
         XCTAssertNil(coverage.state(watched: ["0:2", "2:4", "3:1"]))
-        XCTAssertNil(coverage.state(watched: ["1:1", "1:2", "1:3", "2:1", "2:2"]))
+        XCTAssertEqual(coverage.state(watched: ["1:1", "1:2", "1:3", "2:1", "2:2"]), .caughtUp)
     }
 
     func testSeriesFinishesOnlyWithCompleteAiredCoverage() throws {
@@ -24,7 +24,7 @@ final class TraktHistoryTests: XCTestCase {
         let pending = try XCTUnwrap(SeriesWatchCoverage(seasonCounts: [1: 2, 2: 3],
                                                         lastAiredSeason: 2, lastAiredEpisode: 1,
                                                         hasEnded: true))
-        XCTAssertNil(pending.state(watched: done))
+        XCTAssertEqual(pending.state(watched: done), .caughtUp)
         XCTAssertNil(SeriesWatchCoverage(seasonCounts: [2: 1], lastAiredSeason: 2, lastAiredEpisode: 1, hasEnded: true))
         XCTAssertNil(SeriesWatchCoverage(seasonCounts: [1: 1], lastAiredSeason: 1, lastAiredEpisode: 2, hasEnded: false))
     }

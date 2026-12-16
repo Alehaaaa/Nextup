@@ -50,22 +50,68 @@ struct HomeSettingsView: View {
 
 private struct FollowedDirectorsSettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 158 : 110, maximum: 180),
+                  spacing: 16, alignment: .top)]
+    }
 
     var body: some View {
-        List {
+        Group {
             if model.followedDirectors.isEmpty {
-                ContentUnavailableView("No Followed People", systemImage: "film",
+                ContentUnavailableView("No Followed People", systemImage: "person.2",
                                        description: Text("Open an actor or director’s profile to follow them."))
-            }
-            ForEach(model.followedDirectors) { director in
-                LabeledContent {
-                    Button("Unfollow") { model.toggleDirectorFollow(director) }
-                        .accessibilityLabel("Unfollow \(director.name)")
-                } label: {
-                    Text(director.name)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
+                        ForEach(model.followedDirectors) { person in tile(person) }
+                    }
+                    .padding(.horizontal, Theme.gutter)
+                    .padding(.vertical, 16)
                 }
             }
         }
         .navigationTitle("Followed People")
+        .navigationDestination(for: BrowseSource.self) { BrowseView(source: $0) }
+        .navigationDestination(for: MediaItem.self) { TitleDetailView(item: $0) }
+    }
+
+    private func tile(_ person: TMDBRef) -> some View {
+        NavigationLink(value: BrowseSource.person(person)) {
+            VStack(spacing: 7) {
+                RoundedRectangle(cornerRadius: Theme.corner)
+                    .fill(.quaternary)
+                    .aspectRatio(0.8, contentMode: .fit)
+                    .overlay {
+                        HeroImage(url: person.imageURL, showsCachedPreview: true) { _ in
+                            Color.clear.overlay {
+                                Image(systemName: "person.fill")
+                                    .font(.largeTitle)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.corner))
+                    .accessibilityHidden(true)
+                Text(person.name)
+                    .font(.subheadline.weight(.medium))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    .frame(maxWidth: .infinity)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Unfollow", systemImage: "person.crop.circle.badge.minus", role: .destructive) {
+                unfollow(person)
+            }
+        }
+        .accessibilityAction(named: Text("Unfollow")) { unfollow(person) }
+    }
+
+    private func unfollow(_ person: TMDBRef) {
+        if model.isFollowingDirector(person.id) { model.toggleDirectorFollow(person) }
     }
 }

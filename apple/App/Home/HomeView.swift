@@ -9,6 +9,7 @@ struct HomeView: View {
     @State private var heroes: [MediaItem] = []
     @State private var didResolveSpotlight = false
     @State private var heroInfo: [String: HeroInfo] = [:]
+    @State private var heroInfoRevision: Int?
     @State private var refresh = 0
     #if os(macOS)
     @State private var editing = false
@@ -28,7 +29,7 @@ struct HomeView: View {
         let needsSetup = !model.hasTMDB && model.browsableCatalogs.isEmpty
         #if os(macOS)
         let centeredSetup = needsSetup && !showHero && !waitingForHero
-            && model.watchlist.isEmpty && model.favorites.isEmpty && model.progress.all().isEmpty
+            && model.watchlist.isEmpty && model.favorites.isEmpty && model.continueWatching().isEmpty
             && !model.trakt.isSignedIn && !model.simkl.isSignedIn && !model.mdblist.isConfigured
         #else
         let centeredSetup = false
@@ -40,7 +41,7 @@ struct HomeView: View {
                 ScrollView {
                     HomeStack {
                         if showHero {
-                            HeroCarousel(items: visibleHeroes, info: heroInfo, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
+                            HeroCarousel(items: visibleHeroes, info: heroInfo, stage: stage, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
                                          open: openDetails, shown: prepareDetails)
                                 // The art runs on under the first row, which draws on top of it.
                                 .padding(.bottom, 16 - HeroPage.overlap)
@@ -97,6 +98,11 @@ struct HomeView: View {
             await loadHero()
         }
         .task(id: "\(model.accountsRevision)-\(model.addons.count)") {
+            if heroInfoRevision != model.accountsRevision {
+                heroInfo = [:]
+                stage.ready = [:]
+                heroInfoRevision = model.accountsRevision
+            }
             async let lists: Void = model.refreshMDBListLists()
             async let traktLists: Void = model.refreshTraktLists()
             await loadHero()
@@ -110,30 +116,49 @@ struct HomeView: View {
     }
 
     private func openDetails(_ item: MediaItem, geometry: HeroGeometry) {
-        let handoff = heroInfo[item.id]?.detail.map {
-            HeroHandoff(item: item, detail: $0, viewport: viewport, ready: stage.ready[item.id],
+        let handoff = heroInfo[item.id]?.detail.map { detail in
+            var ready = stage.ready[item.id] ?? HeroHandoff.Ready()
+            ready.ratings = stage.scores[model.ratingRequestKey(for: item.filled(from: detail.item))] ?? []
+            return HeroHandoff(item: item, detail: detail, viewport: viewport, ready: ready,
                         geometry: geometry.relativeToArtwork(),
                         artSnapshot: HeroImageSnapshot.capture(item.backdropURL, preview: true),
-                        logoSnapshot: HeroImageSnapshot.capture($0.logoURL))
+                        logoSnapshot: HeroImageSnapshot.capture(detail.logoURL))
         }
         // Keep the source layout intact so the destination starts from the visible card.
         let inPlace = !reduceMotion && handoff?.hasMeasuredViewport == true && geometry.isMeasured
         openSpotlightTitle(SpotlightTitleRoute(item: item, handoff: handoff, inPlace: inPlace))
     }
 
-    /// Looks up what the page adds to the title in view, so it is all there on the click.
+    /// Enrich only the settled page, sharing its ratings with the title page handoff.
     private func prepareDetails(_ item: MediaItem) async {
-        guard stage.ready[item.id] == nil, let detail = heroInfo[item.id]?.detail else { return }
-        let full = item.filled(from: detail.item)
-        async let ratings = model.ratings(for: full)
-        var found = HeroHandoff.Ready()
-        if full.kind == .series {
-            let regular = detail.seasons.map(\.number)
-            let next = model.nextUp(of: full, seasons: detail.seasons)?.season
-            found.season = next.flatMap { regular.contains($0) ? $0 : nil } ?? regular.first ?? 1
-            found.episodes = await model.episodes(of: full, season: found.season) ?? []
+        let revision = model.accountsRevision
+        let tmdb = model.tmdb
+        if heroInfo[item.id] == nil, let id = item.tmdbID, tmdb.isConfigured,
+           let detail = try? await tmdb.detail(kind: item.kind, tmdbID: id) {
+            guard !Task.isCancelled, revision == model.accountsRevision else { return }
+            heroInfo[item.id] = HeroInfo(detail: detail)
         }
-        found.ratings = await ratings
+        guard !Task.isCancelled, revision == model.accountsRevision else { return }
+        let detail = heroInfo[item.id]?.detail
+        let full = detail.map { item.filled(from: $0.item) } ?? item
+        let key = model.ratingRequestKey(for: full)
+        async let prepared: Void = prepareEpisodes(for: item, full: full, detail: detail)
+        if stage.scores[key] == nil {
+            let ratings = await model.ratings(for: full)
+            if !Task.isCancelled, key == model.ratingRequestKey(for: full) {
+                stage.store(ratings, for: key)
+            }
+        }
+        await prepared
+    }
+
+    private func prepareEpisodes(for item: MediaItem, full: MediaItem, detail: MediaDetail?) async {
+        guard stage.ready[item.id] == nil, let detail, full.kind == .series else { return }
+        var found = HeroHandoff.Ready()
+        let regular = detail.seasons.map(\.number)
+        let next = model.nextUp(of: full, seasons: detail.seasons)?.season
+        found.season = next.flatMap { regular.contains($0) ? $0 : nil } ?? regular.first ?? 1
+        found.episodes = await model.episodes(of: full, season: found.season) ?? []
         if !Task.isCancelled { stage.ready[item.id] = found }
     }
 
@@ -154,29 +179,33 @@ struct HomeView: View {
     private func loadHero() async {
         let tmdb = model.tmdb
         let revision = model.accountsRevision
-        var items: [MediaItem] = []
+        var chosen: [MediaItem] = []
         var mayReplaceSnapshot = false
         if tmdb.isConfigured {
-            async let first = tmdb.trendingThisWeek()
-            async let second = tmdb.trendingThisWeek(page: 2)
-            async let third = tmdb.trendingThisWeek(page: 3)
-            async let today = tmdb.trendingToday()
-            let topTen = Set(((try? await today) ?? []).prefix(10).map(\.id))
-            let pages = await [try? first, try? second, try? third]
-            let week = pages.compactMap { $0 }.flatMap { $0 }
-            guard !week.isEmpty || pages.allSatisfy({ $0 != nil }) else { return }
-            mayReplaceSnapshot = pages.allSatisfy { $0 != nil }
-            items = AppModel.uniqued(week).filter { !topTen.contains($0.id) }
+            async let first = try? tmdb.trendingThisWeek()
+            async let today = try? tmdb.trendingToday()
+            let topTen = Set(((await today) ?? []).prefix(10).map(\.id))
+            var seen = topTen
+            var complete = true
+            for page in 1...3 {
+                guard !Task.isCancelled, model.accountsRevision == revision else { return }
+                let items = page == 1 ? await first : try? await tmdb.trendingThisWeek(page: page)
+                guard let items else { complete = false; continue }
+                let candidates = items.filter { $0.backdropURL != nil && seen.insert($0.id).inserted }
+                chosen += await eligibleSpotlight(from: candidates, limit: 10 - chosen.count)
+                // Publish each page without waiting for optional extra pages.
+                guard !Task.isCancelled, model.accountsRevision == revision else { return }
+                if !chosen.isEmpty {
+                    heroes = chosen
+                    didResolveSpotlight = true
+                }
+                if chosen.count == 10 { break }
+            }
+            mayReplaceSnapshot = complete || chosen.count == 10
         } else if let first = model.browsableCatalogs.first {
-            items = ((try? await model.addonClient.catalog(from: first.addon, catalog: first.catalog,
-                                                          genre: first.catalog.requiredGenre)) ?? []).map(\.mediaItem)
-        }
-        // Nothing already watched: the next title down takes its place.
-        var chosen: [MediaItem] = []
-        for item in items where item.backdropURL != nil {
-            if await model.isCaughtUp(item) { continue }
-            chosen.append(item)
-            if chosen.count == 10 { break }
+            let items = ((try? await model.addonClient.catalog(from: first.addon, catalog: first.catalog,
+                                                              genre: first.catalog.requiredGenre)) ?? []).map(\.mediaItem)
+            chosen = await eligibleSpotlight(from: items.filter { $0.backdropURL != nil }, limit: 10)
         }
         guard !Task.isCancelled, model.accountsRevision == revision else { return }
         if !chosen.isEmpty || mayReplaceSnapshot || !tmdb.isConfigured {
@@ -184,25 +213,32 @@ struct HomeView: View {
             didResolveSpotlight = true
         }
         if mayReplaceSnapshot { model.savePublicSpotlight(chosen) }
-        guard tmdb.isConfigured else { return }
-        // Logo, genres and rating for each page's title card.
-        var info: [String: HeroInfo] = [:]
-        await withTaskGroup(of: (String, HeroInfo?).self) { group in
-            for hero in heroes {
-                guard let id = hero.tmdbID else { continue }
-                group.addTask {
-                    guard let detail = try? await tmdb.detail(kind: hero.kind, tmdbID: id) else { return (hero.id, nil) }
-                    return (hero.id, HeroInfo(detail: detail))
+    }
+
+    /// Keep rank order, but don't wait on one watched show's episode lookup before starting the next.
+    private func eligibleSpotlight(from candidates: [MediaItem], limit: Int) async -> [MediaItem] {
+        guard limit > 0 else { return [] }
+        let model = model
+        var result: [MediaItem] = []
+        for offset in stride(from: 0, to: candidates.count, by: 4) {
+            guard !Task.isCancelled else { break }
+            let batch = candidates.dropFirst(offset).prefix(4)
+            let eligible = await withTaskGroup(of: (Int, MediaItem?).self) { group in
+                for (index, item) in batch.enumerated() {
+                    group.addTask { @MainActor in
+                        (index, await model.isCaughtUp(item) ? nil : item)
+                    }
                 }
+                var byRank: [(Int, MediaItem)] = []
+                for await (index, item) in group {
+                    if let item { byRank.append((index, item)) }
+                }
+                return byRank.sorted { $0.0 < $1.0 }.map { $0.1 }
             }
-            for await (id, value) in group { if let value { info[id] = value } }
+            result += eligible.prefix(limit - result.count)
+            if result.count >= limit { break }
         }
-        guard !Task.isCancelled, model.accountsRevision == revision else { return }
-        heroInfo = info
-        // The visible page owns its image tasks. Warm just its neighbour, not every hero.
-        if let next = heroes.dropFirst().first, let artwork = next.backdropURL {
-            _ = await HeroImageStore.shared.load(artwork)
-        }
+        return result
     }
 }
 
@@ -210,8 +246,6 @@ struct HomeView: View {
 struct HeroInfo: Hashable {
     var detail: MediaDetail?
     var logoURL: URL? { detail?.logoURL }
-    var genres: [String] { Array((detail?.genres ?? []).prefix(2)) }
-    var certification: String? { detail?.certification }
 }
 
 /// What the spotlight's pages share with Home without Home having to be drawn again.
@@ -219,6 +253,16 @@ struct HeroInfo: Hashable {
 final class HeroStage {
     /// Back from a page: the title card starts where the page left it.
     @ObservationIgnored var ready: [String: HeroHandoff.Ready] = [:]
+    private(set) var scores: [String: [Rating]] = [:]
+    @ObservationIgnored private var scoreKeys: [String] = []
+
+    func store(_ ratings: [Rating], for key: String) {
+        if scores[key] == nil {
+            scoreKeys.append(key)
+            if scoreKeys.count > 32 { scores.removeValue(forKey: scoreKeys.removeFirst()) }
+        }
+        scores[key] = ratings
+    }
 }
 
 /// Frames of the actual visible Spotlight content, measured in window coordinates.
@@ -226,6 +270,7 @@ struct HeroGeometry {
     var art = CGRect.zero
     var logo = CGRect.zero
     var facts = CGRect.zero
+    var ratings = CGRect.zero
     var overview = CGRect.zero
     var actions = CGRect.zero
 
@@ -241,6 +286,7 @@ struct HeroGeometry {
         var result = self
         result.logo = logo.offsetBy(dx: -art.minX, dy: -art.minY)
         result.facts = facts.offsetBy(dx: -art.minX, dy: -art.minY)
+        if !ratings.isEmpty { result.ratings = ratings.offsetBy(dx: -art.minX, dy: -art.minY) }
         result.overview = overview.offsetBy(dx: -art.minX, dy: -art.minY)
         result.actions = actions.offsetBy(dx: -art.minX, dy: -art.minY)
         return result
@@ -273,6 +319,7 @@ struct HeroHandoff {
 private struct HeroCarousel: View {
     let items: [MediaItem]
     let info: [String: HeroInfo]
+    let stage: HeroStage
     let height: CGFloat
     let width: CGFloat
     let open: (MediaItem, HeroGeometry) -> Void
@@ -288,18 +335,18 @@ private struct HeroCarousel: View {
     @State private var scrolled: Int? = Self.start
     #endif
 
-    /// Changes with the title in view, and once its details are in.
+    /// Changes with the title in view or provider setup, not with the metadata the task publishes.
     private var shownKey: String {
         guard !items.isEmpty else { return "" }
-        let id = items[position(page)].id
-        return "\(id)|\(info[id]?.detail != nil)"
+        let item = items[position(page)]
+        return "\(item.id)|\(model.accountsRevision)|\(model.ratingRequestKey(for: item))"
     }
 
     var body: some View {
         pager
             .frame(height: height + HeroPage.overlap)
             .task(id: shownKey) {
-                try? await Task.sleep(for: .milliseconds(250))
+                try? await Task.sleep(for: .milliseconds(120))
                 if !Task.isCancelled, !items.isEmpty { await shown(items[position(page)]) }
             }
             .overlay(alignment: .bottom) {
@@ -342,9 +389,14 @@ private struct HeroCarousel: View {
         return ((page % items.count) + items.count) % items.count
     }
 
+    private func scoreKey(_ item: MediaItem) -> String {
+        let full = info[item.id]?.detail.map { item.filled(from: $0.item) } ?? item
+        return model.ratingRequestKey(for: full)
+    }
+
     private func heroPage(_ number: Int) -> some View {
         let item = items[position(number)]
-        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), height: height, width: width) { open(item, $0) }
+        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), ratings: stage.scores[scoreKey(item)] ?? [], height: height, width: width) { open(item, $0) }
     }
 
     @ViewBuilder
@@ -352,7 +404,7 @@ private struct HeroCarousel: View {
         #if os(macOS)
         SnapPager(axis: .horizontal, index: $page, swipeHeight: height,
                   isActive: model.nowPlaying == nil && model.preparingPlayback == nil, reach: 2,
-                  content: [AnyHashable(items), AnyHashable(info), AnyHashable(height), AnyHashable(width)]) { heroPage($0) }
+                  content: [AnyHashable(items), AnyHashable(info), AnyHashable(items.map { stage.scores[scoreKey($0)] }), AnyHashable(height), AnyHashable(width)]) { heroPage($0) }
         #else
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 0) {
@@ -378,6 +430,7 @@ struct HeroPage: View {
     @Environment(\.play) private var play
     let item: MediaItem
     let info: HeroInfo
+    let ratings: [Rating]
     let height: CGFloat
     let width: CGFloat
     let open: (HeroGeometry) -> Void
@@ -444,8 +497,12 @@ struct HeroPage: View {
             VStack(alignment: centered ? .center : .leading, spacing: 10 * scale) {
                 HeroLogo(url: info.logoURL, title: item.title, centered: centered)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.logo = $0 }
-                HeroFacts(item: item, info: info)
+                HeroFacts(item: item, detail: info.detail, ratings: ratings)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.facts = $0 }
+                if !ratings.isEmpty {
+                    RatingsRow(ratings: ratings)
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.ratings = $0 }
+                }
                 if !item.overview.isEmpty {
                     Text(item.overview)
                         .heroFont(.subheadline)
@@ -463,10 +520,7 @@ struct HeroPage: View {
                                 .heroFont(.headline)
                                 .heroPlayLabel()
                         }
-                        .buttonStyle(.glassProminent)
-                        .tint(.white)
-                        .foregroundStyle(.black)
-                        .buttonBorderShape(.capsule)
+                        .heroPlayStyle()
                         // Plain Liquid Glass circles, untinted, like the TV app's.
                         Button { model.toggleWatchlist(item) } label: {
                             HeroIcon(systemName: model.isOnWatchlist(item) ? "checkmark" : "plus")
@@ -516,10 +570,11 @@ struct HeroPage: View {
             }
             var target = SourceTarget(item: full)
             if full.kind == .series {
-                let next = model.nextUp(of: full, seasons: seasons)
-                target.season = next?.season ?? 1
-                target.episode = next?.episode ?? 1
-                if next?.resume == true { target.episodeTitle = model.resumeEntry(for: full)?.episodeTitle }
+                let selection = model.seriesPlayback(of: full, seasons: seasons)
+                let episode = selection.target
+                target.season = episode.season
+                target.episode = episode.episode
+                if case .resume = selection { target.episodeTitle = model.resumeEntry(for: full)?.episodeTitle }
             }
             model.startPlayback(target, logoURL: logo, play: play) { target, _ in sourceTarget = target }
         }
@@ -532,29 +587,41 @@ struct HeroPage: View {
     }
 }
 
-/// "Movie · Drama · Thriller · 2026 · ★ 8.0 · PG-13", as one line under the title.
+/// Shared by the spotlight and title page so facts, certification and fallback match.
 struct HeroFacts: View {
     let item: MediaItem
-    let info: HeroInfo
-    var detailLine: String? = nil
+    let detail: MediaDetail?
+    let ratings: [Rating]
     @Environment(\.heroScale) private var scale
 
     var body: some View {
+        let title = detail.map { item.filled(from: $0.item) } ?? item
         HStack(spacing: 6 * scale) {
-            Text(detailLine ?? ([item.kind == .movie ? "Movie" : "TV Show"] + info.genres + (item.year.map { [String($0)] } ?? []))
-                .joined(separator: " · "))
-                .contentTransition(.identity)
-            if detailLine == nil, let rating = item.rating {
-                Text("·")
-                Label(String(format: "%.1f", rating), systemImage: "star.fill").labelStyle(.titleAndIcon)
-                    .transition(.identity)
-            }
-            if let certification = info.certification {
+            Text(facts(for: title)).contentTransition(.identity)
+            if let certification = detail?.certification, !certification.isEmpty {
                 CertificationBadge(text: certification)
             }
         }
         .heroFont(.subheadline, .medium)
         .lineLimit(1)
+    }
+
+    private func facts(for title: MediaItem) -> String {
+        var parts = [title.kind == .movie ? "Movie" : "TV Show"]
+        parts += (detail?.genres ?? []).prefix(2)
+        if let year = title.year { parts.append(String(year)) }
+        if title.kind == .series, let seasons = detail?.seasons.count, seasons > 0 {
+            parts.append(seasons == 1 ? "1 Season" : "\(seasons) Seasons")
+        } else if let runtime = Format.runtime(detail?.runtimeMinutes) {
+            parts.append(runtime)
+        }
+        if ratings.isEmpty, let rating = title.rating, rating.isFinite, rating > 0 {
+            parts.append(String(format: "★ %.1f", rating))
+        }
+        if title.kind == .series, let status = detail?.status, status == "Ended" || status == "Canceled" {
+            parts.append(status)
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

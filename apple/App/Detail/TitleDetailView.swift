@@ -12,6 +12,7 @@ struct TitleDetailView: View {
     @State var detail: MediaDetail?
     @State var addonEpisodes: [Episode] = []
     @State var season: Int = 1
+    @State var didResolveInitialSeason = false
     let focusedEpisode: Episode?
     let prefersFocusedPlayback: Bool
     @State private var didFocusEpisodeRail = false
@@ -73,6 +74,7 @@ struct TitleDetailView: View {
         self.prefersFocusedPlayback = prefersFocusedPlayback
         if let focusedEpisode {
             _season = State(initialValue: focusedEpisode.season)
+            _didResolveInitialSeason = State(initialValue: true)
             _episodeScroll = State(initialValue: focusedEpisode.id)
         }
         _arrivedWith = State(initialValue: matchedArtwork)
@@ -123,7 +125,13 @@ struct TitleDetailView: View {
                     }
                     if item.kind == .series {
                         downloadedSection
-                        episodesSection.id(FocusAnchor.episodeRail)
+                        if didResolveInitialSeason {
+                            episodesSection.id(FocusAnchor.episodeRail)
+                        } else {
+                            LoadingCardRail(width: isCompact ? 260 : 300, aspect: Theme.wideAspect,
+                                            descriptionLines: 4, spacing: 20)
+                                .accessibilityHidden(true)
+                        }
                     }
                     if let detail, !(detail.cast.isEmpty && detail.creatorRefs.isEmpty) { CastRail(detail: detail, kind: item.kind) }
                     if let collection, collection.parts.count > 1 {
@@ -289,15 +297,21 @@ struct TitleDetailView: View {
 
     /// The episode Play starts: this device's Continue Watching, or the one after the furthest
     /// episode in the watched history (Trakt included), whichever is further along.
+    var seriesPlayback: SeriesPlaybackSelection {
+        if let seasons = detail?.seasons, !seasons.isEmpty {
+            return model.seriesPlayback(of: item, seasons: seasons)
+        }
+        let catalog = Dictionary(grouping: addonEpisodes.filter { $0.season > 0 }, by: \.season)
+            .map { SeasonSummary(number: $0.key, name: "", episodeCount: $0.value.map(\.number).max() ?? 0) }
+        return model.seriesPlayback(of: item, seasons: catalog)
+    }
+
     var nextUp: (season: Int, episode: Int, resume: Bool)? {
-        model.nextUp(of: item, seasons: detail?.seasons ?? [])
+        item.kind == .series ? seriesPlayback.continuation : nil
     }
 
     /// Changes when the title's IMDb id or the rating settings change, to reload the chips.
-    var ratingsKey: String {
-        let p = model.preferences
-        return "\(item.imdbID ?? item.id)|\(p.ratingOrderFull.map(\.rawValue))|\(p.hiddenRatings.map(\.rawValue).sorted())|\(model.accountsRevision)"
-    }
+    var ratingsKey: String { model.ratingRequestKey(for: item) }
 
     var seasonNumbers: [Int] {
         var numbers = detail?.seasons.map(\.number) ?? []
@@ -321,6 +335,7 @@ struct TitleDetailView: View {
     func load() async {
         error = nil
         let tmdb = model.tmdb
+        let revision = model.accountsRevision
         do {
             if tmdb.isConfigured {
                 if item.tmdbID == nil, let imdb = item.imdbID {
@@ -340,7 +355,7 @@ struct TitleDetailView: View {
                 }
                 if let id = item.tmdbID {
                     let loaded = try await tmdb.detail(kind: item.kind, tmdbID: id)
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, revision == model.accountsRevision else { return }
                     detail = loaded
                     let keepIMDb = item.imdbID
                     let keepSimklAnime = item.simklAnimeID
@@ -353,13 +368,9 @@ struct TitleDetailView: View {
                        item.backdropURL.map({ TMDBArtworkRendition.canUpgrade(arrivedWith, to: $0) }) != true {
                         item.backdropURL = arrivedWith
                     }
+                    if !loaded.seasons.isEmpty { resolveInitialSeason() }
                     // Look the trailer up now, so Watch Trailer starts at once.
                     if let key = loaded.trailerYouTubeKey { YouTubePlayback.prefetch(key) }
-                    if let ref = loaded.collection {
-                        collection = try? await tmdb.collection(id: ref.id)
-                    }
-                    providers = try? await tmdb.watchProviders(kind: item.kind, tmdbID: id,
-                                                               region: Locale.current.region?.identifier ?? "US")
                 }
             }
             if item.kind == .series, detail?.seasons.isEmpty ?? true, let imdb = item.imdbID {
@@ -369,15 +380,43 @@ struct TitleDetailView: View {
         } catch {
             self.error = error.localizedDescription
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, revision == model.accountsRevision else { return }
         headerLookupFinished = true
-        if item.kind == .series, focusedEpisode == nil, !didChooseSeason {
-            if let resume = nextUp?.season, seasonNumbers.contains(resume) { selectEpisodeSeason(resume) }
-            else if let first = seasonNumbers.first { selectEpisodeSeason(first) }
-        }
+        resolveInitialSeason()
         // Ask the addons now, so Play and the sources sheet open with their answers ready.
         model.prefetchStreams(for: primaryTarget)
         // A show that keeps its next episodes: queue any that became due.
         if item.kind == .series { Task { await model.topUpAutoDownloads(for: item) } }
+        // These are below the fold. Each can arrive independently, without blocking the title or Play.
+        if tmdb.isConfigured, let id = item.tmdbID, detail != nil {
+            async let saga: Void = loadCollectionMetadata(tmdb, ref: detail?.collection, revision: revision)
+            async let availability: Void = loadWatchProviders(tmdb, kind: item.kind, id: id, revision: revision)
+            _ = await (saga, availability)
+        }
+
     }
+    private func loadCollectionMetadata(_ tmdb: TMDBClient, ref: TMDBRef?, revision: Int) async {
+        guard let ref, let found = try? await tmdb.collection(id: ref.id),
+              !Task.isCancelled, model.accountsRevision == revision else { return }
+        collection = found
+    }
+
+    private func loadWatchProviders(_ tmdb: TMDBClient, kind: MediaKind, id: Int, revision: Int) async {
+        let found = try? await tmdb.watchProviders(kind: kind, tmdbID: id,
+                                                   region: Locale.current.region?.identifier ?? "US")
+        guard !Task.isCancelled, model.accountsRevision == revision else { return }
+        providers = found
+    }
+
+    private func resolveInitialSeason() {
+        guard item.kind == .series, !didResolveInitialSeason else { return }
+        if focusedEpisode == nil, !didChooseSeason {
+            let target = seriesPlayback.target.season
+            if seasonNumbers.contains(target) { selectEpisodeSeason(target) }
+            else if let first = seasonNumbers.first { selectEpisodeSeason(first) }
+        }
+        // Mount the episode rail only after the actual target and its season are set.
+        didResolveInitialSeason = true
+    }
+
 }

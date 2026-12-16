@@ -35,6 +35,7 @@ public struct WatchedHistory: Codable, Sendable, Equatable {
     public var traktActivity: String?
     /// Episodes marked unwatched by hand, so a later episode in progress doesn't count them as seen.
     var unwatched: Set<String>?
+    private var unwatchedAt: [String: Date]?
 
     public init(trakt: Snapshot = Snapshot(), local: Snapshot = Snapshot(), traktActivity: String? = nil) {
         self.trakt = trakt
@@ -71,6 +72,24 @@ public struct WatchedHistory: Codable, Sendable, Equatable {
         return !unwatched.isDisjoint(with: Self.unwatchedKeys(item, [(season, episode)]))
     }
 
+    /// A stale resume copied in from another device cannot undo a manual reset.
+    /// Starting that episode again after the reset is still a valid resume.
+    public func permitsResume(_ entry: WatchProgress, for item: MediaItem) -> Bool {
+        guard let season = entry.season, let episode = entry.episode else { return true }
+        let keys = Self.unwatchedKeys(item, [(season, episode)]).filter { unwatched?.contains($0) == true }
+        guard !keys.isEmpty else { return true }
+        return keys.allSatisfy { key in
+            guard let reset = unwatchedAt?[key] else { return false }
+            return entry.updatedAt > reset
+        }
+    }
+
+    private func effectiveEpisodes(_ episodes: Set<String>, for item: MediaItem) -> Set<String> {
+        guard let unwatched, !unwatched.isEmpty else { return episodes }
+        let prefixes = Self.keys(item).map { $0 + "|" }
+        return episodes.filter { episode in !prefixes.contains { unwatched.contains($0 + episode) } }
+    }
+
     /// Watched since `date`: a movie, or this episode of a show. A position saved before that is
     /// left over; one saved after it is the title being watched again.
     public func isWatched(_ item: MediaItem, season: Int?, episode: Int?, since date: Date) -> Bool {
@@ -78,20 +97,22 @@ public struct WatchedHistory: Codable, Sendable, Equatable {
             let keys = Set(Self.keys(item))
             return (trakt.movies + local.movies).contains { !keys.isDisjoint(with: Self.keys($0.item)) && ($0.lastWatchedAt ?? .distantPast) >= date }
         }
+        guard !isMarkedUnwatched(item, season: season, episode: episode) else { return false }
         let key = Self.episodeKey(season: season, episode: episode)
         return shows(matching: item).contains { $0.episodes.contains(key) && ($0.lastWatchedAt ?? .distantPast) >= date }
     }
 
     public func watchedEpisodes(of item: MediaItem) -> Set<String> {
-        Set(shows(matching: item).flatMap(\.episodes))
+        effectiveEpisodes(Set(shows(matching: item).flatMap(\.episodes)), for: item)
     }
 
     /// Indexed once when history changes, not scanned for each lazy grid tile.
     public func watchedSeriesIndex() -> [String: Set<String>] {
         var index: [String: Set<String>] = [:]
         for show in trakt.shows + local.shows where !show.episodes.isEmpty {
+            let episodes = effectiveEpisodes(Set(show.episodes), for: show.item)
             for key in Self.keys(show.item) {
-                index[key, default: []].formUnion(show.episodes)
+                index[key, default: []].formUnion(episodes)
             }
         }
         return index
@@ -159,6 +180,20 @@ public struct WatchedHistory: Codable, Sendable, Equatable {
         }
     }
 
+    /// Keep a refresh from rolling back edits the user already sees locally, while the
+    /// active Trakt account still has unacknowledged writes.
+    public static func applyingPendingTrakt(_ edits: [ManualHistoryEdit], to snapshot: Snapshot) -> Snapshot {
+        var result = snapshot
+        for edit in edits where edit.tracker == .trakt {
+            if edit.item.kind == .movie {
+                set(edit.watched, item: edit.item, episodes: [], in: &result, at: edit.at)
+            } else if let season = edit.season, let episode = edit.episode {
+                set(edit.watched, item: edit.item, episodes: [(season, episode)], in: &result, at: edit.at)
+            }
+        }
+        return result
+    }
+
     /// Records a change on this device, and in the Trakt copy too so the screen agrees with Trakt
     /// before the next sync. Unwatching clears both.
     public mutating func set(_ watched: Bool, item: MediaItem, episodes: [(season: Int, episode: Int)] = [],
@@ -166,6 +201,11 @@ public struct WatchedHistory: Codable, Sendable, Equatable {
         let pairs = episodes.map { ($0.season, $0.episode) }
         let marks = Self.unwatchedKeys(item, pairs)
         unwatched = watched ? (unwatched ?? []).subtracting(marks) : (unwatched ?? []).union(marks)
+        if !marks.isEmpty {
+            var dates = unwatchedAt ?? [:]
+            for key in marks { dates[key] = watched ? nil : date }
+            unwatchedAt = dates.isEmpty ? nil : dates
+        }
         if watched {
             Self.set(true, item: item, episodes: pairs, in: &local, at: date)
             if alsoTrakt { Self.set(true, item: item, episodes: pairs, in: &trakt, at: date) }
@@ -211,6 +251,7 @@ public final class WatchedHistoryStore: @unchecked Sendable {
 public struct SeriesWatchCoverage: Sendable, Equatable {
     public enum State: Sendable, Equatable {
         case remaining(Int)
+        case caughtUp
         case finished
     }
 
@@ -242,6 +283,6 @@ public struct SeriesWatchCoverage: Sendable, Equatable {
         guard seen > 0 else { return nil }
         let remaining = counts.values.reduce(0, +) - seen
         if remaining > 0 { return .remaining(remaining) }
-        return hasEnded ? .finished : nil
+        return hasEnded ? .finished : .caughtUp
     }
 }

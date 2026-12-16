@@ -7,6 +7,7 @@ extension AppModel {
     func isEpisodeWatched(_ item: MediaItem, season: Int, episode: Int) -> Bool {
         if watchedHistory.isEpisodeWatched(item, season: season, episode: episode) { return true }
         guard !watchedHistory.isMarkedUnwatched(item, season: season, episode: episode), let entry = resumeEntry(for: item),
+              watchedHistory.permitsResume(entry, for: item),
               let s = entry.season, let e = entry.episode else { return false }
         if season != s { return season < s }
         return episode < e || (episode == e && entry.isFinished)
@@ -16,7 +17,7 @@ extension AppModel {
     func hidesSpoilers(_ item: MediaItem, season: Int?, episode: Int?) -> Bool {
         guard preferences.hideSpoilers, let season, let episode else { return false }
         if isEpisodeWatched(item, season: season, episode: episode) { return false }
-        return progress.position(for: item, season: season, episode: episode) == nil
+        return resumePosition(for: item, season: season, episode: episode) == nil
     }
 }
 

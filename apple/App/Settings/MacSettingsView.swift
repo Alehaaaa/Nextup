@@ -36,6 +36,9 @@ struct MacSettingsView: View {
                     .frame(maxWidth: 600)
                     .frame(maxWidth: .infinity)
             }
+            // The form is inset but the native toolbar spans the column.
+            // Avoid an inset scroll-edge strip behind the full-width title bar.
+            .scrollEdgeEffectHidden(true, for: .top)
             // Every page, and every page pushed inside one, is a grouped form like System Settings.
             .formStyle(.grouped)
             .id(pane)
