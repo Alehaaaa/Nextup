@@ -439,7 +439,7 @@ struct BrowseView: View {
             captions = Dictionary(entries.map { ($0.item.id, $0.caption) }, uniquingKeysWith: { first, _ in first })
             return BrowsePage(items: entries.map(\.item), hasMore: false)
         case .simkl, .mdblistWatchlist, .mdblist, .traktChart, .traktLibrary, .traktList, .traktRelated:
-            return try await model.trackerPage(source, served: served, page: page)
+            return try await model.trackerPage(source, served: served, page: page, artworkLimit: 0)
         case .recentlyWatched:
             await model.refreshWatchedHistory()
             let entries = await model.recentlyWatchedEntries(limit: 200)

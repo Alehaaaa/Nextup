@@ -9,6 +9,7 @@ struct HomeView: View {
     @State private var heroes: [MediaItem] = []
     @State private var didResolveSpotlight = false
     @State private var heroInfo: [String: HeroInfo] = [:]
+    @State private var heroInfoRevision: Int?
     @State private var refresh = 0
     #if os(macOS)
     @State private var editing = false
@@ -97,6 +98,11 @@ struct HomeView: View {
             await loadHero()
         }
         .task(id: "\(model.accountsRevision)-\(model.addons.count)") {
+            if heroInfoRevision != model.accountsRevision {
+                heroInfo = [:]
+                stage.ready = [:]
+                heroInfoRevision = model.accountsRevision
+            }
             async let lists: Void = model.refreshMDBListLists()
             async let traktLists: Void = model.refreshTraktLists()
             await loadHero()
@@ -141,6 +147,15 @@ struct HomeView: View {
 
     /// Looks up what the page adds to the title in view, so it is all there on the click.
     private func prepareDetails(_ item: MediaItem) async {
+        let revision = model.accountsRevision
+        let tmdb = model.tmdb
+        if heroInfo[item.id] == nil, let id = item.tmdbID, tmdb.isConfigured,
+           let detail = try? await tmdb.detail(kind: item.kind, tmdbID: id) {
+            guard !Task.isCancelled, revision == model.accountsRevision else { return }
+            heroInfo[item.id] = HeroInfo(detail: detail)
+        }
+        guard !Task.isCancelled, revision == model.accountsRevision else { return }
+
         guard stage.ready[item.id] == nil, let detail = heroInfo[item.id]?.detail else { return }
         let full = item.filled(from: detail.item)
         async let ratings = model.ratings(for: full)
@@ -172,29 +187,33 @@ struct HomeView: View {
     private func loadHero() async {
         let tmdb = model.tmdb
         let revision = model.accountsRevision
-        var items: [MediaItem] = []
+        var chosen: [MediaItem] = []
         var mayReplaceSnapshot = false
         if tmdb.isConfigured {
-            async let first = tmdb.trendingThisWeek()
-            async let second = tmdb.trendingThisWeek(page: 2)
-            async let third = tmdb.trendingThisWeek(page: 3)
-            async let today = tmdb.trendingToday()
-            let topTen = Set(((try? await today) ?? []).prefix(10).map(\.id))
-            let pages = await [try? first, try? second, try? third]
-            let week = pages.compactMap { $0 }.flatMap { $0 }
-            guard !week.isEmpty || pages.allSatisfy({ $0 != nil }) else { return }
-            mayReplaceSnapshot = pages.allSatisfy { $0 != nil }
-            items = AppModel.uniqued(week).filter { !topTen.contains($0.id) }
+            async let first = try? tmdb.trendingThisWeek()
+            async let today = try? tmdb.trendingToday()
+            let topTen = Set(((await today) ?? []).prefix(10).map(\.id))
+            var seen = topTen
+            var complete = true
+            for page in 1...3 {
+                guard !Task.isCancelled, model.accountsRevision == revision else { return }
+                let items = page == 1 ? await first : try? await tmdb.trendingThisWeek(page: page)
+                guard let items else { complete = false; continue }
+                let candidates = items.filter { $0.backdropURL != nil && seen.insert($0.id).inserted }
+                chosen += await eligibleSpotlight(from: candidates, limit: 10 - chosen.count)
+                // Publish each page without waiting for optional extra pages.
+                guard !Task.isCancelled, model.accountsRevision == revision else { return }
+                if !chosen.isEmpty {
+                    heroes = chosen
+                    didResolveSpotlight = true
+                }
+                if chosen.count == 10 { break }
+            }
+            mayReplaceSnapshot = complete || chosen.count == 10
         } else if let first = model.browsableCatalogs.first {
-            items = ((try? await model.addonClient.catalog(from: first.addon, catalog: first.catalog,
-                                                          genre: first.catalog.requiredGenre)) ?? []).map(\.mediaItem)
-        }
-        // Nothing already watched: the next title down takes its place.
-        var chosen: [MediaItem] = []
-        for item in items where item.backdropURL != nil {
-            if await model.isCaughtUp(item) { continue }
-            chosen.append(item)
-            if chosen.count == 10 { break }
+            let items = ((try? await model.addonClient.catalog(from: first.addon, catalog: first.catalog,
+                                                              genre: first.catalog.requiredGenre)) ?? []).map(\.mediaItem)
+            chosen = await eligibleSpotlight(from: items.filter { $0.backdropURL != nil }, limit: 10)
         }
         guard !Task.isCancelled, model.accountsRevision == revision else { return }
         if !chosen.isEmpty || mayReplaceSnapshot || !tmdb.isConfigured {
@@ -202,25 +221,32 @@ struct HomeView: View {
             didResolveSpotlight = true
         }
         if mayReplaceSnapshot { model.savePublicSpotlight(chosen) }
-        guard tmdb.isConfigured else { return }
-        // Logo, genres and rating for each page's title card.
-        var info: [String: HeroInfo] = [:]
-        await withTaskGroup(of: (String, HeroInfo?).self) { group in
-            for hero in heroes {
-                guard let id = hero.tmdbID else { continue }
-                group.addTask {
-                    guard let detail = try? await tmdb.detail(kind: hero.kind, tmdbID: id) else { return (hero.id, nil) }
-                    return (hero.id, HeroInfo(detail: detail))
+    }
+
+    /// Keep rank order, but don't wait on one watched show's episode lookup before starting the next.
+    private func eligibleSpotlight(from candidates: [MediaItem], limit: Int) async -> [MediaItem] {
+        guard limit > 0 else { return [] }
+        let model = model
+        var result: [MediaItem] = []
+        for offset in stride(from: 0, to: candidates.count, by: 4) {
+            guard !Task.isCancelled else { break }
+            let batch = candidates.dropFirst(offset).prefix(4)
+            let eligible = await withTaskGroup(of: (Int, MediaItem?).self) { group in
+                for (index, item) in batch.enumerated() {
+                    group.addTask { @MainActor in
+                        (index, await model.isCaughtUp(item) ? nil : item)
+                    }
                 }
+                var byRank: [(Int, MediaItem)] = []
+                for await (index, item) in group {
+                    if let item { byRank.append((index, item)) }
+                }
+                return byRank.sorted { $0.0 < $1.0 }.map { $0.1 }
             }
-            for await (id, value) in group { if let value { info[id] = value } }
+            result += eligible.prefix(limit - result.count)
+            if result.count >= limit { break }
         }
-        guard !Task.isCancelled, model.accountsRevision == revision else { return }
-        heroInfo = info
-        // The visible page owns its image tasks. Warm just its neighbour, not every hero.
-        if let next = heroes.dropFirst().first, let artwork = next.backdropURL {
-            _ = await HeroImageStore.shared.load(artwork)
-        }
+        return result
     }
 }
 
@@ -311,18 +337,17 @@ private struct HeroCarousel: View {
     @State private var scrolled: Int? = Self.start
     #endif
 
-    /// Changes with the title in view, and once its details are in.
+    /// Changes with the title or account, not the metadata the task publishes.
     private var shownKey: String {
         guard !items.isEmpty else { return "" }
-        let id = items[position(page)].id
-        return "\(id)|\(info[id]?.detail != nil)"
+        return "\(items[position(page)].id)|\(model.accountsRevision)"
     }
 
     var body: some View {
         pager
             .frame(height: height + HeroPage.overlap)
             .task(id: shownKey) {
-                try? await Task.sleep(for: .milliseconds(250))
+                try? await Task.sleep(for: .milliseconds(120))
                 if !Task.isCancelled, !items.isEmpty { await shown(items[position(page)]) }
             }
             .overlay(alignment: .bottom) {

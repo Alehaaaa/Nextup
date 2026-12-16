@@ -379,10 +379,21 @@ extension TMDBClient {
 }
 
 extension TMDBClient {
+    /// Small title response for a card whose source did not provide artwork.
+    public func cardArtwork(for item: MediaItem) async throws -> MediaItem? {
+        guard isConfigured else { return nil }
+        if let id = item.tmdbID {
+            let raw: Title = try await get("/\(item.kind.tmdbPath)/\(id)", [:])
+            return raw.item(defaultKind: item.kind)
+        }
+        guard let id = item.imdbID, let found = try await find(imdbID: id), found.kind == item.kind else { return nil }
+        return found
+    }
+
     /// Fills in posters, backdrops, synopsis and rating for titles that arrive bare (Trakt lists),
     /// in parallel, for the first `limit` titles with a TMDB id. Titles that fail stay as they were.
     public func withArtwork(_ items: [MediaItem], limit: Int = 40) async -> [MediaItem] {
-        guard isConfigured else { return items }
+        guard isConfigured, limit > 0 else { return items }
         var result = items
         await withTaskGroup(of: (Int, MediaItem?).self) { group in
             for (index, item) in items.enumerated().prefix(limit) where item.posterURL == nil {

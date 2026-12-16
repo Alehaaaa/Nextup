@@ -40,18 +40,26 @@ struct SearchView: View {
         .searchScopes($scope) {
             ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
         }
-        .task { await loadDiscover() }
+        .task(id: query.isEmpty && scope == .titles) {
+            guard query.isEmpty, scope == .titles else { return }
+            await loadDiscover()
+        }
         .task(id: "\(scope.rawValue):\(query):\(scope == .titles && !model.hasTMDB ? model.addons.filter(\.enabled).map(\.manifest.id).joined(separator: ",") : "")") {
             // Debounce typing; torrent providers are slower and rate-limited, so wait a little longer.
-            try? await Task.sleep(nanoseconds: scope == .torrents ? 700_000_000 : 350_000_000)
+            try? await Task.sleep(nanoseconds: scope == .torrents ? 700_000_000 : 225_000_000)
             guard !Task.isCancelled else { return }
             if scope == .torrents { await searchTorrents(query) } else { await search(query) }
         }
     }
 
+    private var showsDiscovery: Bool {
+        query.isEmpty && !(trendingMovies.isEmpty && trendingSeries.isEmpty && movieGenres.isEmpty
+                           && seriesGenres.isEmpty && popularPeople.isEmpty && picks.isEmpty)
+    }
+
     private var titleResults: some View {
         ScrollView {
-            if query.isEmpty && model.tmdb.isConfigured && !didLoadDiscovery {
+            if query.isEmpty && model.tmdb.isConfigured && !didLoadDiscovery && !showsDiscovery {
                 VStack(spacing: 28) {
                     LoadingCardRail(title: "What Should I Watch", width: Theme.railPosterWidth, showsTitle: false)
                     LoadingCardRail(title: "Trending Movies", width: Theme.railPosterWidth)
@@ -59,7 +67,7 @@ struct SearchView: View {
                 .padding(.vertical, 16)
             } else if !query.isEmpty && isSearching && results.isEmpty && people.isEmpty && matchingGenres.isEmpty {
                 LoadingPosterGrid().padding()
-            } else if query.isEmpty && !(trendingMovies.isEmpty && trendingSeries.isEmpty && movieGenres.isEmpty) {
+            } else if showsDiscovery {
                 discover
             } else if results.isEmpty && people.isEmpty && matchingGenres.isEmpty {
                 ContentUnavailableView {
@@ -211,27 +219,47 @@ struct SearchView: View {
         .padding(.vertical, 16)
     }
 
+    private enum LandingSection: Sendable {
+        case trendingMovies([MediaItem]), trendingSeries([MediaItem]), picks([MediaItem])
+        case people([TMDBRef]), movieGenres([TMDBRef]), seriesGenres([TMDBRef])
+    }
+
     private func loadDiscover() async {
         let tmdb = model.tmdb
-        guard tmdb.isConfigured, trendingMovies.isEmpty else { return }
-        async let movies = tmdb.list(.trendingMovies)
-        async let series = tmdb.list(.trendingSeries)
-        async let topMovies = tmdb.list(.topRatedMovies)
-        async let topSeries = tmdb.list(.topRatedSeries)
-        async let peopleNow = tmdb.popularPeople()
-        async let genresMovie = tmdb.genres(kind: .movie)
-        async let genresSeries = tmdb.genres(kind: .series)
-        let result = await (try? movies, try? series, try? topMovies, try? topSeries,
-                            try? peopleNow, try? genresMovie, try? genresSeries)
-        guard !Task.isCancelled else { return }
-        trendingMovies = result.0 ?? []
-        trendingSeries = result.1 ?? []
-        // Ranked mix of well-rated titles, alternating movies and shows.
-        picks = Array(zip(result.2 ?? [], result.3 ?? []).flatMap { [$0, $1] }.prefix(8))
-        popularPeople = result.4 ?? []
-        movieGenres = result.5 ?? []
-        seriesGenres = result.6 ?? []
-        didLoadDiscovery = true
+        let revision = model.accountsRevision
+        guard tmdb.isConfigured, !didLoadDiscovery else { return }
+        await withTaskGroup(of: LandingSection.self) { group in
+            group.addTask { .trendingMovies((try? await tmdb.list(.trendingMovies)) ?? []) }
+            group.addTask { .trendingSeries((try? await tmdb.list(.trendingSeries)) ?? []) }
+            group.addTask { .people((try? await tmdb.popularPeople()) ?? []) }
+            group.addTask { .movieGenres((try? await tmdb.genres(kind: .movie)) ?? []) }
+            group.addTask { .seriesGenres((try? await tmdb.genres(kind: .series)) ?? []) }
+            group.addTask {
+                async let movies = try? tmdb.list(.topRatedMovies)
+                async let series = try? tmdb.list(.topRatedSeries)
+                let (movieItems, showItems) = await (movies, series)
+                let films = movieItems ?? []
+                let shows = showItems ?? []
+                let combined = if films.isEmpty || shows.isEmpty { films + shows }
+                    else { Array(zip(films, shows).flatMap { [$0, $1] }) }
+                return .picks(Array(combined.prefix(8)))
+            }
+            for await section in group {
+                guard !Task.isCancelled, query.isEmpty, model.accountsRevision == revision else {
+                    group.cancelAll()
+                    return
+                }
+                switch section {
+                case .trendingMovies(let items): trendingMovies = items
+                case .trendingSeries(let items): trendingSeries = items
+                case .picks(let items): picks = items
+                case .people(let items): popularPeople = items
+                case .movieGenres(let items): movieGenres = items
+                case .seriesGenres(let items): seriesGenres = items
+                }
+            }
+            if !Task.isCancelled, query.isEmpty, model.accountsRevision == revision { didLoadDiscovery = true }
+        }
     }
 
     private func search(_ text: String) async {

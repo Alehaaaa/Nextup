@@ -344,6 +344,7 @@ struct TitleDetailView: View {
     func load() async {
         error = nil
         let tmdb = model.tmdb
+        let revision = model.accountsRevision
         do {
             if tmdb.isConfigured {
                 if item.tmdbID == nil, let imdb = item.imdbID {
@@ -363,7 +364,7 @@ struct TitleDetailView: View {
                 }
                 if let id = item.tmdbID {
                     let loaded = try await tmdb.detail(kind: item.kind, tmdbID: id)
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, revision == model.accountsRevision else { return }
                     detail = loaded
                     let keepIMDb = item.imdbID
                     let keepSimklAnime = item.simklAnimeID
@@ -378,11 +379,6 @@ struct TitleDetailView: View {
                     }
                     // Look the trailer up now, so Watch Trailer starts at once.
                     if let key = loaded.trailerYouTubeKey { YouTubePlayback.prefetch(key) }
-                    if let ref = loaded.collection {
-                        collection = try? await tmdb.collection(id: ref.id)
-                    }
-                    providers = try? await tmdb.watchProviders(kind: item.kind, tmdbID: id,
-                                                               region: Locale.current.region?.identifier ?? "US")
                 }
             }
             if item.kind == .series, detail?.seasons.isEmpty ?? true, let imdb = item.imdbID {
@@ -392,7 +388,7 @@ struct TitleDetailView: View {
         } catch {
             self.error = error.localizedDescription
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, revision == model.accountsRevision else { return }
         headerLookupFinished = true
         if item.kind == .series, focusedEpisode == nil, !didChooseSeason {
             if let resume = nextUp?.season, seasonNumbers.contains(resume) { selectEpisodeSeason(resume) }
@@ -402,5 +398,26 @@ struct TitleDetailView: View {
         model.prefetchStreams(for: primaryTarget)
         // A show that keeps its next episodes: queue any that became due.
         if item.kind == .series { Task { await model.topUpAutoDownloads(for: item) } }
+        // These are below the fold. Each can arrive independently, without blocking the title or Play.
+        if tmdb.isConfigured, let id = item.tmdbID, detail != nil {
+            async let saga: Void = loadCollectionMetadata(tmdb, ref: detail?.collection, revision: revision)
+            async let availability: Void = loadWatchProviders(tmdb, kind: item.kind, id: id, revision: revision)
+            _ = await (saga, availability)
+        }
+
     }
+    private func loadCollectionMetadata(_ tmdb: TMDBClient, ref: TMDBRef?, revision: Int) async {
+        guard let ref, let found = try? await tmdb.collection(id: ref.id),
+              !Task.isCancelled, model.accountsRevision == revision else { return }
+        collection = found
+    }
+
+    private func loadWatchProviders(_ tmdb: TMDBClient, kind: MediaKind, id: Int, revision: Int) async {
+        let found = try? await tmdb.watchProviders(kind: kind, tmdbID: id,
+                                                   region: Locale.current.region?.identifier ?? "US")
+        guard !Task.isCancelled, model.accountsRevision == revision else { return }
+        providers = found
+    }
+
+
 }
