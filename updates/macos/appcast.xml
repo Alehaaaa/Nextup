@@ -5,15 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Nextup</title>
         <sparkle:bundleIdentifier>com.alehaaaa.nextup.native</sparkle:bundleIdentifier>
         <item>
-            <title>0.1.1006</title>
-            <pubDate>Wed, 16 Dec 2026 01:55:10 +0000</pubDate>
-            <sparkle:version>1006</sparkle:version>
-            <sparkle:shortVersionString>0.1.1006</sparkle:shortVersionString>
+            <title>0.1.1007</title>
+            <pubDate>Wed, 16 Dec 2026 09:35:08 +0000</pubDate>
+            <sparkle:version>1007</sparkle:version>
+            <sparkle:shortVersionString>0.1.1007</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/Alehaaaa/nextup/releases/download/nextup-mac-normal-1006/Nextup.zip" length="45765118" type="application/octet-stream" sparkle:edSignature="045k5C1jVxgknkI499KUPUHyRwJMwVNQ4DWP0j0CVifakcZX8gbXuO8n+w2QVJE73KUCJc9n1MD9KxqhCPMRCA=="></enclosure>
+            <description sparkle:format="markdown"><![CDATA[## What’s New
+
+- **Release notes before you install.** Choose **Check for Updates** to see what’s new in Nextup before installing an update.
+
+Requires macOS 26 or newer.
+]]></description>
+            <enclosure url="https://github.com/Alehaaaa/nextup/releases/download/nextup-mac-normal-1007/Nextup.zip" length="45764712" type="application/octet-stream" sparkle:edSignature="dZR7rZM/BImXR5HtwFXJpGzTK5rdgQcBO/mOqJM1xHt60OS6kwA+aTs+8vy8QhfR390V9co2JvVbxhH1cE1hBQ=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: epHjRCY25KG44XTeGUJ3Df+jih+ja51zEnV+ApdwKLxvqgpWWCqsN5+wqAJZBbqG0n44OF5mJ6WUj09sKC6MBw==
-length: 1143
+edSignature: zQTOJJMw1IDD0MzgYmilrbQdzryxcY2iEN5Q4bIr0RA/8E5EAKMCRDWEDuMh3cnd0yLKn72+35PmBarTeM30Bw==
+length: 1395
 -->
