@@ -136,8 +136,8 @@ jobs:
         SOURCE_URL="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$SOURCE_BRANCH/apps.json"
 
         notes_args=()
-        if [[ "$NEXTUP_VERSION" == 0.1.1008 ]]; then
-          notes_args=(--notes-file "$PWD/apple/ReleaseNotes/0.1.1008.md")
+        if [[ -s "$PWD/apple/ReleaseNotes/$NEXTUP_VERSION.md" ]]; then
+          notes_args=(--notes-file "$PWD/apple/ReleaseNotes/$NEXTUP_VERSION.md")
         fi
 
         if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then

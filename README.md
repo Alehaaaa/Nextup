@@ -11,7 +11,7 @@ Nextup is a native SwiftUI media app for iPhone, iPad, and Mac. Browse your libr
 | Edition | Where to get it |
 | --- | --- |
 | **iPhone and iPad** · iOS/iPadOS 26+ | Add the [Nextup Native source](https://raw.githubusercontent.com/Alehaaaa/nextup/sidestore-native/apps.json) to SideStore or AltStore. |
-| **Mac** · macOS 26+ | Download [Nextup.dmg](https://github.com/Alehaaaa/nextup/releases/download/nextup-mac-normal-1007/Nextup.dmg) and drag Nextup to Applications. One installer supports Apple silicon and Intel. Use **Nextup → Check for Updates** for newer builds and release notes. The DMG is not notarized. |
+| **Mac** · macOS 26+ | Download [Nextup.dmg](https://github.com/Alehaaaa/nextup/releases/download/nextup-mac-normal-1008/Nextup.dmg) and drag Nextup to Applications. One installer supports Apple silicon and Intel. Use **Nextup → Check for Updates** for newer builds and release notes. The DMG is not notarized. |
 
 The Mac trial is a separate test edition with its own updater. The regular Mac app won’t switch to it through updates. Browse [GitHub Releases](https://github.com/Alehaaaa/nextup/releases) for build history.
 
