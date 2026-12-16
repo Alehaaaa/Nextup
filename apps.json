@@ -3,7 +3,7 @@
   "identifier": "io.github.alehaaaa.nextup.native.commits",
   "subtitle": "The native Nextup app for iPhone and iPad.",
   "description": "Nextup is an independent, unofficial fork of Debrify with a Reels feed, Continue Watching synced across Trakt, Simkl and MDBList, offline-first downloads and a reworked glass interface.\n\nEvery commit to swift in Alehaaaa/Nextup is built automatically and published here with a changelog of what changed since the previous build, so updates show up right in SideStore or AltStore. The source keeps the last few builds, so you can always roll back.\n\nNot affiliated with or endorsed by the official Debrify project.",
-  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/Nextup/d379895b191017918e5c8a331e9700ce58fb200d/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/Nextup/6abc71f73bec29f05219fa0cff41393e8593ac28/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
   "website": "https://github.com/Alehaaaa/Nextup",
   "tintColor": "#7C4DFF",
   "featuredApps": [
@@ -16,11 +16,20 @@
       "developerName": "Alehaaaa",
       "subtitle": "Nextup for iPhone and iPad.",
       "localizedDescription": "A native SwiftUI rebuild of Nextup, shared with the Mac app. It is in early development and does not yet have every feature of the main app.\n\n• TMDB home rows, search and title pages\n• Stremio addons for catalogs and streams\n• Real-Debrid and TorBox playback\n• Trakt sign-in, scrobbling, paused items and watchlist\n• Continue Watching on this device\n\nNextup doesn't host or provide any content; you connect the services you already use.\n\nThese builds are made by GitHub Actions. SideStore or AltStore re-signs them with your own certificate on install. Nextup is an independent fork of Debrify and isn't affiliated with the official project.",
-      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/Nextup/d379895b191017918e5c8a331e9700ce58fb200d/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/Nextup/6abc71f73bec29f05219fa0cff41393e8593ac28/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
       "tintColor": "#7C4DFF",
       "category": "entertainment",
       "screenshots": {},
       "versions": [
+        {
+          "version": "0.2.0",
+          "buildVersion": "202612161454",
+          "date": "2026-12-16T15:01:19Z",
+          "localizedDescription": "What’s New:\n- Pick up on another device at the same episode and position with Nextup sync. Use Hide from Continue Watching and Undo without losing progress.\n- Follow directors and discover their unwatched films in a rotating Home row. Press and hold a portrait to get a closer look.\n- Keep the next unwatched episodes ready offline. Retry with a fresh source, set an automatic download storage budget, and optionally clear watched auto-downloads without touching manually saved files.\n- Home restores its last saved public artwork and charts while refreshing. The season picker scrolls the selected season into view, and the paused player keeps its artwork and details in place.\n- Download controls now live together in Downloads. X-Ray settings are under Connections → Amazon X-Ray.\n\nBuild 202612161454 from swift@6abc71f\nhttps://github.com/Alehaaaa/Nextup/compare/d379895...6abc71f",
+          "downloadURL": "https://github.com/Alehaaaa/Nextup/releases/download/native-build-140-6abc71f/nextup-native-ios-140-6abc71f.ipa",
+          "size": 18753053,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "0.1.1010",
           "buildVersion": "202612161327",
@@ -100,15 +109,6 @@
           "localizedDescription": "What's new:\n• Restore the native iOS long-press menu and show multilingual track hints (6c8c7a77)\n\nBuild 202612141613 from swift@6c8c7a7\nhttps://github.com/Alehaaaa/nextup/compare/bfd2973...6c8c7a7",
           "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-130-6c8c7a7/nextup-native-ios-130-6c8c7a7.ipa",
           "size": 18684200,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.129",
-          "buildVersion": "202612141530",
-          "date": "2026-12-14T15:39:40Z",
-          "localizedDescription": "What's new:\n• Center and enlarge iOS title previews with Liquid Glass actions (bfd2973d)\n\nBuild 202612141530 from swift@bfd2973\nhttps://github.com/Alehaaaa/nextup/compare/2ded289...bfd2973",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-129-bfd2973/nextup-native-ios-129-bfd2973.ipa",
-          "size": 18721069,
           "minOSVersion": "26.0"
         }
       ],
