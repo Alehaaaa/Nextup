@@ -7,7 +7,7 @@ extension AppModel {
     func keepForOffline(_ record: DownloadRecord) {
         let item = record.item
         Task {
-            _ = await ratings(for: item)
+            _ = await ratingCandidates(for: item)
             let tmdb = self.tmdb
             guard tmdb.isConfigured else {
                 if item.kind == .series, let imdb = item.imdbID {

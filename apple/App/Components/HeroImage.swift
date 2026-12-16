@@ -1,4 +1,5 @@
 import Foundation
+import NextupKit
 import ImageIO
 import SwiftUI
 
@@ -35,6 +36,16 @@ struct TMDBArtworkRendition {
         self.identity = identity
     }
 
+    /// Only known TMDB backdrops get a cheaper first pass; arbitrary URLs are left untouched.
+    static func spotlightPreview(_ url: URL?) -> URL? {
+        guard let url, let rendition = Self(url),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        if case .width(let width) = rendition.size, width <= 300 { return nil }
+        if case .height = rendition.size { return nil }
+        parts.path = "/t/p/w300/" + url.lastPathComponent
+        return parts.url
+    }
+
     /// Keep a matched navigation image when detail supplies different artwork or a smaller size.
     static func canUpgrade(_ current: URL, to candidate: URL) -> Bool {
         guard let old = Self(current), let new = Self(candidate), old.identity == new.identity else { return false }
@@ -54,6 +65,7 @@ final class HeroImageStore {
     static let shared = HeroImageStore()
     private let cache = NSCache<NSURL, CGImage>()
     private var running: [URL: Task<CGImage?, Never>] = [:]
+    private var recentFailures: [URL: Date] = [:]
     private var cachedVariants: [String: Set<URL>] = [:]
 
     private init() { cache.totalCostLimit = 96 << 20 }
@@ -81,25 +93,53 @@ final class HeroImageStore {
         TMDBArtworkRendition(url)?.identity
     }
 
-    func load(_ url: URL) async -> CGImage? {
+    func load(_ url: URL, priority: TaskPriority = .userInitiated) async -> CGImage? {
         if let image = image(url) { return image }
         if let task = running[url] { return await task.value }
-        let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
-            guard let (data, response) = try? await URLSession.shared.data(from: url),
-                  (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-                  let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
-            else { return nil }
+        if let expires = recentFailures[url], expires > Date() { return nil }
+        let task = Task.detached(priority: priority) { () -> CGImage? in
+            let start = ContinuousClock.now
+            let provider = url.host == "image.tmdb.org" ? "TMDB" : "catalog"
+            let data: Data
+            do {
+                let (body, response) = try await URLSession.shared.data(from: url)
+                if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) {
+                    Log.info("\(provider) artwork HTTP \(status)", "artwork")
+                    return nil
+                }
+                data = body
+            } catch {
+                let error = error as NSError
+                if error.code != NSURLErrorCancelled {
+                    Log.info("\(provider) artwork request failed (\(error.domain) \(error.code))", "artwork")
+                }
+                return nil
+            }
+            guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+                Log.info("\(provider) artwork response is not a decodable image", "artwork")
+                return nil
+            }
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceShouldCacheImmediately: true,
                 kCGImageSourceThumbnailMaxPixelSize: 1_920
             ]
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            let elapsed = start.duration(to: .now)
+            if image == nil { Log.info("\(provider) artwork decode failed", "artwork") }
+            else if elapsed > .seconds(2) { Log.info("\(provider) artwork loaded in \(elapsed)", "artwork") }
+            return image
         }
         running[url] = task
         let image = await task.value
         running[url] = nil
+        if image == nil {
+            if recentFailures.count >= 128 { recentFailures = recentFailures.filter { $0.value > Date() } }
+            if recentFailures.count < 128 { recentFailures[url] = Date().addingTimeInterval(15) }
+        } else {
+            recentFailures[url] = nil
+        }
         if let image {
             cache.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
             if let key = artworkKey(url) {
@@ -143,6 +183,7 @@ struct HeroImage<Placeholder: View>: View {
     var showsCachedPreview = false
     var previewURL: URL? = nil
     var keepsFallbackSharp = false
+    var blursLowResolutionPreview = false
     var frozen: HeroImageSnapshot? = nil
     @ViewBuilder var placeholder: (Bool) -> Placeholder
     private struct Frame {
@@ -269,7 +310,10 @@ struct HeroImage<Placeholder: View>: View {
     }
 
     private func preview(for target: URL) -> Preview? {
-        if let image = sameArtworkPreview(for: target) { return Preview(image: image) }
+        if let image = sameArtworkPreview(for: target) {
+            let isLowResolution = blursLowResolutionPreview && HeroImageStore.shared.image(previewURL) === image
+            return Preview(image: image, isFallback: isLowResolution)
+        }
         guard showsCachedPreview, failedURL != target,
               let fallback = HeroImageStore.shared.image(previewURL) else { return nil }
         return Preview(image: fallback, isFallback: !keepsFallbackSharp)
@@ -284,10 +328,12 @@ struct HeroImage<Placeholder: View>: View {
 struct HeroArt: View {
     let url: URL?
     var frozen: HeroImageSnapshot? = nil
+    var spotlightPreviewURL: URL? = nil
 
     var body: some View {
         Rectangle().fill(.clear)
-            .overlay { HeroImage(url: url, showsCachedPreview: true, frozen: frozen) { _ in ArtworkPlaceholder() } }
+            .overlay { HeroImage(url: url, showsCachedPreview: true, previewURL: spotlightPreviewURL,
+                                 blursLowResolutionPreview: spotlightPreviewURL != nil, frozen: frozen) { _ in ArtworkPlaceholder() } }
             .clipped()
     }
 }
@@ -300,14 +346,24 @@ struct HeroLogo: View {
     /// Centred on the iPhone's title page, under the leading edge everywhere else.
     var centered = false
     var frozen: HeroImageSnapshot? = nil
+    var showsLoadingPlaceholder = false
+
+    private var placeholder: some View {
+        LoadingText(sample: "Featured Title", font: .largeTitle.bold(), centered: centered)
+            .accessibilityLabel(title)
+    }
 
     var body: some View {
         if let url {
-            HeroImage(url: url, contentMode: .fit, frozen: frozen) { _ in name }
+            HeroImage(url: url, contentMode: .fit, frozen: frozen) { failed in
+                if showsLoadingPlaceholder && !failed { placeholder } else { name }
+            }
                 .heroFrame(maxWidth: isCompact ? 260 : 340, maxHeight: isCompact ? 90 : 110,
                            alignment: centered ? .bottom : .bottomLeading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(title)
+        } else if showsLoadingPlaceholder {
+            placeholder
         } else {
             name
         }

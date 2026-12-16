@@ -79,6 +79,8 @@ final class SyncController {
             guard isConnected, account == profile else { return }
             try await syncSources(client, profile: profile)
             guard isConnected, account == profile else { return }
+            try await syncRatingChoices(client, profile: profile)
+            guard isConnected, account == profile else { return }
             try await syncFollows(client, profile: profile)
             guard isConnected, account == profile else { return }
             lastSync = Date()
@@ -97,6 +99,17 @@ final class SyncController {
             let resolved = DirectorFollow.merged(synced + current)
             if resolved != current { model.directorFollows = resolved }
             if resolved == synced { return }
+        }
+    }
+
+    private func syncRatingChoices(_ client: WebDAVClient, profile: WebDAVAccount) async throws {
+        while isConnected, account == profile, !Task.isCancelled {
+            let local = model.ratingPreferencesState()
+            let merged = try await NativeSync.syncRatingPreferences(local: local, client: client, folder: profile.folder)
+            guard isConnected, account == profile, !Task.isCancelled else { return }
+            guard local == model.ratingPreferencesState() else { continue }
+            if let merged, merged != local { model.applyRatingPreferences(merged) }
+            return
         }
     }
 

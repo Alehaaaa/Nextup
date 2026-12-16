@@ -2,6 +2,22 @@ import SwiftUI
 import NextupKit
 
 extension TitleDetailView {
+
+    private var displayedHeaderRatings: [Rating] {
+        model.displayedRatings(ratings, catalogScore: detail?.item.rating ?? item.rating)
+    }
+
+    private var liveHeaderRatings: HeroRatingsPresentation {
+        let scores = displayedHeaderRatings
+        if !scores.isEmpty { return .scores(scores) }
+        return ratingsLoading && model.hasRatingProvider && model.preferences.syncedRatings.expectsExternalRatings
+            ? .placeholder : .none
+    }
+
+    @ViewBuilder private var headerRatingsRow: some View {
+        if liveHeaderRatings.hasContent { HeroRatingsLine(presentation: liveHeaderRatings) }
+    }
+
     /// How far the artwork carries on behind the first section before it fades out.
     var headerOverlap: CGFloat { isCompact && !arriving ? 140 : HeroPage.overlap }
 
@@ -58,9 +74,10 @@ extension TitleDetailView {
                 .init(color: Theme.background, location: 1),
             ], startPoint: .top, endPoint: .bottom)
             VStack(alignment: centered ? .center : .leading, spacing: 10 * scale) {
-                HeroLogo(url: detail?.logoURL, title: item.title, centered: centered)
-                HeroFacts(item: item, detail: detail, ratings: ratings)
-                if !ratings.isEmpty { RatingsRow(ratings: ratings) }
+                HeroLogo(url: detail?.logoURL, title: item.title, centered: centered,
+                         showsLoadingPlaceholder: expectsHeaderMetadata || detail?.logoURL != nil)
+                HeroFacts(item: item, detail: detail)
+                headerRatingsRow.transaction { $0.animation = nil }
                 if !item.overview.isEmpty {
                     Text(item.overview)
                         .heroFont(.subheadline)
@@ -89,7 +106,8 @@ extension TitleDetailView {
     }
 
     private func spotlightHeader(geometry: HeroGeometry) -> some View {
-        let targetViewport = CGSize(width: viewportWidth, height: viewportHeight)
+        let targetViewport = CGSize(width: viewportWidth > 0 ? viewportWidth : geometry.art.width,
+                                    height: viewportHeight > 0 ? viewportHeight : (spotlightHandoff?.viewport.height ?? 0))
         let targetScale = HeroScale.factor(for: targetViewport)
         let targetHeight = max(isCompact ? 480 : 460, (targetViewport.height * (isCompact ? 0.72 : 0.8)).rounded())
         let targetOverlap: CGFloat = isCompact ? 140 : HeroPage.overlap
@@ -125,14 +143,13 @@ extension TitleDetailView {
                     ], startPoint: .top, endPoint: .bottom)
                 }
                 HeroLogo(url: detail?.logoURL, title: cardItem.title, centered: centered,
-                         frozen: spotlightTransitionComplete ? nil : spotlightHandoff?.logoSnapshot)
-                HeroFacts(item: cardItem, detail: detail, ratings: ratings)
+                         frozen: spotlightTransitionComplete ? nil : spotlightHandoff?.logoSnapshot,
+                         showsLoadingPlaceholder: expectsHeaderMetadata || detail?.logoURL != nil)
+                HeroFacts(item: cardItem, detail: detail)
                     .transaction { $0.animation = nil }
-                SpotlightClippedSlot(centered: centered) {
-                    if !ratings.isEmpty { RatingsRow(ratings: ratings) }
-                    else { Color.clear.frame(height: 0) }
-                }
-                .clipped()
+                HeroRatingsLine(presentation: spotlightTransitionComplete
+                                ? liveHeaderRatings : spotlightHandoff?.visibleRatings ?? liveHeaderRatings)
+                    .transaction { $0.animation = nil }
                 Group {
                     if !cardItem.overview.isEmpty {
                         Text(cardItem.overview)
@@ -157,22 +174,6 @@ extension TitleDetailView {
         .accessibilityHidden(!spotlightTransitionComplete)
     }
 
-}
-
-/// The ratings occupy only their interpolated space while the card rearranges.
-private struct SpotlightClippedSlot: Layout {
-    let centered: Bool
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let ideal = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        return CGSize(width: proposal.width ?? ideal.width, height: proposal.height ?? ideal.height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: CGPoint(x: centered ? bounds.midX : bounds.minX, y: bounds.midY),
-                          anchor: centered ? .center : .leading,
-                          proposal: ProposedViewSize(width: bounds.width, height: nil))
-    }
 }
 
 /// Interpolates the measured source frames to the actual, measured detail content. The same
@@ -212,11 +213,24 @@ private struct SpotlightHeaderLayout: Layout {
 
         let art = interpolate(source.art, CGRect(x: 0, y: 0, width: bounds.width, height: targetHeight))
         place(subviews[0], at: art, in: bounds)
-        let ratingOrigin = source.ratings.isEmpty ? CGRect(x: source.facts.midX, y: source.facts.maxY, width: 0, height: 0) : source.ratings
+        let ratingOrigin = source.ratings
         let overviewOrigin = source.overview.isEmpty ? CGRect(x: source.facts.midX, y: source.facts.maxY, width: 0, height: 0) : source.overview
         let origins = [source.logo, source.facts, ratingOrigin, overviewOrigin, source.actions]
         for index in content.indices {
             let start = origins[index].offsetBy(dx: source.art.minX, dy: source.art.minY)
+            if index == 2 {
+                // Place the complete ratings row as one unit. Interpolating its width
+                // would repeatedly flip ViewThatFits between chips and a scroll view.
+                let end = targets[index]
+                let from = progress < 1 && !ratingOrigin.isEmpty ? start : end
+                let x = centered ? mix(from.midX, end.midX) : mix(from.minX, end.minX)
+                let y = mix(from.midY, end.midY)
+                let proposalWidth = progress < 1 && !ratingOrigin.isEmpty ? from.width : end.width
+                content[index].place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y),
+                                     anchor: centered ? .center : .leading,
+                                     proposal: ProposedViewSize(width: proposalWidth, height: nil))
+                continue
+            }
             let target = targets[index]
             var frame = interpolate(start, target)
             if index == content.count - 1 {

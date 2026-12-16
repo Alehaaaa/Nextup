@@ -46,6 +46,7 @@ struct TitleDetailView: View {
     @State var loadingTrailer = false
     @State var trailerMessage: String?
     @State var ratings: [Rating] = []
+    @State var ratingsLoading = true
     @State var confirmingDeleteDownload = false
     /// Episode details for downloaded episodes in other seasons, by "S1E2".
     @State var downloadedEpisodeInfo: [String: Episode] = [:]
@@ -69,7 +70,7 @@ struct TitleDetailView: View {
 
     init(item: MediaItem, handoff: HeroHandoff? = nil,
          animateHandoff: Bool = true, matchedArtwork: URL? = nil, focusedEpisode: Episode? = nil,
-         prefersFocusedPlayback: Bool = false) {
+         prefersFocusedPlayback: Bool = false, seed: DetailHeaderSeed? = nil) {
         self.focusedEpisode = focusedEpisode
         self.prefersFocusedPlayback = prefersFocusedPlayback
         if let focusedEpisode {
@@ -78,8 +79,13 @@ struct TitleDetailView: View {
             _episodeScroll = State(initialValue: focusedEpisode.id)
         }
         _arrivedWith = State(initialValue: matchedArtwork)
+        if let scores = seed?.ratings {
+            _ratings = State(initialValue: scores)
+            _ratingsLoading = State(initialValue: false)
+        }
         guard let handoff, handoff.item == item else {
-            _item = State(initialValue: item)
+            _item = State(initialValue: seed?.detail.map { item.filled(from: $0.item) } ?? item)
+            _detail = State(initialValue: seed?.detail)
             return
         }
         var seeded = item.filled(from: handoff.detail.item)
@@ -96,7 +102,10 @@ struct TitleDetailView: View {
         }
         handoffViewport = handoff.hasMeasuredViewport ? handoff.viewport : nil
         if let ready = handoff.ready {
-            _ratings = State(initialValue: ready.ratings)
+            if !ready.ratings.isEmpty || seed?.ratings == nil {
+                _ratings = State(initialValue: ready.ratings)
+                if !ready.ratings.isEmpty { _ratingsLoading = State(initialValue: false) }
+            }
             if focusedEpisode == nil { _season = State(initialValue: ready.season) }
             if let tmdbID = seeded.tmdbID, !handoff.detail.seasons.isEmpty, !ready.episodes.isEmpty {
                 _seasonEpisodes = State(initialValue: [SeasonEpisodeKey(tmdbID: tmdbID, season: ready.season): ready.episodes])
@@ -207,8 +216,19 @@ struct TitleDetailView: View {
         .task(id: downloadedSeasonsKey) { await loadDownloadedEpisodeInfo() }
         .task(id: ratingsKey + spotlightRatingsPhase) {
             guard spotlightTransitionComplete else { return }
-            let found = await model.ratings(for: item)
-            if found != ratings { withAnimation(.snappy(duration: 0.25)) { ratings = found } }
+            let requested = item
+            let revision = model.accountsRevision
+            let found = model.cachedDetailHeader(requested)?.ratings ?? []
+            let scores = found.isEmpty ? await model.ratingCandidates(for: requested) : found
+            guard !Task.isCancelled, revision == model.accountsRevision else { return }
+            if requested.imdbID != nil || !model.hasRatingProvider {
+                model.rememberDetailHeader(requested, detail: detail, scores: scores.isEmpty ? nil : scores)
+            }
+            // No slide-in for late scores: replace the reserved row in place.
+            withTransaction(Transaction(animation: nil)) {
+                ratings = scores
+                if requested.imdbID != nil || headerLookupFinished || !expectsHeaderMetadata { ratingsLoading = false }
+            }
         }
         .overlay {
             if loadingTrailer { ProgressView("Loading trailer…").padding().glassEffect(in: .rect(cornerRadius: Theme.corner)) }
@@ -336,6 +356,10 @@ struct TitleDetailView: View {
         error = nil
         let tmdb = model.tmdb
         let revision = model.accountsRevision
+        let initialItem = item
+        let clock = ContinuousClock.now
+        let trace = Log.catalogTrace(kind: item.kind, tmdbID: item.tmdbID, imdbID: item.imdbID)
+        Log.info("Title opened \(trace) header=\(detail == nil ? "cold" : "warm")", "details")
         do {
             if tmdb.isConfigured {
                 if item.tmdbID == nil, let imdb = item.imdbID {
@@ -354,9 +378,12 @@ struct TitleDetailView: View {
                     }
                 }
                 if let id = item.tmdbID {
-                    let loaded = try await tmdb.detail(kind: item.kind, tmdbID: id)
+                    let loaded: MediaDetail
+                    if let cached = detail, cached.item.tmdbID == id { loaded = cached }
+                    else { loaded = try await tmdb.detail(kind: item.kind, tmdbID: id) }
                     guard !Task.isCancelled, revision == model.accountsRevision else { return }
                     detail = loaded
+                    model.rememberDetailHeader(initialItem, detail: loaded, scores: nil)
                     let keepIMDb = item.imdbID
                     let keepSimklAnime = item.simklAnimeID
                     let priorOverview = item.overview
@@ -378,10 +405,17 @@ struct TitleDetailView: View {
                 addonEpisodes = meta?.episodes ?? []
             }
         } catch {
+            guard !Task.isCancelled, revision == model.accountsRevision else { return }
+            Log.error("Metadata failed \(trace): \(Log.diagnosticCode(error))", "details")
             self.error = error.localizedDescription
         }
         guard !Task.isCancelled, revision == model.accountsRevision else { return }
         headerLookupFinished = true
+        if item.imdbID == nil { ratingsLoading = false }
+        let took = clock.duration(to: .now)
+        if took > .seconds(1) || detail == nil {
+            Log.info("Metadata \(detail == nil ? "unavailable" : "ready") \(trace) after \(took)", "details")
+        }
         resolveInitialSeason()
         // Ask the addons now, so Play and the sources sheet open with their answers ready.
         model.prefetchStreams(for: primaryTarget)

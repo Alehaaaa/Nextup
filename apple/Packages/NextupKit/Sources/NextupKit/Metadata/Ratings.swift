@@ -43,6 +43,36 @@ public enum RatingSource: String, Codable, CaseIterable, Hashable, Sendable, Ide
     }
 }
 
+/// Cross-device display policy, independent of which providers supply a score.
+public struct RatingPreferences: Codable, Hashable, Sendable {
+    public var order: [RatingSource]
+    public var hidden: Set<RatingSource>
+
+    public init(order: [RatingSource] = RatingSource.allCases, hidden: Set<RatingSource> = [.tmdb]) {
+        self.order = order
+        self.hidden = hidden
+    }
+
+    private enum CodingKeys: String, CodingKey { case order, hidden }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        order = try c.decode([String].self, forKey: .order).compactMap(RatingSource.init(rawValue:))
+        hidden = Set(try c.decode([String].self, forKey: .hidden).compactMap(RatingSource.init(rawValue:)))
+    }
+
+    public func display(_ candidates: [Rating], catalogScore: Double? = nil) -> [Rating] {
+        var all = candidates
+        let enabled = Set(RatingSource.allCases).subtracting(hidden)
+        if enabled.contains(.tmdb), !all.contains(where: { $0.source == .tmdb }),
+           let value = catalogScore, value.isFinite, (0...10).contains(value), value > 0 {
+            all.append(Rating(source: .tmdb, score: value * 10, display: "\(Int((value * 10).rounded()))%"))
+        }
+        var seen = Set<RatingSource>()
+        return RatingsStore.arrange(all, order: order.filter { seen.insert($0).inserted }, enabled: enabled)
+    }
+}
+
 public struct Rating: Codable, Hashable, Sendable, Identifiable {
     public var source: RatingSource
     /// 0…100, to compare and colour scores from different scales.
@@ -232,6 +262,8 @@ public actor RatingsStore {
                body.localizedCaseInsensitiveContains("limit") {
                 omdbPausedUntil = Calendar.current.startOfDay(for: Date()).addingTimeInterval(24 * 3600)
                 Log.info("OMDb daily limit reached; paused until tomorrow", "ratings")
+            } else if !Task.isCancelled {
+                Log.error("OMDb ratings: \(Log.diagnosticCode(error))", "ratings")
             }
         }
         for r in await fromMDB { merged[r.source] = r }
@@ -241,7 +273,11 @@ public actor RatingsStore {
 
     static func fetchMDBList(_ client: MDBListClient?, imdb: String, kind: MediaKind, age: TimeInterval) async -> [Rating] {
         guard let client, client.isConfigured else { return [] }
-        return (try? await client.ratings(imdbID: imdb, kind: kind, cacheFor: age)) ?? []
+        do { return try await client.ratings(imdbID: imdb, kind: kind, cacheFor: age) }
+        catch {
+            if !Task.isCancelled { Log.error("MDBList ratings: \(Log.diagnosticCode(error))", "ratings") }
+            return []
+        }
     }
 
     static func fetchOMDb(_ client: OMDbClient?, imdb: String, age: TimeInterval) async -> Result<[Rating], Error> {

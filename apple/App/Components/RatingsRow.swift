@@ -1,6 +1,44 @@
 import SwiftUI
 import NextupKit
 
+/// The exact ratings content drawn on Home, carried across with its measured frame.
+enum HeroRatingsPresentation {
+    case none, placeholder, scores([Rating])
+
+    var hasContent: Bool {
+        if case .none = self { return false }
+        return true
+    }
+}
+
+extension RatingPreferences {
+    var expectsExternalRatings: Bool {
+        RatingSource.allCases.contains { $0 != .tmdb && !hidden.contains($0) }
+    }
+}
+
+struct HeroRatingsLine: View {
+    let presentation: HeroRatingsPresentation
+    @Environment(\.heroScale) private var scale
+
+    var body: some View {
+        switch presentation {
+        case .none:
+            Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+        case .placeholder:
+            HStack(spacing: 12 * scale) {
+                ForEach(0..<3) { _ in
+                    Capsule().fill(.primary.opacity(0.14)).frame(width: 44 * scale, height: 12 * scale)
+                }
+            }
+            .frame(height: 18 * scale)
+            .accessibilityHidden(true)
+        case .scores(let ratings):
+            RatingsRow(ratings: ratings)
+        }
+    }
+}
+
 /// The title's scores in the user's order, each after its service's own icon (IMDb, the
 /// Tomatometer's tomato or splat, the Popcornmeter's bucket, Metacritic in its score colour, ...),
 /// all drawn the same size.

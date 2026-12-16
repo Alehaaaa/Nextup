@@ -34,6 +34,21 @@ public enum Log {
         write("[\(category)] ERROR \(message)")
     }
 
+    /// Safe for exported diagnostics: don't use descriptions that may include URLs or headers.
+    public static func diagnosticCode(_ error: Error) -> String {
+        if case HTTPError.status(let status, _) = error { return "HTTP \(status)" }
+        let ns = error as NSError
+        return "\(ns.domain) \(ns.code)"
+    }
+
+    public static func catalogTrace(kind: MediaKind, tmdbID: Int?, imdbID: String?) -> String {
+        if let tmdbID { return "\(kind.rawValue) tmdb:\(tmdbID)" }
+        if let imdbID, imdbID.range(of: #"^tt[0-9]{1,14}$"#, options: .regularExpression) != nil {
+            return "\(kind.rawValue) imdb:\(imdbID)"
+        }
+        return kind.rawValue
+    }
+
     /// `https://host/…/file.mkv` without the path segments in between or the query, where keys live.
     public static func redact(_ url: URL?) -> String {
         guard let url else { return "-" }
@@ -90,7 +105,7 @@ public enum Log {
             }
             fm.createFile(atPath: url.path, contents: nil)
             handle = try? FileHandle(forWritingTo: url)
-            file = url
+            file = handle == nil ? nil : url
             crashFD = handle?.fileDescriptor ?? -1
             prune()
         }

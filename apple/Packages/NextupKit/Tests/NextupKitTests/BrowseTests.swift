@@ -1,9 +1,26 @@
+import Foundation
 import XCTest
 @testable import NextupKit
 
 final class BrowseTests: XCTestCase {
     private func item(_ title: String, year: Int? = nil, rating: Double? = nil, kind: MediaKind = .movie) -> MediaItem {
         MediaItem(kind: kind, title: title, year: year, rating: rating)
+    }
+
+    func testMissingWatchlistArtworkCanLoadBothRenditions() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [WatchlistArtworkFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = TMDBClient(http: HTTPClient(session: session), language: "en-US") { "local-fixture" }
+        let item = MediaItem(kind: .series, tmdbID: 94871995, title: "Bare Watchlist Title")
+        XCTAssertNil(item.backdropURL)
+        XCTAssertNil(item.posterURL)
+        let found = try await client.cardArtwork(for: item)
+        let enriched = item.filled(from: try XCTUnwrap(found))
+        XCTAssertEqual(enriched.title, item.title)
+        XCTAssertEqual(enriched.backdropURL?.lastPathComponent, "backdrop.jpg")
+        XCTAssertEqual(enriched.posterURL?.lastPathComponent, "poster.jpg")
     }
 
     func testTitleSortIsStableAndPutsMissingLast() {
@@ -148,4 +165,20 @@ final class BrowseTests: XCTestCase {
         XCTAssertTrue(catalog.isBrowsable)
         XCTAssertEqual(catalog.requiredGenre, "Action")
     }
+}
+
+
+private final class WatchlistArtworkFixture: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "api.themoviedb.org" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let status = url.path == "/3/tv/94871995" ? 200 : 404
+        let body = #"{"id":94871995,"name":"Bare Watchlist Title","backdrop_path":"/backdrop.jpg","poster_path":"/poster.jpg"}"#
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status,
+                            httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }

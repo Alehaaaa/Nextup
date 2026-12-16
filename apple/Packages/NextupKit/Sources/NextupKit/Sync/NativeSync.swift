@@ -149,6 +149,31 @@ public enum NativeSync {
         return local
     }
 
+    /// Ratings have their own encrypted record so older clients and unrelated edits cannot erase them.
+    public static func syncRatingPreferences(
+        local: SourcePreferencesState<RatingPreferences>?, client: WebDAVClient, folder: String
+    ) async throws -> SourcePreferencesState<RatingPreferences>? {
+        let base = FlutterSync.join(folder, folderName)
+        let path = FlutterSync.join(base, "rating-preferences.enc")
+        let context = Data("nextup-native-rating-preferences-v1".utf8)
+        let key = try await sharedKey(client: client, base: base)
+        for _ in 0..<5 {
+            let revision = try await client.getRevision(path)
+            if let stored = revision.data {
+                guard let box = try? AES.GCM.SealedBox(combined: stored),
+                      let clear = try? AES.GCM.open(box, using: key, authenticating: context),
+                      let remote = try? JSONDecoder().decode(SourcePreferencesState<RatingPreferences>.self, from: clear)
+                else { throw Failure.damaged }
+                if local.map({ $0.changedAt <= remote.changedAt }) ?? true { return remote }
+            }
+            guard let local else { return nil }
+            let box = try AES.GCM.seal(try JSONEncoder().encode(local), using: key, authenticating: context)
+            guard let combined = box.combined else { throw Failure.damaged }
+            if try await client.putRevision(path, data: combined, etag: revision.etag, exists: revision.data != nil) { return local }
+        }
+        throw Failure.contention
+    }
+
     /// The key lives beside the data, like the Flutter app's `circle.authority`: whoever can sign in
     /// to the WebDAV account can read it. It keeps the file unreadable to anyone browsing a copy of it.
     static func sharedKey(client: WebDAVClient, base: String) async throws -> SymmetricKey {

@@ -10,6 +10,7 @@ struct HomeView: View {
     @State private var didResolveSpotlight = false
     @State private var heroInfo: [String: HeroInfo] = [:]
     @State private var heroInfoRevision: Int?
+    @State private var preloadedSpotlight: Set<String> = []
     @State private var refresh = 0
     #if os(macOS)
     @State private var editing = false
@@ -41,7 +42,7 @@ struct HomeView: View {
                 ScrollView {
                     HomeStack {
                         if showHero {
-                            HeroCarousel(items: visibleHeroes, info: heroInfo, stage: stage, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
+                            HeroCarousel(items: visibleHeroes, info: heroInfo, warmed: preloadedSpotlight, stage: stage, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
                                          open: openDetails, shown: prepareDetails)
                                 // The art runs on under the first row, which draws on top of it.
                                 .padding(.bottom, 16 - HeroPage.overlap)
@@ -92,6 +93,9 @@ struct HomeView: View {
             #endif
             SettingsToolbarItem()
         }
+        .task(id: "\(model.accountsRevision)|\(showHero)|\(visibleHeroes.map(\.id).joined(separator: ","))") {
+            if showHero { await preloadSpotlight(visibleHeroes) }
+        }
         .refreshable {
             await model.refreshWatchedHistory(force: true)
             refresh += 1
@@ -101,6 +105,7 @@ struct HomeView: View {
             if heroInfoRevision != model.accountsRevision {
                 heroInfo = [:]
                 stage.ready = [:]
+                preloadedSpotlight = []
                 heroInfoRevision = model.accountsRevision
             }
             async let lists: Void = model.refreshMDBListLists()
@@ -115,21 +120,65 @@ struct HomeView: View {
         }
     }
 
-    private func openDetails(_ item: MediaItem, geometry: HeroGeometry) {
+    private func openDetails(_ item: MediaItem, geometry: HeroGeometry, visibleRatings: HeroRatingsPresentation) {
         let handoff = heroInfo[item.id]?.detail.map { detail in
             var ready = stage.ready[item.id] ?? HeroHandoff.Ready()
             ready.ratings = stage.scores[model.ratingRequestKey(for: item.filled(from: detail.item))] ?? []
             return HeroHandoff(item: item, detail: detail, viewport: viewport, ready: ready,
                         geometry: geometry.relativeToArtwork(),
                         artSnapshot: HeroImageSnapshot.capture(item.backdropURL, preview: true),
-                        logoSnapshot: HeroImageSnapshot.capture(detail.logoURL))
+                        logoSnapshot: HeroImageSnapshot.capture(detail.logoURL),
+                        visibleRatings: visibleRatings)
         }
         // Keep the source layout intact so the destination starts from the visible card.
         let inPlace = !reduceMotion && handoff?.hasMeasuredViewport == true && geometry.isMeasured
+            && (!visibleRatings.hasContent || !geometry.ratings.isEmpty)
         openSpotlightTitle(SpotlightTitleRoute(item: item, handoff: handoff, inPlace: inPlace))
     }
 
     /// Enrich only the settled page, sharing its ratings with the title page handoff.
+    /// Background preparation is bounded and commits each page as soon as its backdrop,
+    /// logo and scores are ready. Sharp backdrops and episode data stay on demand.
+    private func preloadSpotlight(_ items: [MediaItem]) async {
+        let revision = model.accountsRevision
+        let tmdb = model.tmdb
+        let model = model
+        let remaining = items.filter { !preloadedSpotlight.contains($0.id) }
+        for offset in stride(from: 0, to: remaining.count, by: 2) {
+            guard !Task.isCancelled, revision == model.accountsRevision else { return }
+            await withTaskGroup(of: (MediaItem, MediaDetail?, [Rating]).self) { group in
+                for item in remaining.dropFirst(offset).prefix(2) {
+                    let existing = heroInfo[item.id]?.detail
+                    group.addTask(priority: .utility) { @MainActor in
+                        async let backdrop: Void = Self.warmSpotlightImage(TMDBArtworkRendition.spotlightPreview(item.backdropURL))
+                        var detail = existing
+                        if detail == nil, let id = item.tmdbID, tmdb.isConfigured, !Task.isCancelled {
+                            detail = try? await tmdb.detail(kind: item.kind, tmdbID: id)
+                        }
+                        let full = detail.map { item.filled(from: $0.item) } ?? item
+                        async let logo: Void = Self.warmSpotlightImage(detail?.logoURL)
+                        let scores = Task.isCancelled ? [] : await model.ratingCandidates(for: full)
+                        _ = await (backdrop, logo)
+                        return (item, detail, scores)
+                    }
+                }
+                for await (item, detail, scores) in group {
+                    guard !Task.isCancelled, revision == model.accountsRevision else { group.cancelAll(); return }
+                    if heroInfo[item.id]?.detail == nil { heroInfo[item.id] = HeroInfo(detail: detail) }
+                    let full = detail.map { item.filled(from: $0.item) } ?? item
+                    model.rememberDetailHeader(item, detail: detail, scores: scores.isEmpty ? nil : scores)
+                    stage.store(scores, for: model.ratingRequestKey(for: full))
+                    preloadedSpotlight.insert(item.id)
+                }
+            }
+        }
+    }
+
+    private static func warmSpotlightImage(_ url: URL?) async {
+        guard let url, !Task.isCancelled else { return }
+        _ = await HeroImageStore.shared.load(url, priority: .utility)
+    }
+
     private func prepareDetails(_ item: MediaItem) async {
         let revision = model.accountsRevision
         let tmdb = model.tmdb
@@ -144,7 +193,7 @@ struct HomeView: View {
         let key = model.ratingRequestKey(for: full)
         async let prepared: Void = prepareEpisodes(for: item, full: full, detail: detail)
         if stage.scores[key] == nil {
-            let ratings = await model.ratings(for: full)
+            let ratings = await model.ratingCandidates(for: full)
             if !Task.isCancelled, key == model.ratingRequestKey(for: full) {
                 stage.store(ratings, for: key)
             }
@@ -179,17 +228,24 @@ struct HomeView: View {
     private func loadHero() async {
         let tmdb = model.tmdb
         let revision = model.accountsRevision
+        let started = ContinuousClock.now
+        Log.info("Spotlight loading (TMDB \(tmdb.isConfigured ? "configured" : "not configured"))", "home")
+        defer {
+            if !Task.isCancelled, revision == model.accountsRevision {
+                Log.info("Spotlight visible: \(heroes.count) titles after \(started.duration(to: .now))", "home")
+            }
+        }
         var chosen: [MediaItem] = []
         var mayReplaceSnapshot = false
         if tmdb.isConfigured {
-            async let first = try? tmdb.trendingThisWeek()
+            async let first = Self.loadSpotlightCatalog(tmdb, page: 1)
             async let today = try? tmdb.trendingToday()
             let topTen = Set(((await today) ?? []).prefix(10).map(\.id))
             var seen = topTen
             var complete = true
             for page in 1...3 {
                 guard !Task.isCancelled, model.accountsRevision == revision else { return }
-                let items = page == 1 ? await first : try? await tmdb.trendingThisWeek(page: page)
+                let items = page == 1 ? await first : await Self.loadSpotlightCatalog(tmdb, page: page)
                 guard let items else { complete = false; continue }
                 let candidates = items.filter { $0.backdropURL != nil && seen.insert($0.id).inserted }
                 chosen += await eligibleSpotlight(from: candidates, limit: 10 - chosen.count)
@@ -213,6 +269,16 @@ struct HomeView: View {
             didResolveSpotlight = true
         }
         if mayReplaceSnapshot { model.savePublicSpotlight(chosen) }
+    }
+
+    private static func loadSpotlightCatalog(_ client: TMDBClient, page: Int) async -> [MediaItem]? {
+        do { return try await client.trendingThisWeek(page: page) }
+        catch {
+            if !Task.isCancelled {
+                Log.error("Spotlight catalog page \(page): \(Log.diagnosticCode(error))", "home")
+            }
+            return nil
+        }
     }
 
     /// Keep rank order, but don't wait on one watched show's episode lookup before starting the next.
@@ -302,6 +368,7 @@ struct HeroHandoff {
     var geometry: HeroGeometry? = nil
     var artSnapshot: HeroImageSnapshot? = nil
     var logoSnapshot: HeroImageSnapshot? = nil
+    var visibleRatings: HeroRatingsPresentation? = nil
 
     var hasMeasuredViewport: Bool { viewport.width > 0 && viewport.height > 0 }
 
@@ -319,10 +386,11 @@ struct HeroHandoff {
 private struct HeroCarousel: View {
     let items: [MediaItem]
     let info: [String: HeroInfo]
+    let warmed: Set<String>
     let stage: HeroStage
     let height: CGFloat
     let width: CGFloat
-    let open: (MediaItem, HeroGeometry) -> Void
+    let open: (MediaItem, HeroGeometry, HeroRatingsPresentation) -> Void
     let shown: (MediaItem) async -> Void
     @Environment(AppModel.self) private var model
     /// Counts on past the last title and back before the first, so the titles go round for ever.
@@ -396,7 +464,7 @@ private struct HeroCarousel: View {
 
     private func heroPage(_ number: Int) -> some View {
         let item = items[position(number)]
-        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), ratings: stage.scores[scoreKey(item)] ?? [], height: height, width: width) { open(item, $0) }
+        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), ratings: stage.scores[scoreKey(item)] ?? [], warmed: warmed.contains(item.id), height: height, width: width) { open(item, $0, $1) }
     }
 
     @ViewBuilder
@@ -404,7 +472,7 @@ private struct HeroCarousel: View {
         #if os(macOS)
         SnapPager(axis: .horizontal, index: $page, swipeHeight: height,
                   isActive: model.nowPlaying == nil && model.preparingPlayback == nil, reach: 2,
-                  content: [AnyHashable(items), AnyHashable(info), AnyHashable(items.map { stage.scores[scoreKey($0)] }), AnyHashable(height), AnyHashable(width)]) { heroPage($0) }
+                  content: [AnyHashable(items), AnyHashable(info), AnyHashable(warmed), AnyHashable(model.preferences.syncedRatings), AnyHashable(items.map { stage.scores[scoreKey($0)] }), AnyHashable(height), AnyHashable(width)]) { heroPage($0) }
         #else
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 0) {
@@ -431,9 +499,10 @@ struct HeroPage: View {
     let item: MediaItem
     let info: HeroInfo
     let ratings: [Rating]
+    let warmed: Bool
     let height: CGFloat
     let width: CGFloat
-    let open: (HeroGeometry) -> Void
+    let open: (HeroGeometry, HeroRatingsPresentation) -> Void
     @State private var geometry = HeroGeometry()
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.isCompactWidth) private var isCompact
@@ -465,13 +534,20 @@ struct HeroPage: View {
     /// On an upright iPhone the title card is centred under the art, as on the title's page.
     private var centered: Bool { isCompact && verticalSize != .compact }
 
-    private func openDetails() { open(geometry) }
+    private var visibleRatings: HeroRatingsPresentation {
+        let displayed = model.displayedRatings(ratings, catalogScore: info.detail?.item.rating ?? item.rating)
+        if !displayed.isEmpty { return .scores(displayed) }
+        return !warmed && model.hasRatingProvider && model.preferences.syncedRatings.expectsExternalRatings
+            ? .placeholder : .none
+    }
+
+    private func openDetails() { open(geometry, visibleRatings) }
 
     var body: some View {
         let scale = HeroScale.factor(for: CGSize(width: width, height: height / 0.8))
         let centered = centered
         ZStack(alignment: .bottomLeading) {
-            HeroArt(url: item.backdropURL)
+            HeroArt(url: item.backdropURL, spotlightPreviewURL: TMDBArtworkRendition.spotlightPreview(item.backdropURL))
                 .frame(maxWidth: .infinity)
                 .frame(height: height + Self.overlap)
                 .clipped()
@@ -495,12 +571,13 @@ struct HeroPage: View {
             }
             .accessibilityHidden(true)
             VStack(alignment: centered ? .center : .leading, spacing: 10 * scale) {
-                HeroLogo(url: info.logoURL, title: item.title, centered: centered)
+                HeroLogo(url: info.logoURL, title: item.title, centered: centered,
+                         showsLoadingPlaceholder: !warmed && ((info.detail == nil && model.hasTMDB) || info.logoURL != nil))
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.logo = $0 }
-                HeroFacts(item: item, detail: info.detail, ratings: ratings)
+                HeroFacts(item: item, detail: info.detail)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.facts = $0 }
-                if !ratings.isEmpty {
-                    RatingsRow(ratings: ratings)
+                if visibleRatings.hasContent {
+                    HeroRatingsLine(presentation: visibleRatings)
                         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.ratings = $0 }
                 }
                 if !item.overview.isEmpty {
@@ -591,7 +668,6 @@ struct HeroPage: View {
 struct HeroFacts: View {
     let item: MediaItem
     let detail: MediaDetail?
-    let ratings: [Rating]
     @Environment(\.heroScale) private var scale
 
     var body: some View {
@@ -614,9 +690,6 @@ struct HeroFacts: View {
             parts.append(seasons == 1 ? "1 Season" : "\(seasons) Seasons")
         } else if let runtime = Format.runtime(detail?.runtimeMinutes) {
             parts.append(runtime)
-        }
-        if ratings.isEmpty, let rating = title.rating, rating.isFinite, rating > 0 {
-            parts.append(String(format: "★ %.1f", rating))
         }
         if title.kind == .series, let status = detail?.status, status == "Ended" || status == "Canceled" {
             parts.append(status)

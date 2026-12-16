@@ -127,7 +127,7 @@ private struct TitleContextPreview: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         #endif
         // Only a presented preview loads metadata. Browsing huge lazy grids remains unchanged.
-        .task(id: item.id) { await enrich() }
+        .task(id: model.ratingRequestKey(for: item)) { await enrich() }
     }
 
     private var facts: String {
@@ -138,18 +138,11 @@ private struct TitleContextPreview: View {
             facts.append(Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
         }
         if let certification = detail?.certification { facts.append(certification) }
-        // Like the title page, keep the catalog score when no enabled rating chip exists.
-        if ratings.isEmpty, let value = title.rating, value.isFinite, (0...10).contains(value), value > 0 {
-            facts.append("★ " + value.formatted(.number.precision(.fractionLength(1))))
-        }
         return facts.joined(separator: " · ")
     }
 
     private var ratings: [Rating] {
-        if let values = current?.ratings { return values }
-        guard !model.preferences.hiddenRatings.contains(.tmdb), let value = title.rating,
-              value.isFinite, (0...10).contains(value), value > 0 else { return [] }
-        return [Rating(source: .tmdb, score: value * 10, display: (value / 10).formatted(.percent.precision(.fractionLength(0))))]
+        model.displayedRatings(current?.ratings ?? [], catalogScore: title.rating)
     }
 
     private func ratingLine(limit: Int) -> some View {
@@ -182,7 +175,7 @@ private struct TitleContextPreview: View {
         guard !Task.isCancelled else { return }
         update = Update(itemID: item.id, detail: loaded)
         let full = loaded?.item.filled(from: item) ?? item
-        let ratings = await model.ratings(for: full)
+        let ratings = await model.ratingCandidates(for: full)
         guard !Task.isCancelled else { return }
         update = Update(itemID: item.id, detail: loaded, ratings: ratings)
     }

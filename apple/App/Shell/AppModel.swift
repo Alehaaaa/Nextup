@@ -35,6 +35,9 @@ final class AppModel {
     let defaults: DefaultsStore
     let progress: WatchProgressStore
     let posterArtwork = CardPosterResolver()
+    @ObservationIgnored var detailHeaderCache: [String: DetailHeaderSeed] = [:]
+    @ObservationIgnored var warmingDetailHeaders: Set<String> = []
+    @ObservationIgnored var detailHeaderPrefetches: [Date] = []
     var resumeUndo: ResumeVisibility?
     var resumeVisibilityRevision = 0
     var profileSyncRequest = 0
@@ -93,6 +96,11 @@ final class AppModel {
             if preferences.homeLayout != oldValue.homeLayout { settingsChanged() }
             if !applyingSync, preferences.syncedSources != oldValue.syncedSources {
                 defaults.defaults.set(Date(), forKey: Keys.sourcePreferencesChangedAt)
+            }
+            if !applyingSync, preferences.syncedRatings != oldValue.syncedRatings {
+                let prior = defaults.defaults.object(forKey: Keys.ratingPreferencesChangedAt) as? Date ?? .distantPast
+                defaults.defaults.set(max(Date(), prior.addingTimeInterval(0.001)), forKey: Keys.ratingPreferencesChangedAt)
+                profileSyncRequest += 1
             }
         }
     }
@@ -202,6 +210,7 @@ final class AppModel {
         static let watchlist = "nextup.watchlist.v1"
         static let settingsChangedAt = "nextup.settingsChangedAt"
         static let preferences = "nextup.preferences.v1"
+        static let ratingPreferencesChangedAt = "nextup.ratingPreferencesChangedAt"
         static let sourcePreferencesChangedAt = "nextup.sourcePreferencesChangedAt"
     }
 
@@ -213,6 +222,21 @@ final class AppModel {
     private func settingsChanged() {
         guard !applyingSync else { return }
         defaults.defaults.set(Date().timeIntervalSinceReferenceDate, forKey: Keys.settingsChangedAt)
+    }
+
+    func ratingPreferencesState() -> SourcePreferencesState<RatingPreferences>? {
+        let values = preferences.syncedRatings
+        if let changedAt = defaults.defaults.object(forKey: Keys.ratingPreferencesChangedAt) as? Date {
+            return .init(changedAt: changedAt, values: values)
+        }
+        return values == RatingPreferences() ? nil : .init(changedAt: .distantPast, values: values)
+    }
+
+    func applyRatingPreferences(_ state: SourcePreferencesState<RatingPreferences>) {
+        applyingSync = true
+        defer { applyingSync = false }
+        if preferences.syncedRatings != state.values { preferences.syncedRatings = state.values }
+        defaults.defaults.set(state.changedAt, forKey: Keys.ratingPreferencesChangedAt)
     }
 
     func sourcePreferencesState() -> SourcePreferencesState<Preferences.SyncedSources>? {

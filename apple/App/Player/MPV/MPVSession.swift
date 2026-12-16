@@ -154,7 +154,7 @@ final class MPVSession {
         }
         Task { [weak self] in
             guard let self else { return }
-            let ratings = await self.model.ratings(for: request.item)
+            let ratings = await self.model.ratingCandidates(for: request.item)
             guard self.request.playbackKey == request.playbackKey else { return }
             self.info.ratings = ratings
         }

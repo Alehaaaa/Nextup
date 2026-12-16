@@ -89,7 +89,7 @@ struct ReelsView: View {
             if current == nil, let first = feed.reels.first { current = first.id; visible = first.id }
             if let reel = feed.reels.first(where: { $0.id == current }) {
                 let model = model
-                await feed.prepare(around: reel) { await model.ratings(for: $0) }
+                await feed.prepare(around: reel) { await model.ratingCandidates(for: $0) }
             }
         }
         .onChange(of: feed.reels.count) { _, _ in

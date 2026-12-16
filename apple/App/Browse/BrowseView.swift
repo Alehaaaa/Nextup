@@ -89,7 +89,7 @@ struct BrowseView: View {
                 if let ref = personRef {
                     #if os(macOS)
                     PersonHeader(ref: ref, detail: person, isLoading: person == nil && loadingFirstPage,
-                                 hideWatched: filtersWatched, viewportWidth: viewportSize.width)
+                                 hideWatched: filtersWatched, viewportSize: viewportSize)
                     #else
                     PersonHeader(ref: ref, detail: person, isLoading: person == nil && loadingFirstPage,
                                  hideWatched: filtersWatched)
@@ -532,14 +532,29 @@ private struct PersonHeader: View {
     let detail: PersonDetail?
     let isLoading: Bool
     var hideWatched = false
-    var viewportWidth: CGFloat = 0
+    var viewportSize: CGSize = .zero
 
     #if os(macOS)
-    private var wideColumnWidth: CGFloat? {
-        // The scroll viewport is independent of the bio and of its loading state.
-        let available = viewportWidth - Theme.gutter * 2
+    @ScaledMetric(relativeTo: .largeTitle) private var wideNameSize: CGFloat = 28
+
+    private struct WideProfile {
+        let emphasis: CGFloat
+        let imageWidth: CGFloat
+        let textWidth: CGFloat
+        let gap: CGFloat
+    }
+
+    private var wideProfile: WideProfile? {
+        // Only the viewport decides. A sparse profile gets the same layout as a long biography.
+        let available = viewportSize.width - Theme.gutter * 2
         guard available >= 580, !typeSize.isAccessibilitySize else { return nil }
-        return min(535, available - 170 - 27)
+        let widthProgress = max(0, min(1, (available - 690) / 760))
+        let heightProgress = viewportSize.height > 0 ? max(0, min(1, (viewportSize.height - 490) / 370)) : 0
+        let emphasis = min(widthProgress, heightProgress)
+        let imageWidth = (170 + 105 * emphasis).rounded()
+        let gap = (27 + 17 * emphasis).rounded()
+        let textWidth = min(535 + 85 * emphasis, available - imageWidth - gap)
+        return WideProfile(emphasis: emphasis, imageWidth: imageWidth, textWidth: textWidth, gap: gap)
     }
     #endif
 
@@ -559,19 +574,23 @@ private struct PersonHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             #if os(macOS)
-            if let columnWidth = wideColumnWidth {
-                HStack(alignment: .top, spacing: 27) {
-                    portrait(width: 170).padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 11) {
-                        identity(centered: false)
-                        profileActions(compact: true)
+            if let layout = wideProfile {
+                HStack(alignment: .top, spacing: layout.gap) {
+                    portrait(width: layout.imageWidth).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 11 + 5 * layout.emphasis) {
+                        identity(centered: false, nameFont: .system(size: wideNameSize + 14 * layout.emphasis, weight: .semibold))
+                        profileActions(compact: layout.emphasis < 0.55)
                         wideProfileFacts
-                        biography(compact: true)
+                        biography(compact: true, roomy: layout.emphasis >= 0.55)
                     }
-                    .frame(width: columnWidth, alignment: .leading)
+                    .frame(width: layout.textWidth, alignment: .leading)
+                    // Center shorter biographies alongside the taller portrait; never
+                    // add a fixed spacer after text or compress an expanded biography.
+                    .frame(minHeight: (layout.imageWidth / 0.74 + 2) * layout.emphasis, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.top, 12)
+                .padding(.top, 12 + 8 * layout.emphasis)
+                .padding(.bottom, 4 * layout.emphasis)
             } else {
                 stackedProfile
             }
@@ -618,10 +637,10 @@ private struct PersonHeader: View {
             .shadow(color: .black.opacity(0.20), radius: 11, x: 0, y: 5)
     }
 
-    private func identity(centered: Bool) -> some View {
+    private func identity(centered: Bool, nameFont: Font? = nil) -> some View {
         VStack(alignment: centered ? .center : .leading, spacing: 3) {
             Text(detail?.ref.name ?? ref.name)
-                .font(centered ? .title2.weight(.semibold) : .largeTitle.weight(.semibold))
+                .font(nameFont ?? (centered ? .title2.weight(.semibold) : .largeTitle.weight(.semibold)))
                 .multilineTextAlignment(centered ? .center : .leading)
                 .accessibilityAddTraits(.isHeader)
             if let department = detail?.knownFor, !department.isEmpty {
@@ -632,14 +651,14 @@ private struct PersonHeader: View {
         }
     }
 
-    @ViewBuilder private func biography(compact: Bool = false) -> some View {
+    @ViewBuilder private func biography(compact: Bool = false, roomy: Bool = false) -> some View {
         if let text = detail?.biography.trimmingCharacters(in: .whitespacesAndNewlines),
            !text.isEmpty {
-            PersonBiography(text: text, birthplace: birthplace, compact: compact)
+            PersonBiography(text: text, birthplace: birthplace, compact: compact, roomy: roomy)
                 .id(ref.id)
         } else if isLoading {
             VStack(alignment: .leading, spacing: 8) {
-                LoadingText(sample: LoadingText.paragraph, font: .subheadline, lines: 4)
+                LoadingText(sample: LoadingText.paragraph, font: roomy ? .body : .subheadline, lines: roomy ? 5 : 4)
                 LoadingText(sample: "Read More", font: .subheadline.weight(.semibold))
                     .frame(minHeight: compact ? 28 : 44, alignment: .leading)
             }
@@ -921,11 +940,13 @@ private struct PersonBiography: View {
     let text: String
     let birthplace: String?
     var compact = false
+    var roomy = false
+    private var collapsedLines: Int { roomy ? 5 : 4 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 4 : 8) {
             biography
-                .stableCollapsedLines(4, expanded: expanded)
+                .stableCollapsedLines(collapsedLines, expanded: expanded)
                 .fixedSize(horizontal: false, vertical: true)
                 .background(alignment: .topLeading) {
                     biography.fixedSize(horizontal: false, vertical: true)
@@ -934,7 +955,7 @@ private struct PersonBiography: View {
                         .accessibilityHidden(true)
                 }
                 .background(alignment: .topLeading) {
-                    biography.lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                    biography.lineLimit(collapsedLines).fixedSize(horizontal: false, vertical: true)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { collapsedHeight = $0 }
                         .hidden()
                         .accessibilityHidden(true)
@@ -975,7 +996,8 @@ private struct PersonBiography: View {
 
     private var biography: some View {
         Text(text)
-            .font(.subheadline)
+            .font(roomy ? .body : .subheadline)
+            .lineSpacing(roomy ? 2 : 0)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }

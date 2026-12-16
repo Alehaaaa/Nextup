@@ -230,6 +230,11 @@ extension Preferences {
         sourceFilters.activeCount + (maxQuality > 0 ? 1 : 0)
     }
 
+    var syncedRatings: RatingPreferences {
+        get { RatingPreferences(order: ratingOrder, hidden: hiddenRatings) }
+        set { ratingOrder = newValue.order; hiddenRatings = newValue.hidden }
+    }
+
     var ratingOrderFull: [RatingSource] {
         ratingOrder + RatingSource.allCases.filter { !ratingOrder.contains($0) }
     }

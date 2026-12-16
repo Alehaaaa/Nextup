@@ -48,6 +48,42 @@ final class SourcePreferencesSyncTests: XCTestCase {
         XCTAssertEqual(SourceWebDAVFixture.writes(folder), 2)
     }
 
+    func testRatingsHaveIndependentEncryptedSyncAndHonorNewerEdits() async throws {
+        let folder = UUID().uuidString
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SourceWebDAVFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = WebDAVClient(endpoint: URL(string: "https://webdav.invalid/")!,
+                                  username: "test", password: "not-a-real-password", session: session)
+        let first = SourcePreferencesState(changedAt: .distantPast,
+                                           values: RatingPreferences(order: [.trakt, .imdb], hidden: [.tmdb]))
+        let remote = try await NativeSync.syncRatingPreferences(local: nil, client: client, folder: folder)
+        XCTAssertNil(remote)
+        _ = try await NativeSync.syncRatingPreferences(local: first, client: client, folder: folder)
+        let restored = try await NativeSync.syncRatingPreferences(local: nil, client: client, folder: folder)
+        XCTAssertEqual(restored, first)
+        let reset = SourcePreferencesState(changedAt: Date(),
+                                           values: RatingPreferences(order: [.tmdb], hidden: Set(RatingSource.allCases)))
+        _ = try await NativeSync.syncRatingPreferences(local: reset, client: client, folder: folder)
+        let merged = try await NativeSync.syncRatingPreferences(local: first, client: client, folder: folder)
+        XCTAssertEqual(merged, reset)
+        let encrypted = try XCTUnwrap(SourceWebDAVFixture.data(folder + "/ratings"))
+        XCTAssertThrowsError(try JSONDecoder().decode(SourcePreferencesState<RatingPreferences>.self, from: encrypted))
+        XCTAssertEqual(SourceWebDAVFixture.writes(folder), 0)
+    }
+
+    func testDisplayFiltersAndReordersAlreadyLoadedRatings() {
+        let score = Rating(source: .imdb, score: 80, display: "8")
+        let tracked = Rating(source: .trakt, score: 85, display: "85%")
+        let raw = [score, tracked]
+        XCTAssertEqual(RatingPreferences(order: [.trakt, .trakt, .imdb], hidden: [.tmdb])
+            .display(raw, catalogScore: 7.8).map(\.source), [.trakt, .imdb])
+        XCTAssertEqual(RatingPreferences(order: [.tmdb], hidden: [.imdb])
+            .display(raw, catalogScore: 7.8).map(\.source), [.tmdb, .trakt])
+        XCTAssertTrue(RatingPreferences(hidden: Set(RatingSource.allCases)).display(raw, catalogScore: 7.8).isEmpty)
+    }
+
     func testDamagedRemoteDoesNotGetOverwritten() async throws {
         let folder = UUID().uuidString
         SourceWebDAVFixture.seed(folder, data: Data("not a valid sealed file".utf8))
@@ -82,6 +118,7 @@ private final class SourceWebDAVFixture: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let url = request.url!
         let folder = url.pathComponents[1]
+        let record = url.lastPathComponent == "rating-preferences.enc" ? folder + "/ratings" : folder
         var status = 404
         var payload = Data()
         switch (request.httpMethod, url.lastPathComponent) {
@@ -89,13 +126,13 @@ private final class SourceWebDAVFixture: URLProtocol, @unchecked Sendable {
             status = 200
             let key = Data(repeating: 0x18, count: 32).base64EncodedString()
             payload = Data("{\"key\":\"\(key)\"}".utf8)
-        case ("GET", "source-preferences.enc"):
-            if let data = Self.data(folder) { status = 200; payload = data }
-        case ("PUT", "source-preferences.enc"):
+        case ("GET", "source-preferences.enc"), ("GET", "rating-preferences.enc"):
+            if let data = Self.data(record) { status = 200; payload = data }
+        case ("PUT", "source-preferences.enc"), ("PUT", "rating-preferences.enc"):
             if let data = request.httpBody ?? request.httpBodyStream.flatMap(Self.readBody) {
                 Self.lock.withLock {
-                    Self.files[folder] = data
-                    Self.writeCounts[folder, default: 0] += 1
+                    Self.files[record] = data
+                    Self.writeCounts[record, default: 0] += 1
                 }
                 status = 201
             } else { status = 400 }

@@ -80,16 +80,18 @@ struct ReelPage: View {
                         Text(reel.item.title).font(.title2.bold())
                     }
                     // The row's space is kept while the scores load, so nothing jumps when they arrive.
-                    if model.hasRatingProvider || !(feed.ratings(for: reel) ?? []).isEmpty {
+                    let displayedRatings = model.displayedRatings(feed.ratings(for: reel) ?? [], catalogScore: reel.item.rating)
+                    if !displayedRatings.isEmpty || (feed.ratings(for: reel) == nil && model.hasRatingProvider
+                                                    && model.preferences.hiddenRatings.count < RatingSource.allCases.count) {
                         Group {
-                            if let ratings = feed.ratings(for: reel), !ratings.isEmpty {
-                                RatingsRow(ratings: ratings).transition(.opacity)
+                            if !displayedRatings.isEmpty {
+                                RatingsRow(ratings: displayedRatings).transition(.opacity)
                             } else {
                                 Color.clear
                             }
                         }
                         .frame(height: 22, alignment: .leading)
-                        .animation(.easeOut(duration: 0.2), value: feed.ratings(for: reel)?.count)
+                        .animation(.easeOut(duration: 0.2), value: displayedRatings.count)
                     }
                     Text([reel.item.year.map(String.init), reel.clipName].compactMap { $0 }.joined(separator: " · "))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)

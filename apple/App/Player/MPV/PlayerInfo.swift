@@ -65,7 +65,6 @@ struct PlayerInfo: Equatable {
     /// "★ 7.4 · 1h 52m · 2024 · PG-13 · Crime, Drama".
     var facts: [String] {
         var out: [String] = []
-        if ratings.isEmpty, let rating, rating > 0 { out.append("★ " + rating.formatted(.number.precision(.fractionLength(1)))) }
         if let runtimeMinutes, runtimeMinutes > 0 {
             out.append(runtimeMinutes >= 60 ? "\(runtimeMinutes / 60)h \(runtimeMinutes % 60)m" : "\(runtimeMinutes)m")
         }
@@ -78,6 +77,7 @@ struct PlayerInfo: Equatable {
 
 /// The player details above the timeline, shared unchanged by playing and paused Info.
 struct PlayerInfoBlock: View {
+    @Environment(AppModel.self) private var model: AppModel?
     let info: PlayerInfo
     let compact: Bool
     /// An iPhone on its side: no description and a narrower block, so it stays clear of play/pause.
@@ -96,9 +96,8 @@ struct PlayerInfoBlock: View {
                     .foregroundStyle(.white.opacity(0.8))
                     .lineLimit(1)
             }
-            if !info.ratings.isEmpty, !short {
-                RatingsRow(ratings: info.ratings)
-            }
+            let displayed = model?.displayedRatings(info.ratings, catalogScore: info.rating) ?? info.ratings
+            if !displayed.isEmpty, !short { RatingsRow(ratings: displayed) }
             if !info.overview.isEmpty, !short {
                 Text(info.overview.readable)
                     .heroFont(compact ? .caption : .subheadline)

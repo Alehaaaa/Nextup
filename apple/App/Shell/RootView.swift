@@ -221,6 +221,7 @@ private enum MacSearchRoute: Hashable { case search }
 
 /// A navigation stack per section, with the shared title destination.
 struct SectionStack: View {
+    @Environment(AppModel.self) private var model
     let section: AppSection
     @Binding var path: NavigationPath
     #if os(macOS)
@@ -258,11 +259,11 @@ struct SectionStack: View {
             .navigationDestination(for: MacSearchRoute.self) { _ in SearchView() }
             #endif
             .navigationDestination(for: MediaItem.self) { item in
-                TitleDetailView(item: item)
+                TitleDetailView(item: item, seed: model.cachedDetailHeader(item))
             }
             #if os(iOS)
             .navigationDestination(for: ArtworkTitleRoute.self) { route in
-                let page = TitleDetailView(item: route.item, matchedArtwork: route.source?.artwork)
+                let page = TitleDetailView(item: route.item, matchedArtwork: route.source?.artwork, seed: model.cachedDetailHeader(route.item))
                 if let source = route.source, !reduceMotion {
                     page.navigationTransition(.zoom(sourceID: source, in: titleArtworkNamespace))
                 } else {
@@ -272,11 +273,11 @@ struct SectionStack: View {
             #endif
             .navigationDestination(for: SpotlightTitleRoute.self) { route in
                 TitleDetailView(item: route.item, handoff: route.handoff,
-                                animateHandoff: route.inPlace && !reduceMotion, matchedArtwork: route.item.backdropURL)
+                                animateHandoff: route.inPlace && !reduceMotion, matchedArtwork: route.item.backdropURL, seed: model.cachedDetailHeader(route.item))
             }
             .navigationDestination(for: EpisodeTitleRoute.self) { route in
                 TitleDetailView(item: route.item, focusedEpisode: route.episode,
-                                prefersFocusedPlayback: route.prefersFocusedPlayback)
+                                prefersFocusedPlayback: route.prefersFocusedPlayback, seed: model.cachedDetailHeader(route.item))
             }
             .navigationDestination(for: AppPage.self) { AppPageView(page: $0) }
             .navigationDestination(for: BrowseSource.self) { source in

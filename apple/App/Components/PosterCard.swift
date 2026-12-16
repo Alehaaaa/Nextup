@@ -165,8 +165,8 @@ final class CardPosterResolver {
         let identity: String
         let accounts: Int
 
-        init?(_ item: MediaItem, accounts: Int) {
-            guard item.posterURL == nil else { return nil }
+        init?(_ item: MediaItem, accounts: Int, landscape: Bool = false) {
+            guard item.posterURL == nil, !landscape || item.backdropURL == nil else { return nil }
             if let id = item.tmdbID { identity = "tmdb:\(id)" }
             else if let id = item.imdbID { identity = "imdb:\(id)" }
             else { return nil }
@@ -193,19 +193,25 @@ final class CardPosterResolver {
             }
             let task = Task { @MainActor in
                 let start = ContinuousClock.now
+                let safeID = item.tmdbID.map { "TMDB \($0)" }
+                    ?? item.imdbID.flatMap { $0.range(of: "^tt[0-9]{5,12}$", options: .regularExpression) == nil ? nil : "IMDb " + $0 }
+                    ?? "catalog title"
                 let result: MediaItem?
                 let ttl: TimeInterval
                 do {
                     result = try await client.cardArtwork(for: item)
-                    ttl = result?.posterURL != nil ? 3600 : 300
-                    if start.duration(to: .now) > .seconds(1) {
-                        Log.info("Poster metadata took \(start.duration(to: .now))", "artwork")
+                    let hasArtwork = result?.posterURL != nil || result?.backdropURL != nil
+                    ttl = hasArtwork ? 3600 : 300
+                    if !hasArtwork {
+                        Log.info("No artwork supplied for \(safeID)", "artwork")
+                    } else if start.duration(to: .now) > .seconds(1) {
+                        Log.info("Artwork metadata for \(safeID) took \(start.duration(to: .now))", "artwork")
                     }
                 } catch {
                     result = nil
                     ttl = 15
                     let failure = error as NSError
-                    Log.info("Poster metadata failed (\(failure.domain) \(failure.code))", "artwork")
+                    Log.info("Artwork metadata failed for \(safeID) (\(failure.domain) \(failure.code))", "artwork")
                 }
                 if cache.count >= 320, let oldest = cache.min(by: { $0.value.until < $1.value.until }) {
                     cache.removeValue(forKey: oldest.key)
@@ -275,6 +281,9 @@ struct PosterCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityValue(watch.accessibilityState(subtitleVisible: showsTitle, watchlisted: watchlisted))
         .seriesCardCoverage(watch, model: model)
+            .task(id: model?.detailHeaderKey(item), priority: .utility) {
+                await model?.warmDetailHeader(item)
+            }
         .task(id: artworkKey) {
             guard let artworkKey, let model else { return }
             let artwork = await model.posterArtwork.resolve(artworkKey, item: item, client: model.tmdb)
@@ -289,6 +298,8 @@ struct PosterCard: View {
 struct WideCard: View {
     @Environment(AppModel.self) private var model: AppModel?
     let item: MediaItem
+    @State private var resolvedArtwork: MediaItem?
+    @State private var resolvedKey: CardPosterResolver.Key?
     var width: CGFloat? = nil
     var progress: Double? = nil
     var caption: String? = nil
@@ -300,6 +311,16 @@ struct WideCard: View {
 
     var body: some View {
         let width = self.width ?? Theme.railWideWidth
+        let artworkKey = model.flatMap { model in
+            model.hasTMDB && episodeArtwork == nil
+                ? CardPosterResolver.Key(item, accounts: model.accountsRevision, landscape: true) : nil
+        }
+        let resolved = artworkKey != nil && resolvedKey == artworkKey ? resolvedArtwork : nil
+        let backdrop = item.backdropURL ?? resolved?.backdropURL
+        let poster = item.posterURL ?? resolved?.posterURL
+        let displayCaption = if let resolved, caption == Format.yearAndRating(item) {
+            Format.yearAndRating(item.filled(from: resolved))
+        } else { caption }
         let watchlisted = model?.isOnWatchlist(item) ?? false
         let progress = self.progress ?? model?.movieCardProgress(for: item)
         let started = (progress ?? 0) > 0
@@ -312,7 +333,7 @@ struct WideCard: View {
                 if let episodeArtwork {
                     EpisodeArtworkView(item: item, request: episodeArtwork, choice: episodeArtworkChoice, revision: artworkRevision)
                 } else {
-                    ArtworkImage(url: item.backdropURL ?? item.posterURL)
+                    ArtworkImage(url: backdrop ?? poster, fallbackURL: backdrop == nil ? nil : poster)
                 }
             }
                 .frame(width: width, height: width / Theme.wideAspect)
@@ -325,7 +346,7 @@ struct WideCard: View {
                     Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     if let subtitle = watch.subtitle {
                         Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    } else if let caption, !caption.isEmpty {
+                    } else if let caption = displayCaption, !caption.isEmpty {
                         Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -337,6 +358,16 @@ struct WideCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityValue(watch.accessibilityState(subtitleVisible: showsTitle, watchlisted: watchlisted))
         .seriesCardCoverage(watch, model: model)
+            .task(id: model?.detailHeaderKey(item), priority: .utility) {
+                await model?.warmDetailHeader(item)
+            }
+        .task(id: artworkKey) {
+            guard let artworkKey, let model else { return }
+            let artwork = await model.posterArtwork.resolve(artworkKey, item: item, client: model.tmdb)
+            guard !Task.isCancelled else { return }
+            resolvedArtwork = artwork
+            resolvedKey = artworkKey
+        }
     }
 }
 
@@ -379,6 +410,9 @@ struct FeatureCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityValue(watch.accessibilityState(subtitleVisible: true, watchlisted: watchlisted))
         .seriesCardCoverage(watch, model: model)
+            .task(id: model?.detailHeaderKey(item), priority: .utility) {
+                await model?.warmDetailHeader(item)
+            }
     }
 }
 
@@ -408,6 +442,9 @@ struct Top10Card: View {
         .accessibilityLabel("Number \(rank), \(item.title)")
         .accessibilityValue(watch.accessibilityState(subtitleVisible: false, watchlisted: watchlisted))
         .seriesCardCoverage(watch, model: model)
+            .task(id: model?.detailHeaderKey(item), priority: .utility) {
+                await model?.warmDetailHeader(item)
+            }
     }
 }
 
