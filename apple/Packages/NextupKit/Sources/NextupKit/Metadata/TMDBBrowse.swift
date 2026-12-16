@@ -93,6 +93,7 @@ public struct PersonDetail: Hashable, Sendable {
     public var knownForCredits: [PersonCredit] = []
     public var hasDirectedMovies = false
     public var hasActed = false
+    public var references: [PersonReference] = []
 }
 
 public struct PersonCredit: Identifiable, Hashable, Sendable {
@@ -173,6 +174,13 @@ extension TMDBClient {
             }
         }
         struct Credits: Decodable { let cast: [Credit]?; let crew: [Credit]? }
+        struct ExternalIDs: Decodable {
+            let imdb_id: String?
+            let instagram_id: String?
+            let twitter_id: String?
+            let facebook_id: String?
+            let wikidata_id: String?
+        }
         struct Raw: Decodable {
             let id: Int
             let name: String
@@ -184,8 +192,10 @@ extension TMDBClient {
             let profile_path: String?
             let imdb_id: String?
             let combined_credits: Credits?
+            let homepage: String?
+            let external_ids: ExternalIDs?
         }
-        let raw: Raw = try await get("/person/\(id)", ["append_to_response": "combined_credits"])
+        let raw: Raw = try await get("/person/\(id)", ["append_to_response": "combined_credits,external_ids"])
         let cast = raw.combined_credits?.cast ?? []
         let crew = raw.combined_credits?.crew ?? []
         let entries = cast.map { KnownForEntry(title: $0.title_, role: $0.character ?? "", department: "Acting",
@@ -200,14 +210,18 @@ extension TMDBClient {
             ref: TMDBRef(id: raw.id, name: raw.name, imageURL: Self.image(raw.profile_path, "h632")),
             biography: raw.biography ?? "",
             knownFor: raw.known_for_department,
-            birthday: raw.birthday.flatMap(Self.dateFormatter.date(from:)),
-            deathday: raw.deathday.flatMap(Self.dateFormatter.date(from:)),
+            birthday: PersonLifeDates.parse(raw.birthday),
+            deathday: PersonLifeDates.parse(raw.deathday),
             placeOfBirth: raw.place_of_birth,
             imdbID: raw.imdb_id,
             credits: Self.mergeCredits(entries, department: raw.known_for_department),
             knownForCredits: knownFor,
             hasDirectedMovies: crew.contains { $0.job == "Director" && $0.media_type == "movie" },
-            hasActed: !cast.isEmpty
+            hasActed: !cast.isEmpty,
+            references: PersonReference.make(tmdbID: raw.id, homepage: raw.homepage,
+                imdb: raw.external_ids?.imdb_id ?? raw.imdb_id, instagram: raw.external_ids?.instagram_id,
+                x: raw.external_ids?.twitter_id, facebook: raw.external_ids?.facebook_id,
+                wikidata: raw.external_ids?.wikidata_id)
         )
     }
 

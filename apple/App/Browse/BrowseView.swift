@@ -461,30 +461,31 @@ private func personCreditCaption(_ item: MediaItem, role: String?) -> String {
 /// Known For cards then fill in without replacing it with a loading overlay.
 private struct PersonHeader: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let ref: TMDBRef
     let detail: PersonDetail?
     let isLoading: Bool
-    @ScaledMetric(relativeTo: .title) private var headerTopInset = 16.0
-
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
-            layout {
-                PersonPortrait(ref: detail?.ref ?? ref, fallbackURL: ref.imageURL)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(detail?.ref.name ?? ref.name)
-                        .font(.title.weight(.bold))
-                        .accessibilityAddTraits(.isHeader)
-                    profileFacts
-                    followButton
+            VStack(spacing: 10) {
+                PersonPortrait(ref: detail?.ref ?? ref, fallbackURL: ref.imageURL, width: 126)
+                Text(detail?.ref.name ?? ref.name)
+                    .font(.title.weight(.bold))
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                if let department = detail?.knownFor, !department.isEmpty {
+                    Text(department).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                } else if isLoading {
+                    LoadingText(sample: "Department", font: .subheadline.weight(.semibold), centered: true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, dynamicTypeSize.isAccessibilitySize ? 0 : headerTopInset)
+                ViewThatFits(in: .horizontal) {
+                    HStack { followButton; referenceMenu }
+                    VStack { followButton; referenceMenu }
+                }
+                .buttonStyle(.bordered)
+                profileFacts
             }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 8)
 
             if let biography = detail?.biography.trimmingCharacters(in: .whitespacesAndNewlines),
                !biography.isEmpty {
@@ -519,33 +520,69 @@ private struct PersonHeader: View {
     }
 
     @ViewBuilder private var profileFacts: some View {
-        if let department = detail?.knownFor, !department.isEmpty {
-            Text(department).font(.subheadline.weight(.semibold))
-        } else if isLoading {
-            LoadingText(sample: "Department", font: .subheadline.weight(.semibold))
-        }
         if let detail {
-            if let birthday = detail.birthday {
-                fact("Born " + birthday.formatted(date: .long, time: .omitted), symbol: "calendar")
+            let facts = ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 24) { lifeFacts(detail) }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(spacing: 10) { lifeFacts(detail) }
             }
+            facts
             if let place = detail.placeOfBirth, !place.isEmpty {
-                fact(place, symbol: "mappin")
-            }
-            if let deathday = detail.deathday {
-                HStack(spacing: 6) {
-                    TombstoneMark().stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
-                        .frame(width: 12, height: 13)
-                        .accessibilityHidden(true)
-                    Text("Died \(deathday.formatted(date: .long, time: .omitted))")
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                fact(place, symbol: "mappin").multilineTextAlignment(.center)
             }
         } else if isLoading {
-            fact("Born January 12, 1980", symbol: "calendar")
-                .redacted(reason: .placeholder).accessibilityHidden(true)
-            fact("Place of birth", symbol: "mappin")
-                .redacted(reason: .placeholder).accessibilityHidden(true)
+            HStack(spacing: 24) {
+                LoadingText(sample: "Jan 12, 1980", font: .subheadline, lines: 2, centered: true)
+                LoadingText(sample: "38 years", font: .subheadline, lines: 2, centered: true)
+            }
+            LoadingText(sample: "Place of birth", font: .footnote, centered: true)
+        }
+    }
+
+    @ViewBuilder private func lifeFacts(_ detail: PersonDetail) -> some View {
+        let age = PersonLifeDates.age(born: detail.birthday, died: detail.deathday)
+        if let birthday = detail.birthday {
+            lifeFact("Birthday") { Text(dateLabel(birthday)) }
+        }
+        if let deathday = detail.deathday {
+            lifeFact("Date of death") {
+                HStack(spacing: 5) {
+                    TombstoneMark().stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+                        .frame(width: 11, height: 12)
+                        .accessibilityHidden(true)
+                    if let age { Text("\(dateLabel(deathday)) (\(age))") }
+                    else { Text(dateLabel(deathday)) }
+                }
+            }
+        } else if let age {
+            lifeFact("Age") { Text(age.formatted()) }
+        }
+    }
+
+    private func lifeFact<Value: View>(_ label: LocalizedStringKey, @ViewBuilder value: () -> Value) -> some View {
+        VStack(spacing: 3) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            value().font(.subheadline.weight(.medium))
+        }
+        .multilineTextAlignment(.center)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func dateLabel(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted,
+            calendar: PersonLifeDates.calendar, timeZone: PersonLifeDates.calendar.timeZone))
+    }
+
+    private var referenceMenu: some View {
+        Menu {
+            ForEach(detail?.references ?? PersonReference.make(tmdbID: ref.id)) { ref in
+                Link(destination: ref.url) {
+                    if ref.kind == .website { Text("Official Website") }
+                    else { Text(verbatim: ref.kind.rawValue) }
+                }
+            }
+        } label: {
+            Label("Links", systemImage: "link")
         }
     }
 

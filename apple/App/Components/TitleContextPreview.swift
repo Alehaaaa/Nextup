@@ -62,38 +62,51 @@ private struct TitleContextPreview: View {
 
     var body: some View {
         let width: CGFloat = heightClass == .compact ? 268 : (widthClass == .regular ? 368 : 320)
+        let factLines = typeSize.isAccessibilitySize ? 2 : 1
+        let synopsisLines = typeSize.isAccessibilitySize || heightClass == .compact ? 2 : 3
+        let genres = detail?.genres.prefix(3).joined(separator: " · ") ?? ""
+        let hasDetailLookup = initialDetail == nil && model.tmdb.isConfigured
+            && (item.tmdbID != nil || item.imdbID != nil)
+        let isLoadingDetail = hasDetailLookup && current == nil
+        let isLoadingRatings = current?.ratings == nil
         VStack(alignment: .leading, spacing: 0) {
-            if let artwork = title.backdropURL ?? title.posterURL {
-                HeroArt(url: artwork)
-                    .frame(width: width, height: width * 9 / 16)
-                    .accessibilityHidden(true)
-            }
+            ArtworkImage(url: item.backdropURL ?? title.backdropURL ?? item.posterURL ?? title.posterURL,
+                         fallbackURL: item.posterURL)
+                .frame(width: width, height: width * 9 / 16)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(title.title)
+                Text(item.title)
                     .font(.title3.weight(.semibold))
                     .lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
-                Text(facts)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                if !ratings.isEmpty {
-                    ViewThatFits(in: .horizontal) {
-                        ratingLine(limit: 4)
-                        ratingLine(limit: 3)
-                        ratingLine(limit: 2)
-                        ratingLine(limit: 1)
+                metadataLine(isLoading: isLoadingDetail, lines: factLines)
+                if hasDetailLookup || !genres.isEmpty {
+                    if isLoadingDetail {
+                        LoadingText(sample: "Genre · Genre", font: .caption, lines: factLines)
+                    } else {
+                        Text(genres.isEmpty ? " " : genres)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(factLines, reservesSpace: true)
+                            .accessibilityHidden(genres.isEmpty)
                     }
                 }
-                if !title.overview.isEmpty {
-                    Text(title.overview)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 3)
+                ratingSlot(isLoading: isLoadingRatings)
+                if hasDetailLookup || !title.overview.isEmpty {
+                    if title.overview.isEmpty && isLoadingDetail {
+                        LoadingText(sample: LoadingText.paragraph, font: .subheadline, lines: synopsisLines)
+                    } else {
+                        Text(title.overview.isEmpty ? " " : title.overview)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(synopsisLines, reservesSpace: true)
+                            .accessibilityHidden(title.overview.isEmpty)
+                    }
                 }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .transaction { $0.animation = nil }
         }
         // Width is a preference; the system owns positioning, corner treatment and dismissal.
         .frame(width: width)
@@ -102,19 +115,42 @@ private struct TitleContextPreview: View {
         .task(id: item.id) { await enrich() }
     }
 
-    private var facts: String {
+    private func metadataLine(isLoading: Bool, lines: Int) -> some View {
         var facts = [title.kind == .movie ? String(localized: "Movie") : String(localized: "TV Show")]
         if let year = title.year { facts.append(String(year)) }
-        facts += detail?.genres.prefix(2) ?? []
         if let minutes = detail?.runtimeMinutes, minutes > 0 {
-            facts.append(Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
+            facts.append(Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .narrow)))
         }
-        if let certification = detail?.certification { facts.append(certification) }
-        // Like the title page, keep the catalog score when no enabled rating chip exists.
-        if ratings.isEmpty, let value = title.rating, value.isFinite, (0...10).contains(value), value > 0 {
-            facts.append("★ " + value.formatted(.number.precision(.fractionLength(1))))
+        if let certification = detail?.certification, !certification.isEmpty { facts.append(certification) }
+        let known = Text(facts.joined(separator: " · "))
+        let placeholder = Text(verbatim: " · 2h 10m · PG-13")
+        return Group {
+            if isLoading { (known + placeholder).redacted(reason: .placeholder) }
+            else { known }
         }
-        return facts.joined(separator: " · ")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(lines, reservesSpace: true)
+            .minimumScaleFactor(lines == 1 ? 0.80 : 1)
+            .accessibilityLabel(known)
+    }
+
+    private func ratingSlot(isLoading: Bool) -> some View {
+        ZStack(alignment: .leading) {
+            // Fixed typographic slot, independent of which providers finish first.
+            Text("88%").font(.caption.weight(.semibold)).hidden().accessibilityHidden(true)
+                .frame(minHeight: 16)
+            if !ratings.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    ratingLine(limit: 4)
+                    ratingLine(limit: 3)
+                    ratingLine(limit: 2)
+                    ratingLine(limit: 1)
+                }
+            } else if isLoading {
+                LoadingText(sample: "88%    88%    88%", font: .caption.weight(.semibold))
+            }
+        }
     }
 
     private var ratings: [Rating] {
