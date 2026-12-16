@@ -135,11 +135,23 @@ struct HomeAppearanceSection: View {
         @Bindable var model = model
         Section("Appearance") {
             Toggle("Featured Carousel", isOn: $model.preferences.showHero)
+            #if os(macOS)
+            HStack(alignment: .center) {
+                Text("Artwork")
+                Spacer(minLength: 12)
+                MacGlassSegmentedPicker(selection: $model.preferences.landscapeCards, options: [false, true],
+                                        title: "Artwork", segmentWidth: 88, compact: true) {
+                    if $0 { Text("Landscape") }
+                    else { Text("Posters") }
+                }
+            }
+            #else
             Picker("Artwork", selection: $model.preferences.landscapeCards) {
                 Text("Posters").tag(false)
                 Text("Landscape").tag(true)
             }
             .pickerStyle(.segmented)
+            #endif
             Toggle("Hide Titles and Ratings", isOn: $model.preferences.hideCardTitles)
         }
         Section {

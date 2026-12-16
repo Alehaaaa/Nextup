@@ -143,3 +143,78 @@ enum Clipboard {
         #endif
     }
 }
+
+#if os(macOS)
+/// A single style for short Mac option rows. While dragging, preview the selected
+/// segment locally; commit once when released so settings don't churn mid-gesture.
+struct MacGlassSegmentedPicker<Option: Hashable, SegmentLabel: View>: View {
+    @Binding var selection: Option
+    let options: [Option]
+    let title: LocalizedStringKey
+    var segmentWidth: CGFloat = 88
+    var compact = false
+    @ViewBuilder let label: (Option) -> SegmentLabel
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var thumb
+    @GestureState private var dragged: Option?
+
+    var body: some View {
+        let highlighted = dragged ?? selection
+        HStack(spacing: spacing) {
+            ForEach(options, id: \.self) { option in
+                Button {
+                    if isEnabled { selection = option }
+                } label: {
+                    label(option)
+                        .font(compact ? .body : .subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, 4)
+                        .frame(width: segmentWidth, height: compact ? 22 : 28)
+                        .contentShape(.capsule)
+                        .background {
+                            if highlighted == option {
+                                Capsule()
+                                    .fill(Theme.accent.opacity(compact ? 0.38 : 0.73))
+                                    .matchedGeometryEffect(id: "selection", in: thumb)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == option ? .isSelected : [])
+            }
+        }
+        .padding(inset)
+        .contentShape(.capsule)
+        .glassEffect((compact ? Glass.clear : Glass.regular).interactive(), in: .capsule)
+        .coordinateSpace(.named(thumb))
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .named(thumb))
+                .updating($dragged) { drag, preview, _ in
+                    guard isEnabled else { return }
+                    preview = option(at: drag.location.x)
+                }
+                .onEnded { drag in
+                    if isEnabled, let option = option(at: drag.location.x) { selection = option }
+                }
+        )
+        .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: highlighted)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    private var inset: CGFloat { compact ? 2 : 4 }
+    private var spacing: CGFloat { compact ? 1 : 3 }
+
+    private func option(at x: CGFloat) -> Option? {
+        guard !options.isEmpty else { return nil }
+        let raw = Int(((x - inset) / (segmentWidth + spacing)).rounded(.down))
+        let visible = min(max(raw, 0), options.count - 1)
+        let index = layoutDirection == .rightToLeft ? options.count - 1 - visible : visible
+        return options[index]
+    }
+}
+#endif

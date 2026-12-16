@@ -1,5 +1,8 @@
 import SwiftUI
 import NextupKit
+#if os(macOS)
+import AppKit
+#endif
 
 struct SearchView: View {
     @Environment(AppModel.self) private var model
@@ -16,7 +19,11 @@ struct SearchView: View {
     @State private var movieGenres: [TMDBRef] = []
     @State private var seriesGenres: [TMDBRef] = []
     @State private var genreKind: MediaKind = .movie
+    #if os(iOS)
     @State private var scope: SearchScope = .titles
+    #else
+    private let scope: SearchScope = .titles
+    #endif
     @State private var torrents: [TorrentResult] = []
     @State private var torrentNote: String?
 
@@ -31,15 +38,25 @@ struct SearchView: View {
         .navigationTitle("Search")
         .rootTitle()
         .inlineTitle()
-        .toolbar { SettingsToolbarItem() }
         #if os(iOS)
+        .toolbar { SettingsToolbarItem() }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: scope.prompt)
         #else
-        .searchable(text: $query, placement: .toolbar, prompt: scope.prompt)
+        // A system AppKit field in the page keeps the native toolbar and its centered
+        // tabs independent of the search field's width.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            MacTitleSearchField(query: $query)
+                .frame(maxWidth: 380)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Theme.gutter)
+                .padding(.vertical, 12)
+        }
         #endif
+        #if os(iOS)
         .searchScopes($scope) {
             ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
         }
+        #endif
         .task { await loadDiscover() }
         .task(id: "\(scope.rawValue):\(query)") {
             // Debounce typing; torrent providers are slower and rate-limited, so wait a little longer.
@@ -49,25 +66,53 @@ struct SearchView: View {
         }
     }
 
+    private var waitingForDiscovery: Bool {
+        query.isEmpty && model.tmdb.isConfigured && !didLoadDiscovery
+    }
+
+    private var showsDiscovery: Bool {
+        query.isEmpty && !(trendingMovies.isEmpty && trendingSeries.isEmpty && movieGenres.isEmpty)
+    }
+
+    private var hasTitleMatches: Bool {
+        !results.isEmpty || !people.isEmpty || !matchingGenres.isEmpty
+    }
+
+    @ViewBuilder
     private var titleResults: some View {
+        #if os(macOS)
+        if !waitingForDiscovery && !showsDiscovery && !hasTitleMatches && (query.isEmpty || !isSearching) {
+            emptyTitleSearch.nextupCenteredEmptyState()
+        } else {
+            scrollableTitleResults
+        }
+        #else
+        scrollableTitleResults
+        #endif
+    }
+
+    private var emptyTitleSearch: some View {
+        ContentUnavailableView {
+            Label(query.isEmpty ? "Search" : "No results", systemImage: "magnifyingglass")
+        } description: {
+            Text(message ?? (query.isEmpty ? "Find movies, shows and people." : "Try another name."))
+        }
+    }
+
+    private var scrollableTitleResults: some View {
         ScrollView {
-            if query.isEmpty && model.tmdb.isConfigured && !didLoadDiscovery {
+            if waitingForDiscovery {
                 VStack(spacing: 28) {
                     LoadingCardRail(title: "What Should I Watch", width: Theme.railPosterWidth, showsTitle: false)
                     LoadingCardRail(title: "Trending Movies", width: Theme.railPosterWidth)
                 }
                 .padding(.vertical, 16)
-            } else if !query.isEmpty && isSearching && results.isEmpty && people.isEmpty && matchingGenres.isEmpty {
+            } else if !query.isEmpty && isSearching && !hasTitleMatches {
                 LoadingPosterGrid().padding()
-            } else if query.isEmpty && !(trendingMovies.isEmpty && trendingSeries.isEmpty && movieGenres.isEmpty) {
+            } else if showsDiscovery {
                 discover
-            } else if results.isEmpty && people.isEmpty && matchingGenres.isEmpty {
-                ContentUnavailableView {
-                    Label(query.isEmpty ? "Search" : "No results", systemImage: "magnifyingglass")
-                } description: {
-                    Text(message ?? (query.isEmpty ? "Find movies, shows and people." : "Try another name."))
-                }
-                .padding(.top, 80)
+            } else if !hasTitleMatches {
+                emptyTitleSearch.padding(.top, 80)
             } else {
                 if !matchingGenres.isEmpty { genreRow }
                 if !people.isEmpty { peopleRow(title: "People", people: people) }
@@ -146,12 +191,19 @@ struct SearchView: View {
             HStack {
                 Text("Browse by Genre").font(.title3.weight(.bold))
                 Spacer()
+                #if os(macOS)
+                MacGlassSegmentedPicker(selection: $genreKind, options: [.movie, .series], title: "Type") {
+                    if $0 == .movie { Text("Movies") }
+                    else { Text("Shows") }
+                }
+                #else
                 Picker("Type", selection: $genreKind) {
                     Text("Movies").tag(MediaKind.movie)
                     Text("Shows").tag(MediaKind.series)
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
+                #endif
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
                 ForEach(genres) { GenreTile(genre: $0, kind: genreKind) }
@@ -273,6 +325,53 @@ struct SearchView: View {
         }
     }
 }
+
+#if os(macOS)
+private struct MacTitleSearchField: NSViewRepresentable {
+    @Binding var query: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(query: $query) }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = AutoFocusSearchField()
+        field.placeholderString = String(localized: "Search Nextup")
+        field.setAccessibilityLabel(String(localized: "Search Nextup"))
+        field.controlSize = .large
+        field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large))
+        field.sendsSearchStringImmediately = true
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.query = $query
+        if field.stringValue != query { field.stringValue = query }
+    }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var query: Binding<String>
+        init(query: Binding<String>) { self.query = query }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSSearchField else { return }
+            if query.wrappedValue != field.stringValue { query.wrappedValue = field.stringValue }
+        }
+    }
+
+    private final class AutoFocusSearchField: NSSearchField {
+        private var focused = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, !focused else { return }
+            Task { @MainActor [weak self, weak window] in
+                guard let self, let window, self.window === window, !self.focused else { return }
+                self.focused = window.makeFirstResponder(self)
+            }
+        }
+    }
+}
+#endif
 
 enum SearchScope: String, CaseIterable, Identifiable {
     case titles, torrents

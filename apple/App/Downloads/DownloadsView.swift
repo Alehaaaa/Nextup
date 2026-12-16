@@ -13,28 +13,20 @@ struct DownloadsView: View {
     var body: some View {
         let groups = DownloadGroup.make(from: model.downloads.records)
             .filter { kindFilter.includes($0.item.kind) && status.includes($0) }
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                if groups.isEmpty {
-                    ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
-                                           description: Text(emptyMessage))
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 40)
-                } else {
-                    LazyVGrid(columns: Theme.posterGrid, alignment: .leading, spacing: 22) {
-                        ForEach(groups) { group in
-                            card(group)
-                        }
-                    }
+        Group {
+            #if os(macOS)
+            if groups.isEmpty {
+                VStack(spacing: 0) {
+                    downloadsEmptyState
+                    Text(storageLine).font(.footnote).foregroundStyle(.secondary)
                 }
-                Text(storageLine)
-                    .font(.footnote)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
+                .nextupCenteredEmptyState()
+            } else {
+                downloadGrid(groups)
             }
-            .padding(.horizontal, Theme.gutter)
-            .padding(.vertical)
+            #else
+            downloadGrid(groups)
+            #endif
         }
         .task { await model.syncDownloadsFolder() }
         .refreshable { await model.syncDownloadsFolder() }
@@ -57,6 +49,35 @@ struct DownloadsView: View {
                 }
             }
             SettingsToolbarItem()
+        }
+    }
+
+    private var downloadsEmptyState: some View {
+        ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle", description: Text(emptyMessage))
+    }
+
+    private func downloadGrid(_ groups: [DownloadGroup]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if groups.isEmpty {
+                    downloadsEmptyState
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 40)
+                } else {
+                    LazyVGrid(columns: Theme.posterGrid, alignment: .leading, spacing: 22) {
+                        ForEach(groups) { group in
+                            card(group)
+                        }
+                    }
+                }
+                Text(storageLine)
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, Theme.gutter)
+            .padding(.vertical)
         }
     }
 

@@ -52,6 +52,10 @@ final class SyncController {
 
     /// Pull, merge, push. Quiet when sync is not set up.
     func syncNow() async {
+        #if os(macOS)
+        // Never push local changes while a reset is pending or being retried.
+        guard !UserDefaults.standard.bool(forKey: MacLocalReset.marker) else { return }
+        #endif
         guard !isSyncing, let client = try? client() else { return }
         isSyncing = true
         defer { isSyncing = false }

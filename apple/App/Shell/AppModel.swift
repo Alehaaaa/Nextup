@@ -6,14 +6,6 @@ import NextupKit
 @MainActor
 @Observable
 final class AppModel {
-    #if NEXTUP_MAC_TRIAL
-    let trialAccess = TrialAccess(store: KeychainSecretStore(service: "com.alehaaaa.nextup.mac.private-trial.v1"))
-    private(set) var trialStatus: TrialAccess.Status = .notStarted
-
-    func refreshTrial() {
-        trialStatus = trialAccess.status
-    }
-    #endif
 
     let secrets: SecretStoring
     let defaults: DefaultsStore
@@ -107,7 +99,12 @@ final class AppModel {
     /// A stream the system player could not open; Root shows a system alert offering other players.
     var playbackFailure: PlaybackFailure?
 
-    init(secrets: SecretStoring = KeychainSecretStore(), defaults: DefaultsStore = DefaultsStore()) {
+    static func personalKeychain() -> KeychainSecretStore {
+        KeychainSecretStore()
+    }
+
+    init(secrets: SecretStoring? = nil, defaults: DefaultsStore = DefaultsStore()) {
+        let secrets = secrets ?? Self.personalKeychain()
         self.secrets = secrets
         self.defaults = defaults
         self.progress = WatchProgressStore(store: defaults)
@@ -191,7 +188,9 @@ final class AppModel {
         return TMDBClient { secrets.string(for: SecretKey.tmdbToken) }
     }
 
-    var hasTMDB: Bool { !(secrets.string(for: SecretKey.tmdbToken) ?? "").isEmpty }
+    var hasTMDB: Bool {
+        return tmdb.isConfigured
+    }
 
     /// Builds pass a token through Info.plist (`NXTMDBToken`, from the TMDB_READ_ACCESS_TOKEN build setting).
     private func seedBuildTimeTMDBToken() {
@@ -225,13 +224,38 @@ final class AppModel {
         let configured = configuredDebrid
         let service = preferredDebrid.flatMap { configured.contains($0) ? $0 : nil } ?? configured.first
         if let service { return DebridFactory.provider(service, secrets: secrets) }
-        #if NEXTUP_MAC_TRIAL
-        if trialAccess.allDebridKey() != nil { return TrialDebrid(access: trialAccess) }
-        #endif
         return nil
     }
 
     // MARK: Addons
+
+    static let cinemetaURL = "https://v3-cinemeta.strem.io/manifest.json"
+
+    #if os(macOS)
+    @ObservationIgnored private var addingDefaultCinemeta = false
+    private static let cinemetaPrepared = "nextup.defaultCinemeta.v1"
+
+    func installCinemetaIfNeeded() async {
+        guard !addingDefaultCinemeta, !defaults.defaults.bool(forKey: Self.cinemetaPrepared) else { return }
+        if addons.contains(where: { $0.manifest.id == "com.linvo.cinemeta" }) {
+            defaults.defaults.set(true, forKey: Self.cinemetaPrepared)
+            return
+        }
+        addingDefaultCinemeta = true
+        defer { addingDefaultCinemeta = false }
+        guard var addon = try? await addonClient.install(Self.cinemetaURL),
+              addon.manifest.id == "com.linvo.cinemeta",
+              addon.manifestURL.host == "v3-cinemeta.strem.io",
+              !Task.isCancelled,
+              !UserDefaults.standard.bool(forKey: MacLocalReset.marker) else { return }
+        addon.manifest.resources.removeAll { $0.name != "catalog" && $0.name != "meta" }
+        guard !addon.manifest.catalogs.isEmpty else { return }
+        if !addons.contains(where: { $0.manifest.id == addon.manifest.id }) {
+            addons.append(addon)
+        }
+        defaults.defaults.set(true, forKey: Self.cinemetaPrepared)
+    }
+    #endif
 
     func install(addonURL: String) async throws {
         let addon = try await addonClient.install(addonURL)
@@ -243,6 +267,11 @@ final class AppModel {
     }
 
     func removeAddons(at offsets: IndexSet) {
+        #if os(macOS)
+        if offsets.contains(where: { addons.indices.contains($0) && addons[$0].manifest.id == "com.linvo.cinemeta" }) {
+            defaults.defaults.set(true, forKey: Self.cinemetaPrepared)
+        }
+        #endif
         addons.remove(atOffsets: offsets)
     }
 

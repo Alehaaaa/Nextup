@@ -36,26 +36,30 @@ struct RootView: View {
     @State private var selection: AppSection = .home
     #if os(macOS)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var searchDepths: [AppSection: Int] = [:]
     #endif
     /// The pages open in each tab.
     @State private var paths: [AppSection: NavigationPath] = [:]
     /// First launch shows the welcome setup once.
-    @AppStorage("hasSeenWelcome") private var hasSeenWelcome = false
+    static let welcomeCompletedKey = "hasSeenWelcome"
+    @AppStorage(Self.welcomeCompletedKey) private var hasSeenWelcome = false
 
     var body: some View {
         TabView(selection: tab) {
             Tab(AppSection.home.title, systemImage: AppSection.home.symbol, value: AppSection.home) {
-                SectionStack(section: .home, path: path(.home))
+                sectionStack(.home)
             }
             Tab(AppSection.discover.title, systemImage: AppSection.discover.symbol, value: AppSection.discover) {
-                SectionStack(section: .discover, path: path(.discover))
+                sectionStack(.discover)
             }
             Tab(AppSection.downloads.title, systemImage: AppSection.downloads.symbol, value: AppSection.downloads) {
-                SectionStack(section: .downloads, path: path(.downloads))
+                sectionStack(.downloads)
             }
+            #if os(iOS)
             Tab(value: AppSection.search, role: .search) {
-                SectionStack(section: .search, path: path(.search))
+                sectionStack(.search)
             }
+            #endif
         }
         #if os(macOS)
         // Mac: the tabs sit in the toolbar as a glass segmented control.
@@ -101,12 +105,18 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.25), value: model.preparingPlayback)
         .sheet(isPresented: Binding(get: { !hasSeenWelcome }, set: { if !$0 { hasSeenWelcome = true } })) {
-            WelcomeView()
+            WelcomeView(onFinish: { hasSeenWelcome = true })
                 .environment(model)
                 .environment(sync)
         }
         #if os(macOS)
-        .focusedSceneValue(\.sectionSelection, tab)
+        .focusedSceneValue(\.sectionSelection, Binding(
+            get: { selection },
+            set: { chosen in
+                if chosen == .search { openMacSearch(in: selection) }
+                else { tab.wrappedValue = chosen }
+            }
+        ))
         #else
         .alert("Can't play this stream",
                isPresented: Binding(get: { model.playbackFailure != nil }, set: { if !$0 { model.playbackFailure = nil } }),
@@ -133,8 +143,36 @@ struct RootView: View {
         #endif
     }
 
+    private func sectionStack(_ section: AppSection) -> SectionStack {
+        #if os(macOS)
+        SectionStack(section: section, path: path(section),
+                     showsMacSearch: searchDepths[section] != paths[section]?.count || searchDepths[section] == nil,
+                     openMacSearch: { openMacSearch(in: section) })
+        #else
+        SectionStack(section: section, path: path(section))
+        #endif
+    }
+
+    #if os(macOS)
+    private func openMacSearch(in section: AppSection) {
+        var current = paths[section] ?? NavigationPath()
+        if let depth = searchDepths[section], current.count >= depth {
+            if current.count > depth { current.removeLast(current.count - depth) }
+        } else {
+            current.append(MacSearchRoute.search)
+            searchDepths[section] = current.count
+        }
+        paths[section] = current
+    }
+    #endif
+
     private func path(_ section: AppSection) -> Binding<NavigationPath> {
-        Binding(get: { paths[section] ?? NavigationPath() }, set: { paths[section] = $0 })
+        Binding(get: { paths[section] ?? NavigationPath() }, set: { updated in
+            paths[section] = updated
+            #if os(macOS)
+            if let depth = searchDepths[section], updated.count < depth { searchDepths[section] = nil }
+            #endif
+        })
     }
 
     /// Choosing the tab that is already open goes back one page, like the Back button.
@@ -143,7 +181,11 @@ struct RootView: View {
             guard chosen == selection else { selection = chosen; return }
             // On iPhone and iPad the system already does its own version: back to the tab's first page.
             #if os(macOS)
-            if let path = paths[chosen], !path.isEmpty { paths[chosen]?.removeLast() }
+            if let path = paths[chosen], !path.isEmpty {
+                var updated = path
+                updated.removeLast()
+                self.path(chosen).wrappedValue = updated
+            }
             #endif
         })
     }
@@ -153,10 +195,18 @@ struct RootView: View {
     }
 }
 
+#if os(macOS)
+private enum MacSearchRoute: Hashable { case search }
+#endif
+
 /// A navigation stack per section, with the shared title destination.
 struct SectionStack: View {
     let section: AppSection
     @Binding var path: NavigationPath
+    #if os(macOS)
+    var showsMacSearch = true
+    var openMacSearch: () -> Void = {}
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     @Namespace private var titleArtworkNamespace
@@ -173,6 +223,20 @@ struct SectionStack: View {
                 case .settings: SettingsView()
                 }
             }
+            #if os(macOS)
+            .toolbar {
+                if showsMacSearch {
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(action: openMacSearch) {
+                            Label("Search", systemImage: "magnifyingglass")
+                        }
+                        .help("Search Nextup")
+                    }
+                }
+            }
+            .navigationDestination(for: MacSearchRoute.self) { _ in SearchView() }
+            #endif
             .navigationDestination(for: MediaItem.self) { item in
                 TitleDetailView(item: item)
             }
@@ -280,6 +344,22 @@ private struct TitleArtworkTransitionSource: ViewModifier {
         }
         #else
         content
+        #endif
+    }
+}
+
+extension View {
+    /// A sparse page should center its message relative to the window, not to the start of a scroll view.
+    @ViewBuilder
+    func nextupCenteredEmptyState() -> some View {
+        #if os(macOS)
+        self
+            .frame(maxWidth: 420)
+            .padding(.horizontal, 24)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        #else
+        self
         #endif
     }
 }

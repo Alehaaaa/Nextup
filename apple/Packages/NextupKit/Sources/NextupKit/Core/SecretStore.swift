@@ -46,6 +46,25 @@ public final class KeychainSecretStore: SecretStoring, @unchecked Sendable {
         self.service = service
     }
 
+    /// Erases this store's service only, never another profile.
+    public func removeAll() throws {
+        lock.lock(); defer { lock.unlock() }
+        #if canImport(Security)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+        let prefix = "\(service)|"
+        Self.shared.values = Self.shared.values.filter { !$0.key.hasPrefix(prefix) }
+        #else
+        memory.removeAll()
+        #endif
+    }
+
     public func string(for key: String) -> String? {
         lock.lock(); defer { lock.unlock() }
         #if canImport(Security)

@@ -27,6 +27,9 @@ struct NextupApp: App {
     @State private var model: AppModel
     @State private var sync: SyncController
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
+    @State private var resetLaunchWarning = false
+    #endif
     #if os(iOS)
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #endif
@@ -35,6 +38,13 @@ struct NextupApp: App {
         // Keep the shared session's compressed artwork responses on disk; the artwork store
         // separately bounds decoded images and coalesces in-flight requests.
         URLCache.shared = URLCache(memoryCapacity: 96 << 20, diskCapacity: 768 << 20)
+        #if os(macOS)
+        do {
+            try MacLocalReset.applyIfPending()
+        } catch {
+            _resetLaunchWarning = State(initialValue: true)
+        }
+        #endif
         Log.start(header: Self.logHeader)
         #if os(iOS)
         CrashReports.shared.start()
@@ -65,16 +75,8 @@ struct NextupApp: App {
                 .environment(model)
                 .environment(sync)
                 .task { await prepareDefaultProviders() }
-                #if NEXTUP_MAC_TRIAL
-                .task {
-                    while !Task.isCancelled {
-                        model.refreshTrial()
-                        guard (try? await Task.sleep(for: .seconds(15))) != nil else { break }
-                    }
-                }
-                .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { model.refreshTrial() }
-                }
+                #if os(macOS)
+                .task { await model.installCinemetaIfNeeded() }
                 #endif
                 // Sync when the app opens, comes back, or goes away.
                 .task {
@@ -87,11 +89,17 @@ struct NextupApp: App {
                     await model.topUpAllAutoDownloads()
                 }
                 .onChange(of: scenePhase) { _, phase in
+                    #if os(macOS)
+                    guard !UserDefaults.standard.bool(forKey: MacLocalReset.marker) else { return }
+                    #endif
                     if phase != .inactive { Task { await sync.syncNow() } }
                     if phase == .active { Task { await model.refreshWatchedHistory() } }
                     if phase == .active {
                         Task { await model.syncDownloadsFolder() }
                         Task { await prepareDefaultProviders() }
+                        #if os(macOS)
+                        Task { await model.installCinemetaIfNeeded() }
+                        #endif
                     }
                     #if os(iOS)
                     if phase == .active { Task { await model.updates.checkAutomatically() } }
@@ -109,6 +117,18 @@ struct NextupApp: App {
                         model.downloads.backgroundCompletion = pending
                         AppDelegate.pendingBackgroundCompletion = nil
                     }
+                }
+                #endif
+                #if os(macOS)
+                .background {
+                    NextupWindowReader { SettingsWindowLink.shared.registerMain($0) }
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
+                .alert("Reset Incomplete", isPresented: $resetLaunchWarning) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("Nextup couldn’t remove all local data. Quit and reopen Nextup to retry.")
                 }
                 #endif
                 .preferredColorScheme(.dark)
@@ -129,6 +149,11 @@ struct NextupApp: App {
         // toolbar put the back button of inner pages on a row of its own.
         Window("Settings", id: SettingsWindow.id) {
             MacSettingsView()
+                .background {
+                    NextupWindowReader { SettingsWindowLink.shared.registerSettings($0) }
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
                 .environment(model)
                 .environment(sync)
                 .preferredColorScheme(.dark)

@@ -88,7 +88,9 @@ struct DiscoverView: View {
         } label: {
             HStack(spacing: 4) {
                 Text(label(for: current)).lineLimit(1)
+                #if !os(macOS)
                 Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                #endif
             }
         }
         .accessibilityLabel("Source: \(label(for: current))")

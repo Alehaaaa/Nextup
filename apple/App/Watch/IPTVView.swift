@@ -202,11 +202,20 @@ private struct AddPlaylistView: View {
     var body: some View {
         NavigationStack {
             Form {
+                #if os(macOS)
+                LabeledContent("Type") {
+                    MacGlassSegmentedPicker(selection: $xtream, options: [false, true], title: "Type", segmentWidth: 112, compact: true) {
+                        if $0 { Text("Xtream Codes") }
+                        else { Text("M3U") }
+                    }
+                }
+                #else
                 Picker("Type", selection: $xtream) {
                     Text("M3U").tag(false)
                     Text("Xtream Codes").tag(true)
                 }
                 .pickerStyle(.segmented)
+                #endif
                 Section {
                     TextField("Name", text: $name)
                     if xtream {

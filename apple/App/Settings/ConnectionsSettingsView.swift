@@ -5,67 +5,92 @@ import NextupKit
 struct ConnectionsSettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(SyncController.self) private var sync
+    var scope: SettingsConnectionScope = .all
 
     var body: some View {
         @Bindable var model = model
         let _ = model.accountsRevision
         Form {
-            #if NEXTUP_MAC_TRIAL
-            Section {
-                TrialAccessSection()
-            } header: {
-                Text("Private Mac Trial")
+            if scope == .all {
             }
-            #endif
-            Section {
-                ForEach(DebridService.allCases) { service in
-                    ServiceLink(title: service.displayName, connected: !model.secret(service.secretKey).isEmpty) {
-                        DebridAccountRow(service: service)
+            if scope != .tracking {
+                Section {
+                    ForEach(DebridService.allCases) { service in
+                        ServiceLink(title: service.displayName, connected: !model.secret(service.secretKey).isEmpty) {
+                            DebridAccountRow(service: service)
+                        }
                     }
-                }
-                if model.configuredDebrid.count > 1 {
-                    Picker("Play Torrents With", selection: $model.preferredDebrid) {
-                        Text("Automatic").tag(DebridService?.none)
-                        ForEach(model.configuredDebrid) { Text($0.displayName).tag(DebridService?.some($0)) }
+                    if model.configuredDebrid.count > 1 {
+                        Picker("Play Torrents With", selection: $model.preferredDebrid) {
+                            Text("Automatic").tag(DebridService?.none)
+                            ForEach(model.configuredDebrid) { Text($0.displayName).tag(DebridService?.some($0)) }
+                        }
                     }
+                } header: {
+                    Text("Debrid")
+                } footer: {
+                    Text("Turns torrent sources into streams you can play and download.")
                 }
-            } header: {
-                Text("Debrid")
-            } footer: {
-                Text("Turns torrent sources into streams you can play and download.")
-            }
 
-            Section {
-                ServiceLink(title: "Trakt", connected: model.trakt.isSignedIn) { TraktSection() }
-                ServiceLink(title: "Simkl", connected: model.simkl.isSignedIn) { SimklSection() }
-                ServiceLink(title: "MDBList", connected: model.mdblist.isConfigured) { MDBListSection() }
-            } header: {
-                Text("Trackers")
-            } footer: {
-                Text("Keep your history and watchlists in sync, and add their lists to Home.")
             }
-
-            Section {
-                ServiceLink(title: "TMDB", connected: model.hasTMDB) { MetadataSection() }
-                ServiceLink(title: "OMDb", connected: model.omdb.isConfigured) { OMDbSection() }
-            } header: {
-                Text("Metadata")
-            } footer: {
-                Text("Artwork, details and scores on title pages.")
-            }
-
-            Section {
-                NavigationLink {
-                    SyncSettingsView()
-                } label: {
-                    LabeledContent("Sync", value: sync.isConnected ? sync.account.preset.displayName : "Off")
+            if scope != .debrid {
+                Section {
+                    ServiceLink(title: "Trakt", connected: model.trakt.isSignedIn) { TraktSection() }
+                    ServiceLink(title: "Simkl", connected: model.simkl.isSignedIn) { SimklSection() }
+                    ServiceLink(title: "MDBList", connected: model.mdblist.isConfigured) { MDBListSection() }
+                } header: {
+                    Text("Trackers")
+                } footer: {
+                    Text("Keep your history and watchlists in sync, and add their lists to Home.")
                 }
-            } footer: {
-                Text("Keeps addons, accounts and what you watch the same on all your Apple devices.")
+
+            }
+            if scope == .all {
+                Section {
+                    ServiceLink(title: "TMDB", connected: model.hasTMDB) { MetadataSection() }
+                    ServiceLink(title: "OMDb", connected: model.omdb.isConfigured) { OMDbSection() }
+                } header: {
+                    Text("Metadata")
+                } footer: {
+                    Text("Artwork, details and scores on title pages.")
+                }
+
+                Section {
+                    NavigationLink {
+                        SyncSettingsView()
+                    } label: {
+                        LabeledContent("Sync", value: sync.isConnected ? sync.account.preset.displayName : "Off")
+                    }
+                } footer: {
+                    Text("Keeps addons, accounts and what you watch the same on all your Apple devices.")
+                }
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("Connections")
+        .nextupSettingsForm()
+        .navigationTitle(scope.title)
+    }
+}
+
+enum SettingsConnectionScope {
+    case all, debrid, tracking
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .all: "Connections"
+        case .debrid: "Playback accounts"
+        case .tracking: "Trackers"
+        }
+    }
+}
+
+extension View {
+    /// Keep a comfortable reading width on Mac; retain native grouped rows on iPhone.
+    func nextupSettingsForm() -> some View {
+        formStyle(.grouped)
+            #if os(macOS)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
+            #endif
     }
 }
 
@@ -77,10 +102,39 @@ private struct ServiceLink<Page: View>: View {
 
     var body: some View {
         NavigationLink {
-            Form { page() }.formStyle(.grouped).navigationTitle(title)
+            Form { page() }.nextupSettingsForm().navigationTitle(title)
         } label: {
             LabeledContent(title, value: connected ? "Connected" : "Not set")
         }
+    }
+}
+
+/// Keep secure entry native, and align its label and value like the other Mac settings rows.
+private struct SettingsCredentialField: View {
+    let title: LocalizedStringKey
+    let prompt: LocalizedStringKey
+    @Binding var text: String
+
+    init(_ title: LocalizedStringKey, prompt: LocalizedStringKey, text: Binding<String>) {
+        self.title = title
+        self.prompt = prompt
+        _text = text
+    }
+
+    var body: some View {
+        #if os(macOS)
+        LabeledContent(title) {
+            SecureField(title, text: $text, prompt: Text(prompt))
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .textContentType(.password)
+                .multilineTextAlignment(.trailing)
+                .frame(minWidth: 125)
+        }
+        .frame(minHeight: 30)
+        #else
+        SecureField(title, text: $text)
+        #endif
     }
 }
 
@@ -95,7 +149,7 @@ struct DebridAccountRow: View {
 
     var body: some View {
         Section {
-            SecureField("API Key", text: $key)
+            SettingsCredentialField("API Key", prompt: "Paste API key", text: $key)
                 .textContentType(.password)
                 .autocorrectionDisabled()
                 .onSubmit { Task { await verify() } }
@@ -162,7 +216,7 @@ struct MetadataSection: View {
 
     var body: some View {
         Section {
-            SecureField("TMDB read access token", text: $token)
+            SettingsCredentialField("TMDB read access token", prompt: "Paste read token", text: $token)
                 .textContentType(.password)
                 .autocorrectionDisabled()
             HStack {
@@ -241,7 +295,7 @@ private struct APIKeySection: View {
 
     var body: some View {
         Section {
-            SecureField("API Key", text: $key)
+            SettingsCredentialField("API Key", prompt: "Paste API key", text: $key)
                 .autocorrectionDisabled()
                 .onSubmit(save)
             Button("Save") { save() }.disabled(key.trimmingCharacters(in: .whitespaces) == model.secret(secretKey))

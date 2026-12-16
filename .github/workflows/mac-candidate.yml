@@ -1,35 +1,26 @@
-name: Nextup Mac candidate
+name: Nextup for Mac
 on:
   push:
-    branches: ["mac/nextup-parity-candidate"]
+    branches: ["mac/normal"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: mac-parity-candidate
+  group: mac-normal
   cancel-in-progress: false
 
 jobs:
   mac:
-    name: ${{ matrix.name }} (Apple silicon)
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Nextup
-            scheme: Nextup-macOS
-            bundle: com.alehaaaa.nextup.native
-          - name: Nextup Trial
-            scheme: Nextup-macOS-Trial
-            bundle: com.alehaaaa.nextup.native.trial
+    if: github.ref == 'refs/heads/mac/normal'
+    name: Nextup (Apple silicon and Intel)
     runs-on: macos-26
     timeout-minutes: 90
     env:
-      APP_NAME: ${{ matrix.name }}
-      SCHEME: ${{ matrix.scheme }}
-      BUNDLE_ID: ${{ matrix.bundle }}
+      APP_NAME: Nextup
+      SCHEME: Nextup-macOS
+      BUNDLE_ID: com.alehaaaa.nextup.native
     defaults:
       run:
         working-directory: apple
@@ -54,28 +45,40 @@ jobs:
           xcodebuild -project Nextup.xcodeproj -scheme "$SCHEME" -configuration Release \
             -destination 'generic/platform=macOS' -derivedDataPath "build/$SCHEME" \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=- \
-            ARCHS=arm64 TMDB_READ_ACCESS_TOKEN= NEXTUP_TRIAL_INVITE_ORIGIN= build | tee "build-$SCHEME.log"
+            'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO TMDB_READ_ACCESS_TOKEN= build | tee "build-$SCHEME.log"
           app="build/$SCHEME/Build/Products/Release/$APP_NAME.app"
           plist="$app/Contents/Info.plist"
           test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "$BUNDLE_ID"
           test -z "$(plutil -extract NXTMDBToken raw "$plist" 2>/dev/null || true)"
-          test ! -f "$app/Contents/Resources/NextupPrivateTrialSeed.json"
-          test ! -f "$app/Contents/Resources/NextupTrialCredentials.sealed"
+          ! plutil -extract NXTrialInviteOrigin raw "$plist" >/dev/null 2>&1
           executable="$(plutil -extract CFBundleExecutable raw "$plist")"
-          test "$(lipo -archs "$app/Contents/MacOS/$executable")" = arm64
+          archs="$(lipo -archs "$app/Contents/MacOS/$executable")"
+          [[ " $archs " == *' arm64 '* && " $archs " == *' x86_64 '* ]]
           codesign --verify --deep --strict "$app"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "out/$SCHEME-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "out/Nextup-Mac-universal.zip"
+          # Build the same drag-to-Applications layout as the pilot, from the regular app only.
+          python3 -m venv "$RUNNER_TEMP/nextup-dmg"
+          "$RUNNER_TEMP/nextup-dmg/bin/pip" install 'dmgbuild==1.6.7'
+          "$RUNNER_TEMP/nextup-dmg/bin/dmgbuild" -s Design/NextupDMGSettings.py -D "app=$PWD/$app" Nextup out/Nextup.dmg
+          hdiutil verify out/Nextup.dmg
+          image="$(mktemp -d "$RUNNER_TEMP/nextup-image.XXXXXX")"
+          hdiutil attach -nobrowse -readonly -mountpoint "$image" out/Nextup.dmg
+          trap 'hdiutil detach "$image" >/dev/null 2>&1 || true' EXIT
+          test "$(readlink "$image/Applications")" = /Applications
+          codesign --verify --deep --strict "$image/Nextup.app"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.scheme }}-arm64
-          path: apple/out/*.zip
+          name: Nextup-Mac-universal
+          path: |
+            apple/out/Nextup-Mac-universal.zip
+            apple/out/Nextup.dmg
           if-no-files-found: error
           retention-days: 7
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.scheme }}-build-logs
+          name: Nextup-Mac-build-logs
           path: apple/build-*.log
           if-no-files-found: ignore

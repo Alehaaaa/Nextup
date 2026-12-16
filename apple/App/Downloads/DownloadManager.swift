@@ -85,6 +85,17 @@ final class DownloadManager {
         watchFolder()
     }
 
+    #if os(macOS)
+    func stopForLocalReset() {
+        folderChangeTask?.cancel()
+        folderWatcher?.cancel()
+        onFolderChange = nil
+        onStart = nil
+        delegate.manager = nil
+        session.invalidateAndCancel()
+    }
+    #endif
+
     // MARK: Folder sync
 
     /// Video files in the Downloads folder that no download knows: copied in with the Files app
