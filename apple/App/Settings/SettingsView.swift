@@ -1,8 +1,7 @@
 import SwiftUI
 import NextupKit
 
-/// A short page of rows, each opening its own small page: every outside service sits behind
-/// Connections, then how the app behaves, then content and storage. The same view on iPhone, iPad and Mac.
+/// Native Settings: app behavior first, then connections, content and storage.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(SyncController.self) private var sync
@@ -12,39 +11,29 @@ struct SettingsView: View {
         Form {
             Section {
                 NavigationLink {
-                    ConnectionsSettingsView()
+                    HomeSettingsView()
                 } label: {
-                    LabeledContent("Connections", value: connectionsSummary)
+                    Label("Home", systemImage: "house")
                 }
-            } footer: {
-                Text("Debrid, trackers, metadata and sync.")
-            }
-
-            Section {
                 NavigationLink {
                     PlaybackSettingsView()
                 } label: {
-                    Text("Playback")
+                    Label("Playback", systemImage: "play.rectangle")
                 }
                 NavigationLink {
                     SourceSettingsView()
                 } label: {
-                    LabeledContent("Sources & Filters", value: sourcesSummary)
+                    settingsLabel("Sources & Filters", symbol: "line.3.horizontal.decrease", value: sourcesSummary)
                 }
                 NavigationLink {
                     DownloadSettingsView()
                 } label: {
-                    LabeledContent("Downloads", value: model.preferences.seriesDownload.title)
-                }
-                NavigationLink {
-                    HomeSettingsView()
-                } label: {
-                    Text("Home")
+                    settingsLabel("Downloads", symbol: "arrow.down.circle", value: model.preferences.seriesDownload.title)
                 }
                 NavigationLink {
                     RatingsSettingsView()
                 } label: {
-                    LabeledContent("Ratings", value: ratingsSummary)
+                    settingsLabel("Ratings", symbol: "star", value: ratingsSummary)
                 }
             } header: {
                 Text("App")
@@ -52,15 +41,25 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink {
+                    ConnectionsSettingsView()
+                } label: {
+                    settingsLabel("Connections", symbol: "link", value: connectionsSummary)
+                }
+            } footer: {
+                Text("Debrid, trackers, metadata and sync.")
+            }
+
+            Section {
+                NavigationLink {
                     Form { AddonsSection() }.formStyle(.grouped).navigationTitle("Addons")
                 } label: {
-                    LabeledContent("Addons", value: "\(model.addons.filter(\.enabled).count) on")
+                    settingsLabel("Addons", symbol: "puzzlepiece.extension", value: "\(model.addons.filter(\.enabled).count) on")
                 }
                 NavigationLink {
                     ProvidersSettingsView()
                 } label: {
                     let _ = model.providersRevision
-                    LabeledContent("Providers", value: "\(model.providers.enabledEngines.count) on")
+                    settingsLabel("Providers", symbol: "magnifyingglass", value: "\(model.providers.enabledEngines.count) on")
                 }
             } header: {
                 Text("Content")
@@ -71,6 +70,14 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+    }
+
+    private func settingsLabel(_ title: LocalizedStringKey, symbol: String, value: String) -> some View {
+        LabeledContent {
+            Text(value)
+        } label: {
+            Label(title, systemImage: symbol)
+        }
     }
 
     private var connectionsSummary: String {

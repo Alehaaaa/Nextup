@@ -172,6 +172,7 @@ def main() -> None:
     p.add_argument("--sha", required=True)
     p.add_argument("--commit-message", default="")
     p.add_argument("--keep", type=int, default=10)
+    p.add_argument("--notes-file", type=Path, help="User-facing What’s New notes")
     p.add_argument(
         "--flavor",
         choices=["flutter", "native"],
@@ -203,7 +204,13 @@ def main() -> None:
         v for v in previous_versions if str(v.get("buildVersion")) != build
     ]
 
-    notes = changelog(previous_versions, args.sha, args.commit_message)
+    if args.notes_file:
+        notes = args.notes_file.read_text(encoding="utf-8").strip().removeprefix("## What’s New").strip()
+        if not notes:
+            p.error("--notes-file must contain release notes")
+        notes = "What’s New:\n" + notes
+    else:
+        notes = changelog(previous_versions, args.sha, args.commit_message)
     previous_sha = published_sha(previous_versions[0]) if previous_versions else None
     link = (
         f"{repo_url}/compare/{previous_sha[:7]}...{short_sha}"
@@ -268,7 +275,7 @@ def main() -> None:
                 "• WebDAV sync with snapshots, and backups that restore cleanly\n\n"
                 "Nextup doesn't host or provide any content; you connect the services you "
                 "already use.\n\n"
-                "These are untested builds of every commit, made by GitHub Actions. SideStore or "
+                "These builds are made by GitHub Actions. SideStore or "
                 "AltStore re-signs them with your own certificate on install. Nextup is an "
                 "independent fork of Debrify and isn't affiliated with the official project.",
                 "iconURL": f"{raw}/assets/icon/app_icon_flat.png",
@@ -288,15 +295,15 @@ def main() -> None:
     if args.flavor == "native":
         # A separate identifier lets both sources sit side by side in SideStore.
         source["identifier"] = f"io.github.{args.repo.split('/')[0].lower()}.nextup.native.commits"
-        source["name"] = "Nextup Swift"
+        source["name"] = "Nextup Native"
         # The native app's own full-bleed icon, not the Flutter app's padded one.
         native_icon = f"{raw}/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png"
         source["iconURL"] = native_icon
-        source["subtitle"] = "The native SwiftUI Nextup for iPhone and iPad, built from every commit."
+        source["subtitle"] = "The native Nextup app for iPhone and iPad."
         app = source["apps"][0]
-        app["name"] = "Nextup Swift"
+        app["name"] = "Nextup"
         app["iconURL"] = native_icon
-        app["subtitle"] = "Native beta of Nextup for iPhone and iPad."
+        app["subtitle"] = "Nextup for iPhone and iPad."
         app["localizedDescription"] = (
             "A native SwiftUI rebuild of Nextup, shared with the Mac app. It is in early "
             "development and does not yet have every feature of the main app.\n\n"
@@ -307,7 +314,7 @@ def main() -> None:
             "• Continue Watching on this device\n\n"
             "Nextup doesn't host or provide any content; you connect the services you "
             "already use.\n\n"
-            "These are untested builds of every commit, made by GitHub Actions. SideStore or "
+            "These builds are made by GitHub Actions. SideStore or "
             "AltStore re-signs them with your own certificate on install. Nextup is an "
             "independent fork of Debrify and isn't affiliated with the official project."
         )

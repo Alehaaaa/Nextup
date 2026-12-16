@@ -61,9 +61,14 @@ jobs:
         brew install xcodegen
         xcodegen generate
 
-    # Same scheme as the Flutter workflow: a UTC timestamp build number that
-    # always increases. The version also counts up with each run (0.1.<run>),
-    # because SideStore shows and compares the version, not only the build.
+    # Keep SideStore's public versions monotonic on every build. The first
+    # coordinated release pairs iOS run 137 with regular Mac 0.1.1008.
+    - name: Set public release version
+      run: |
+        set -euo pipefail
+        test "$GITHUB_RUN_NUMBER" -ge 137
+        echo "NEXTUP_VERSION=0.1.$((1008 + GITHUB_RUN_NUMBER - 137))" >> "$GITHUB_ENV"
+
     - name: Build iOS (unsigned)
       working-directory: apple
       env:
@@ -74,10 +79,11 @@ jobs:
           -destination 'generic/platform=iOS' -derivedDataPath build \
           CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" \
           CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" \
-          MARKETING_VERSION="0.1.${GITHUB_RUN_NUMBER}" \
+          MARKETING_VERSION="$NEXTUP_VERSION" \
           TMDB_READ_ACCESS_TOKEN="${TMDB_READ_ACCESS_TOKEN}" \
-          build | tee build-ios.log | grep -E "error:|BUILD" || true
+          build | tee build-ios.log
         test -d build/Build/Products/Release-iphoneos/Nextup.app
+        test "$(plutil -extract CFBundleShortVersionString raw build/Build/Products/Release-iphoneos/Nextup.app/Info.plist)" = "$NEXTUP_VERSION"
 
     # Unsigned Mach-Os have no room for a signature and SideStore/ldid abort.
     # Ad-hoc signing reserves it; SideStore re-signs with the user's cert.
@@ -129,9 +135,14 @@ jobs:
         BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
         SOURCE_URL="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$SOURCE_BRANCH/apps.json"
 
+        notes_args=()
+        if [[ "$NEXTUP_VERSION" == 0.1.1008 ]]; then
+          notes_args=(--notes-file "$PWD/apple/ReleaseNotes/0.1.1008.md")
+        fi
+
         if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
           gh release create "$RELEASE_TAG" --prerelease --target "$GITHUB_SHA" \
-            --title "Nextup native build #$GITHUB_RUN_NUMBER (${GITHUB_SHA::7})" \
+            --title "Nextup for iPhone and iPad $NEXTUP_VERSION" \
             --notes "Native SwiftUI build of commit $GITHUB_SHA on $GITHUB_REF_NAME. Publishing in progress."
         fi
         gh release upload "$RELEASE_TAG" "$IPA" --clobber
@@ -162,7 +173,7 @@ jobs:
             --branch "$GITHUB_REF_NAME" \
             --sha "$GITHUB_SHA" \
             --commit-message "$COMMIT_MESSAGE" \
-            --flavor native
+            --flavor native "${notes_args[@]}"
 
           git -C "$SRC" add apps.json
           git -C "$SRC" commit -q -m "Publish native build ${{ github.run_number }} from ${GITHUB_SHA::7}"
@@ -175,6 +186,12 @@ jobs:
 
         printf 'Native SwiftUI build of commit %s on %s.\n\n**iOS:** %s\n\n**SideStore source:** %s\n' \
           "$GITHUB_SHA" "$GITHUB_REF_NAME" "$IPA_NAME" "$SOURCE_URL" > "$RUNNER_TEMP/notes.md"
+        if [[ ${#notes_args[@]} -gt 0 ]]; then
+          cat "${notes_args[1]}" > "$RUNNER_TEMP/whats-new.md"
+          printf '\n' >> "$RUNNER_TEMP/whats-new.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$RUNNER_TEMP/whats-new.md"
+          mv "$RUNNER_TEMP/whats-new.md" "$RUNNER_TEMP/notes.md"
+        fi
         gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"
 
         echo "### SideStore source" >> "$GITHUB_STEP_SUMMARY"
