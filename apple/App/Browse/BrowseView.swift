@@ -64,11 +64,19 @@ struct BrowseView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if let ref = personRef {
-                    PersonHeader(ref: ref, detail: person)
+                    PersonHeader(ref: ref, detail: person, isLoading: person == nil && loadingFirstPage)
                     personCreditsHeader
                 }
                 if let collection, !collection.overview.isEmpty {
-                    Text(collection.overview).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: 820, alignment: .leading)
+                    ZStack(alignment: .topLeading) {
+                        LoadingText(sample: LoadingText.paragraph, font: .subheadline, lines: 3).hidden()
+                        Text(collection.overview).font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: 820, alignment: .leading)
+                } else if case .collection = source, loadingFirstPage, collection == nil {
+                    LoadingText(sample: LoadingText.paragraph, font: .subheadline, lines: 3)
+                        .frame(maxWidth: 820, alignment: .leading)
                 }
                 if shown.isEmpty {
                     if personRef != nil {
@@ -124,12 +132,14 @@ struct BrowseView: View {
         var accounts: Int
     }
 
+    private var loadingFirstPage: Bool { page == 0 && loadError == nil && (isLoading || hasMore) }
+
     private var emptyMessage: String {
         switch source {
         case .continueWatching: return "Titles you start watching show up here."
         case .watchlist, .allWatchlists: return "Add titles to your watchlist from their page or by holding a poster."
         case .favorites: return "Titles you mark as favorites show up here."
-        case .unwatchedByDirector: return String(localized: "No unwatched films by this director.")
+        case .unwatchedByDirector: return String(localized: "No unwatched films for this person.")
         case .traktWatchlist, .traktPaused, .traktCalendar, .traktLibrary:
             return model.trakt.isSignedIn ? "Nothing on Trakt yet." : "Sign in to Trakt in Settings."
         case .recentlyWatched: return "Movies and episodes you finish show up here, with your whole Trakt history."
@@ -165,12 +175,16 @@ struct BrowseView: View {
 
     @ViewBuilder
     private var personCreditsHeader: some View {
-        if person != nil {
+        if person != nil || loadingFirstPage {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Credits")
                     .font(.title3.weight(.bold))
                     .accessibilityAddTraits(.isHeader)
-                if kindFilter != .all || (items.contains(where: { $0.kind == .movie })
+                    .accessibilityHidden(person == nil)
+                if person == nil {
+                    LoadingText(sample: "All                 Movies                 Shows", font: .subheadline)
+                        .padding(.vertical, 6)
+                } else if kindFilter != .all || (items.contains(where: { $0.kind == .movie })
                     && items.contains(where: { $0.kind == .series })) {
                     Picker("Credit type", selection: $kindFilter) {
                         ForEach(KindFilter.allCases) { Text($0.title).tag($0) }
@@ -334,13 +348,13 @@ struct BrowseView: View {
 
     private func reload() async {
         generation += 1
-        items = []
+        // Keep an already-rendered profile and credits in place on pull to refresh.
+        if person == nil { items = [] }
         page = 0
         served = 0
         hasMore = true
         isLoading = false
         loadError = nil
-        if personRef != nil { roles = [:] }
         await loadMore()
     }
 
@@ -352,6 +366,7 @@ struct BrowseView: View {
             let next = page + 1
             let result = try await fetch(page: next, generation: gen)
             guard gen == generation else { return }
+            if next == 1 { items = [] }
             var seen = Set(items.map(\.id))
             let fresh = result.items.filter { seen.insert($0.id).inserted }
             items += fresh
@@ -386,7 +401,7 @@ struct BrowseView: View {
             roles = Dictionary(detail.credits.map { ($0.item.id, $0.role) }, uniquingKeysWith: { first, _ in first })
             return BrowsePage(items: detail.credits.map(\.item), hasMore: false)
         case .unwatchedByDirector(let director):
-            let movies = try await tmdb.directedMovies(personID: director.id)
+            let movies = try await tmdb.followedMovies(person: director)
             return BrowsePage(items: movies, hasMore: false)
         case .collection(let ref):
             let detail = try await tmdb.collection(id: ref.id)
@@ -449,12 +464,14 @@ private struct PersonHeader: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let ref: TMDBRef
     let detail: PersonDetail?
+    let isLoading: Bool
+    @ScaledMetric(relativeTo: .title) private var headerTopInset = 16.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             let layout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
             layout {
                 PersonPortrait(ref: detail?.ref ?? ref, fallbackURL: ref.imageURL)
 
@@ -462,38 +479,26 @@ private struct PersonHeader: View {
                     Text(detail?.ref.name ?? ref.name)
                         .font(.title.weight(.bold))
                         .accessibilityAddTraits(.isHeader)
-                    if let department = detail?.knownFor, !department.isEmpty {
-                        Text(department).font(.subheadline.weight(.semibold))
-                    }
-                    if let detail {
-                        if let birthday = detail.birthday {
-                            fact("Born " + birthday.formatted(date: .long, time: .omitted), symbol: "calendar")
-                        }
-                        if let place = detail.placeOfBirth, !place.isEmpty {
-                            fact(place, symbol: "mappin")
-                        }
-                        if let deathday = detail.deathday {
-                            fact("Died " + deathday.formatted(date: .long, time: .omitted), symbol: "calendar")
-                        }
-                    }
-                    let following = model.isFollowingDirector(ref.id)
-                    if following || detail?.hasDirectedMovies == true || detail?.knownFor == "Directing" {
-                        Button {
-                            model.toggleDirectorFollow(detail?.ref ?? ref)
-                        } label: {
-                            Label(following ? "Following" : "Follow Director", systemImage: following ? "checkmark" : "plus")
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel(following ? "Unfollow director" : "Follow director")
-                    }
+                    profileFacts
+                    followButton
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, dynamicTypeSize.isAccessibilitySize ? 0 : headerTopInset)
             }
 
             if let biography = detail?.biography.trimmingCharacters(in: .whitespacesAndNewlines),
                !biography.isEmpty {
                 PersonBiography(text: biography)
                     .id(ref.id)
+            } else if isLoading {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("About").font(.title3.weight(.bold))
+                    LoadingText(sample: LoadingText.paragraph, font: .subheadline, lines: 4)
+                    LoadingText(sample: "Read More", font: .subheadline.weight(.semibold))
+                        .frame(minHeight: 44, alignment: .leading)
+                }
+                .frame(maxWidth: 820, alignment: .leading)
+                .accessibilityHidden(true)
             }
 
             if let credits = detail?.knownForCredits, !credits.isEmpty {
@@ -506,7 +511,58 @@ private struct PersonHeader: View {
                 }
                 // Restore the shared rail’s edge-to-edge scrolling within the inset browse page.
                 .padding(.horizontal, -Theme.gutter)
+            } else if isLoading {
+                LoadingCardRail(title: "Known For", width: Theme.railPosterWidth, spacing: 16)
+                    .padding(.horizontal, -Theme.gutter)
             }
+        }
+    }
+
+    @ViewBuilder private var profileFacts: some View {
+        if let department = detail?.knownFor, !department.isEmpty {
+            Text(department).font(.subheadline.weight(.semibold))
+        } else if isLoading {
+            LoadingText(sample: "Department", font: .subheadline.weight(.semibold))
+        }
+        if let detail {
+            if let birthday = detail.birthday {
+                fact("Born " + birthday.formatted(date: .long, time: .omitted), symbol: "calendar")
+            }
+            if let place = detail.placeOfBirth, !place.isEmpty {
+                fact(place, symbol: "mappin")
+            }
+            if let deathday = detail.deathday {
+                HStack(spacing: 6) {
+                    TombstoneMark().stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+                        .frame(width: 12, height: 13)
+                        .accessibilityHidden(true)
+                    Text("Died \(deathday.formatted(date: .long, time: .omitted))")
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+        } else if isLoading {
+            fact("Born January 12, 1980", symbol: "calendar")
+                .redacted(reason: .placeholder).accessibilityHidden(true)
+            fact("Place of birth", symbol: "mappin")
+                .redacted(reason: .placeholder).accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private var followButton: some View {
+        let following = model.isFollowingDirector(ref.id)
+        let director = detail?.hasDirectedMovies == true || detail?.knownFor == "Directing"
+        let actor = detail?.hasActed == true || detail?.knownFor == "Acting"
+        if following || director || actor {
+            Button {
+                var person = detail?.ref ?? ref
+                person.role = actor && (!director || detail?.knownFor == "Acting") ? "actor" : nil
+                model.toggleDirectorFollow(person)
+            } label: {
+                Label(following ? "Following" : "Follow", systemImage: following ? "checkmark" : "plus")
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel(following ? Text("Unfollow \(ref.name)") : Text("Follow \(ref.name)"))
         }
     }
 
@@ -514,6 +570,27 @@ private struct PersonHeader: View {
         Label(text, systemImage: symbol)
             .font(.footnote)
             .foregroundStyle(.secondary)
+    }
+}
+
+private struct TombstoneMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
+        }
+        var path = Path()
+        path.move(to: point(0.18, 0.9))
+        path.addLine(to: point(0.18, 0.34))
+        path.addQuadCurve(to: point(0.5, 0.1), control: point(0.18, 0.1))
+        path.addQuadCurve(to: point(0.82, 0.34), control: point(0.82, 0.1))
+        path.addLine(to: point(0.82, 0.9))
+        path.move(to: point(0.03, 0.9))
+        path.addLine(to: point(0.97, 0.9))
+        path.move(to: point(0.5, 0.29))
+        path.addLine(to: point(0.5, 0.65))
+        path.move(to: point(0.36, 0.43))
+        path.addLine(to: point(0.64, 0.43))
+        return path
     }
 }
 
@@ -530,7 +607,7 @@ private struct PersonBiography: View {
                 .font(.title3.weight(.bold))
                 .accessibilityAddTraits(.isHeader)
             biography
-                .lineLimit(expanded ? nil : 4)
+                .stableCollapsedLines(4, expanded: expanded)
                 .fixedSize(horizontal: false, vertical: true)
                 .background(alignment: .topLeading) {
                     biography.fixedSize(horizontal: false, vertical: true)

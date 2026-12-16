@@ -132,7 +132,7 @@ extension AppModel {
                                     defaultOn: false, group: "Trakt"))
         }
         if hasTMDB, !followedDirectors.isEmpty {
-            rows.append(HomeRowSpec(id: "directors:unwatched", title: String(localized: "From Directors You Follow"),
+            rows.append(HomeRowSpec(id: "directors:unwatched", title: String(localized: "From People You Follow"),
                                     kind: .followedDirectors, defaultOn: true, group: "For You"))
         }
         rows += traktRows

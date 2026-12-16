@@ -22,9 +22,9 @@ struct HomeSettingsView: View {
                 Text("Choose which rows Home shows and drag them into order. Edit Home at the bottom of Home does the same.")
             }
             Section {
-                NavigationLink("Followed Directors") { FollowedDirectorsSettingsView() }
+                NavigationLink("Followed People") { FollowedDirectorsSettingsView() }
             } footer: {
-                Text("Follow directors on their profile pages to see their unwatched films on Home.")
+                Text("Follow actors and directors on their profiles to discover unwatched films on Home.")
             }
             Section {
                 NavigationLink { QuickAccessSettingsView() } label: {
@@ -54,8 +54,8 @@ private struct FollowedDirectorsSettingsView: View {
     var body: some View {
         List {
             if model.followedDirectors.isEmpty {
-                ContentUnavailableView("No Followed Directors", systemImage: "film",
-                                       description: Text("Open a director’s profile to follow them."))
+                ContentUnavailableView("No Followed People", systemImage: "film",
+                                       description: Text("Open an actor or director’s profile to follow them."))
             }
             ForEach(model.followedDirectors) { director in
                 LabeledContent {
@@ -66,6 +66,6 @@ private struct FollowedDirectorsSettingsView: View {
                 }
             }
         }
-        .navigationTitle("Followed Directors")
+        .navigationTitle("Followed People")
     }
 }

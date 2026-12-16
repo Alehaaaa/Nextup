@@ -72,11 +72,13 @@ extension AppModel {
         return continueWatching().compactMap { entry in
             guard !hidden.contains(where: { $0.isSameTitle(as: entry.item) }) else { return nil }
             guard isDone(entry) else {
-                var caption = Format.remaining(position: entry.position, duration: entry.duration)
-                if let season = entry.season, let episode = entry.episode {
-                    caption = Episode.formatLine(season: season, episode: episode, title: entry.episodeTitle)
-                }
-                return ContinueCard(item: entry.item, progress: entry.fraction, caption: caption, date: entry.updatedAt,
+                let remaining = Format.remaining(minutes: PlaybackTimeRemaining.minutes(position: entry.position, duration: entry.duration))
+                let episodeCode: String? = if let season = entry.season, let episode = entry.episode {
+                    Episode.formatCode(season: season, episode: episode)
+                } else { nil }
+                let caption = [episodeCode, remaining].compactMap { $0 }.joined(separator: " · ")
+                let shownCaption = caption.isEmpty ? String(localized: "In progress") : caption
+                return ContinueCard(item: entry.item, progress: entry.fraction, caption: shownCaption, date: entry.updatedAt,
                                     episodeArtwork: EpisodeArtworkRequest(season: entry.season, number: entry.episode, started: entry.position > 0), episodeTitle: entry.episodeTitle)
             }
             guard let last = lastFinished(entry) else { return nil }

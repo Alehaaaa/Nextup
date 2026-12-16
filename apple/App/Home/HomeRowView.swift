@@ -328,7 +328,7 @@ struct HomeRowView: View {
     private var loadKey: String {
         let base = "\(refresh)-\(model.accountsRevision)"
         guard case .followedDirectors = row.kind else { return base }
-        return base + ":" + model.followedDirectors.map { String($0.id) }.joined(separator: ",")
+        return base + ":" + model.followedDirectors.map { "\($0.id):\($0.role ?? "")" }.joined(separator: ",")
     }
 
     /// A failed fetch keeps what the row already shows; it never empties it.
@@ -370,7 +370,7 @@ struct HomeRowView: View {
             for director in candidates {
                 guard !Task.isCancelled else { return start }
                 do {
-                    let films = try await model.tmdb.directedMovies(personID: director.id)
+                    let films = try await model.tmdb.followedMovies(person: director)
                     guard !DirectorDiscovery.unwatched(films, history: model.watchedHistory).isEmpty else { continue }
                     state.items = films
                     state.featuredDirectorID = director.id

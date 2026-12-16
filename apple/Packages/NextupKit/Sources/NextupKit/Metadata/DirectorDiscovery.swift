@@ -37,11 +37,13 @@ public enum DirectorDiscovery {
         }
 
         let crew: [Credit]
+        let cast: [Credit]?
 
-        func movies(releasedBy today: Date) -> [MediaItem] {
+        func movies(releasedBy today: Date, asActor: Bool = false) -> [MediaItem] {
             let cutoff = TMDBClient.dateFormatter.string(from: today)
-            let directed = crew.filter {
-                guard $0.job == "Director", $0.adult != true, let date = $0.title.release_date,
+            let eligible = asActor ? (cast ?? []) : crew.filter { $0.job == "Director" }
+            let ranked = eligible.filter {
+                guard $0.adult != true, let date = $0.title.release_date,
                       date.count == 10, TMDBClient.dateFormatter.date(from: date) != nil else { return false }
                 return date <= cutoff
             }.sorted { lhs, rhs in
@@ -52,7 +54,7 @@ public enum DirectorDiscovery {
                 return lhs.title.id < rhs.title.id
             }
             var seen = Set<Int>()
-            return directed.compactMap {
+            return ranked.compactMap {
                 guard let movie = $0.title.item(defaultKind: .movie), movie.kind == .movie, !movie.title.isEmpty,
                       seen.insert($0.title.id).inserted else { return nil }
                 return movie
@@ -62,9 +64,9 @@ public enum DirectorDiscovery {
 }
 
 extension TMDBClient {
-    /// Movie crew credits are enough for Home; no biography or additional search request.
-    public func directedMovies(personID: Int) async throws -> [MediaItem] {
-        let response: DirectorDiscovery.Credits = try await get("/person/\(personID)/movie_credits", [:], cacheFor: 86_400)
-        return response.movies(releasedBy: Date())
+    /// One request for the followed person's movie cast or director credits.
+    public func followedMovies(person: TMDBRef) async throws -> [MediaItem] {
+        let response: DirectorDiscovery.Credits = try await get("/person/\(person.id)/movie_credits", [:], cacheFor: 86_400)
+        return response.movies(releasedBy: Date(), asActor: person.role == "actor")
     }
 }

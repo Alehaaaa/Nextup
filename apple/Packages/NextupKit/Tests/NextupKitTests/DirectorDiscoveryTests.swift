@@ -41,6 +41,7 @@ final class DirectorDiscoveryTests: XCTestCase {
         let credits = try JSONDecoder().decode(DirectorDiscovery.Credits.self, from: Data(raw.utf8))
         let today = try XCTUnwrap(TMDBClient.dateFormatter.date(from: "2026-12-16"))
         XCTAssertEqual(credits.movies(releasedBy: today).map(\.tmdbID), [8, 1])
+        XCTAssertEqual(credits.movies(releasedBy: today, asActor: true).map(\.tmdbID), [2])
     }
 
     func testLocalAndRemoteWatchedHistoryDoesNotHideARemake() {

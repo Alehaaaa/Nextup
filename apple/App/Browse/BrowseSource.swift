@@ -91,7 +91,9 @@ enum BrowseSource: Hashable, Codable {
         case .genre(let genre, _): return genre.name
         case .company(let company, _): return company.name
         case .person(let person): return person.name
-        case .unwatchedByDirector(let director): return String(localized: "Unwatched by \(director.name)")
+        case .unwatchedByDirector(let director):
+            if director.role == "actor" { return String(localized: "Unwatched with \(director.name)") }
+            return String(localized: "Unwatched by \(director.name)")
         case .collection(let collection): return collection.name
         case .addonCatalog(let addonID, let type, let catalogID):
             guard let found = model.catalog(addonID: addonID, type: type, catalogID: catalogID) else { return "Catalog" }

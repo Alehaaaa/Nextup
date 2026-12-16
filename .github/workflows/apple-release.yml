@@ -53,7 +53,7 @@ jobs:
         xcodebuild -version
 
     - name: Test release regression suites
-      run: swift test --package-path apple/Packages/NextupKit --filter 'TraktAuthTests|SourcePreferencesSyncTests|DirectorDiscoveryTests|OfflineQueuePolicyTests|ResumeSyncTests'
+      run: swift test --package-path apple/Packages/NextupKit --filter 'TraktAuthTests|SourcePreferencesSyncTests|DirectorDiscoveryTests|PlaybackTimeRemainingTests|OfflineQueuePolicyTests|ResumeSyncTests'
 
     - name: Generate Xcode project
       working-directory: apple

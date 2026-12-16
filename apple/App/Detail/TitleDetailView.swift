@@ -33,6 +33,11 @@ struct TitleDetailView: View {
     @Environment(\.play) var play
     @Environment(\.isCompactWidth) var isCompact
     @Environment(\.verticalSizeClass) var detailVerticalSize
+    @State var headerLookupFinished = false
+    var expectsHeaderMetadata: Bool {
+        !headerLookupFinished && detail == nil && model.tmdb.isConfigured
+            && (item.tmdbID != nil || item.imdbID != nil)
+    }
     @State var error: String?
     @State var overviewExpanded = false
     @State var collection: CollectionDetail?
@@ -358,7 +363,19 @@ struct TitleDetailView: View {
                 }
                 if let id = item.tmdbID {
                     let loaded = try await tmdb.detail(kind: item.kind, tmdbID: id)
+                    guard !Task.isCancelled else { return }
                     detail = loaded
+                    let keepIMDb = item.imdbID
+                    let keepSimklAnime = item.simklAnimeID
+                    let priorOverview = item.overview
+                    item = loaded.item
+                    if item.overview.isEmpty { item.overview = priorOverview }
+                    item.simklAnimeID = keepSimklAnime
+                    if item.imdbID == nil || keepSimklAnime != nil { item.imdbID = keepIMDb }
+                    if let arrivedWith,
+                       item.backdropURL.map({ TMDBArtworkRendition.canUpgrade(arrivedWith, to: $0) }) != true {
+                        item.backdropURL = arrivedWith
+                    }
                     // Look the trailer up now, so Watch Trailer starts at once.
                     if let key = loaded.trailerYouTubeKey { YouTubePlayback.prefetch(key) }
                     if let ref = loaded.collection {
@@ -366,15 +383,6 @@ struct TitleDetailView: View {
                     }
                     providers = try? await tmdb.watchProviders(kind: item.kind, tmdbID: id,
                                                                region: Locale.current.region?.identifier ?? "US")
-                    let keepIMDb = item.imdbID
-                    let keepSimklAnime = item.simklAnimeID
-                    item = loaded.item
-                    item.simklAnimeID = keepSimklAnime
-                    if item.imdbID == nil || keepSimklAnime != nil { item.imdbID = keepIMDb }
-                    if let arrivedWith,
-                       item.backdropURL.map({ TMDBArtworkRendition.canUpgrade(arrivedWith, to: $0) }) != true {
-                        item.backdropURL = arrivedWith
-                    }
                 }
             }
             if item.kind == .series, detail?.seasons.isEmpty ?? true, let imdb = item.imdbID {
@@ -385,6 +393,7 @@ struct TitleDetailView: View {
             self.error = error.localizedDescription
         }
         guard !Task.isCancelled else { return }
+        headerLookupFinished = true
         if item.kind == .series, focusedEpisode == nil, !didChooseSeason {
             if let resume = nextUp?.season, seasonNumbers.contains(resume) { selectEpisodeSeason(resume) }
             else if let first = seasonNumbers.first { selectEpisodeSeason(first) }

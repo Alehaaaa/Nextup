@@ -118,9 +118,11 @@ enum Format {
         return h > 0 ? "\(h)h \(m)m" : "\(m)m"
     }
 
-    static func remaining(position: Double, duration: Double) -> String {
-        let left = max(0, Int(duration - position) / 60)
-        return left >= 60 ? "\(left / 60)h \(left % 60)m left" : "\(left)m left"
+    static func remaining(minutes: Int?) -> String? {
+        guard let minutes else { return nil }
+        let style = Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes], width: .narrow)
+        let time = Duration.seconds(Double(minutes) * 60).formatted(style)
+        return String(localized: "\(time) left")
     }
 }
 
