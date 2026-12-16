@@ -5,6 +5,7 @@ struct HomeSettingsView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        @Bindable var model = model
         Form {
             HomeAppearanceSection()
             Section {
@@ -19,6 +20,13 @@ struct HomeSettingsView: View {
                 }
             } footer: {
                 Text("Shortcuts next to Settings at the top right of Home, such as Clips. Pin as many as you like.")
+            }
+            Section {
+                Toggle("Hide Spoilers", isOn: $model.preferences.hideSpoilers)
+            } header: {
+                Text("Title Details")
+            } footer: {
+                Text("Blurs the stills, titles and descriptions of episodes you haven't watched yet, on title pages and in Downloads.")
             }
         }
         .formStyle(.grouped)

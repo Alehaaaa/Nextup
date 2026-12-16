@@ -60,18 +60,26 @@ final class SyncController {
         isSyncing = true
         defer { isSyncing = false }
         do {
-            let merged = try await NativeSync.sync(local: model.syncState(), client: client, folder: account.folder)
-            if merged != model.syncState() { model.apply(merged) }
+            try await syncSnapshot(client)
             // After the native merge, so what the other devices saved is in place first; then push
             // anything the Flutter app's sync added.
             if await fillFromFlutter(client: client) {
-                let again = try await NativeSync.sync(local: model.syncState(), client: client, folder: account.folder)
-                if again != model.syncState() { model.apply(again) }
+                try await syncSnapshot(client)
             }
             lastSync = Date()
             lastError = nil
         } catch {
             lastError = error.localizedDescription
+        }
+    }
+
+    private func syncSnapshot(_ client: WebDAVClient) async throws {
+        let local = model.syncState()
+        let merged = try await NativeSync.sync(local: local, client: client, folder: account.folder)
+        let current = model.syncState()
+        if merged != current {
+            // A sign-in, sign-out or refresh while WebDAV was in flight is newer than its snapshot.
+            model.apply(merged, preservingTrakt: current.secrets[SecretKey.traktSession] != local.secrets[SecretKey.traktSession])
         }
     }
 

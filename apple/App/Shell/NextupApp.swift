@@ -79,7 +79,12 @@ struct NextupApp: App {
                 .environment(sync)
                 .task { await prepareDefaultProviders() }
                 #if os(macOS)
-                .task { await model.installCinemetaIfNeeded() }
+                // Restore a synced profile before seeding its default catalog.
+                .task(id: sync.isConnected ? sync.lastSync?.timeIntervalSinceReferenceDate ?? -1 : 0) {
+                    if !sync.isConnected || sync.lastSync != nil {
+                        await model.installCinemetaIfNeeded()
+                    }
+                }
                 #endif
                 // Sync when the app opens, comes back, or goes away.
                 .task {
@@ -101,7 +106,9 @@ struct NextupApp: App {
                         Task { await model.syncDownloadsFolder() }
                         Task { await prepareDefaultProviders() }
                         #if os(macOS)
-                        Task { await model.installCinemetaIfNeeded() }
+                        if !sync.isConnected || sync.lastSync != nil {
+                            Task { await model.installCinemetaIfNeeded() }
+                        }
                         #endif
                     }
                     #if os(iOS)

@@ -133,8 +133,12 @@ extension TraktClient {
     /// Signed in: the user's token (Trakt personalises nothing on public charts, but it lifts
     /// rate limits). Signed out: the app key only, which the public endpoints accept.
     func requestHeaders(auth: Bool) async throws -> [String: String] {
-        if isSignedIn { return try await headers() }
-        if auth { throw HTTPError.notConfigured("Trakt") }
+        if auth { return try await headers() }
+        if isSignedIn {
+            do { return try await headers() }
+            catch TraktAuthorizationError.reconnectRequired { /* Public endpoints still work anonymously. */ }
+            catch HTTPError.notConfigured { /* Sign-out raced this request. */ }
+        }
         return ["trakt-api-version": "2", "trakt-api-key": Self.clientID]
     }
 

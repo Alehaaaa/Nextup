@@ -36,6 +36,9 @@ final class AppModel {
     /// Watched and unwatched marks on their way to Trakt, one after the other.
     @ObservationIgnored var historyWrites: Task<Void, Never>?
     @ObservationIgnored var historyRefresh: Task<Void, Never>?
+    @ObservationIgnored var historyRefreshRevision: Int?
+    enum TraktHistoryStatus: Equatable { case notChecked, syncing, synced, failed, reconnect }
+    var traktHistoryStatus: TraktHistoryStatus = .notChecked
     /// Trakt's Up Next and hidden shows, worked out once per history change.
     /// What follows each finished episode in Continue Watching, by the finished one's key.
     var nextEpisodes: [String: NextEpisode] = [:]
@@ -124,6 +127,12 @@ final class AppModel {
         seedBuildTimeTMDBToken()
         downloads.onStart = { [weak self] record in self?.keepForOffline(record) }
         downloads.onFolderChange = { [weak self] in Task { await self?.syncDownloadsFolder() } }
+        trakt.setReauthorizationHandler { [weak self] in
+            Task { @MainActor in
+                guard let self, self.trakt.requiresReauthorization else { return }
+                self.accountsRevision += 1
+            }
+        }
     }
 
     enum Keys {
@@ -157,7 +166,7 @@ final class AppModel {
         return state
     }
 
-    func apply(_ state: SyncState) {
+    func apply(_ state: SyncState, preservingTrakt: Bool = false) {
         applyingSync = true
         defer { applyingSync = false }
         if addons != state.addons { addons = state.addons }
@@ -169,10 +178,17 @@ final class AppModel {
             preferences.homeLayout = layout
         }
         for key in SecretKey.synced where secrets.string(for: key) != state.secrets[key] {
-            // Trakt rotates refresh tokens: never replace a session with an older one.
-            if key == SecretKey.traktSession, let local = trakt.session,
-               let remote = state.secrets[key].flatMap({ try? JSONDecoder().decode(TraktSession.self, from: Data($0.utf8)) }),
-               local.expiresAt > remote.expiresAt { continue }
+            if key == SecretKey.traktSession {
+                if !preservingTrakt {
+                    let before = trakt.session
+                    trakt.applySyncedSession(state.secrets[key])
+                    if trakt.session != before {
+                        historyCheckedAt = nil
+                        traktHistoryStatus = .notChecked
+                    }
+                }
+                continue
+            }
             secrets.set(state.secrets[key], for: key)
         }
         defaults.defaults.set(state.settingsChangedAt.timeIntervalSinceReferenceDate, forKey: Keys.settingsChangedAt)
@@ -211,6 +227,12 @@ final class AppModel {
         settingsChanged()
     }
 
+    func traktConnectionChanged() {
+        historyCheckedAt = nil
+        traktHistoryStatus = .notChecked
+        accountsChanged()
+    }
+
     func secret(_ key: String) -> String { secrets.string(for: key) ?? "" }
 
     // MARK: Debrid
@@ -247,6 +269,7 @@ final class AppModel {
               addon.manifest.id == "com.linvo.cinemeta",
               addon.manifestURL.host == "v3-cinemeta.strem.io",
               !Task.isCancelled,
+              !defaults.defaults.bool(forKey: Self.cinemetaPrepared),
               !UserDefaults.standard.bool(forKey: MacLocalReset.marker) else { return }
         addon.manifest.resources.removeAll { $0.name != "catalog" && $0.name != "meta" }
         guard !addon.manifest.catalogs.isEmpty else { return }

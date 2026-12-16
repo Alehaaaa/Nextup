@@ -58,12 +58,20 @@ struct SearchView: View {
         }
         #endif
         .task { await loadDiscover() }
-        .task(id: "\(scope.rawValue):\(query)") {
+        .task(id: searchTaskID) {
             // Debounce typing; torrent providers are slower and rate-limited, so wait a little longer.
             try? await Task.sleep(nanoseconds: scope == .torrents ? 700_000_000 : 350_000_000)
             guard !Task.isCancelled else { return }
             if scope == .torrents { await searchTorrents(query) } else { await search(query) }
         }
+    }
+
+    private var searchTaskID: String {
+        guard scope == .titles else { return "torrents:\(query)" }
+        let source = model.hasTMDB
+            ? "tmdb"
+            : model.addons.filter(\.enabled).map(\.manifest.id).joined(separator: ",")
+        return "titles:\(query):\(source)"
     }
 
     private var waitingForDiscovery: Bool {
@@ -288,18 +296,20 @@ struct SearchView: View {
 
     private func search(_ text: String) async {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { results = []; people = []; message = nil; return }
+        guard !text.isEmpty else { results = []; people = []; message = nil; isSearching = false; return }
         isSearching = true
-        defer { isSearching = false }
+        defer { if !Task.isCancelled { isSearching = false } }
         message = nil
 
         let tmdb = model.tmdb
         if tmdb.isConfigured {
             do {
                 let found = try await tmdb.searchAll(text)
+                guard !Task.isCancelled else { return }
                 results = found.titles
                 people = found.people
             } catch {
+                guard !Task.isCancelled else { return }
                 results = []
                 people = []
                 message = error.localizedDescription
@@ -312,11 +322,13 @@ struct SearchView: View {
         var found: [MediaItem] = []
         for addon in model.addons where addon.enabled {
             for catalog in addon.manifest.catalogs where catalog.supportsSearch {
+                guard !Task.isCancelled else { return }
                 if let metas = try? await client.catalog(from: addon, catalog: catalog, search: text) {
                     found.append(contentsOf: metas.map(\.mediaItem))
                 }
             }
         }
+        guard !Task.isCancelled else { return }
         var seen = Set<String>()
         people = []
         results = found.filter { seen.insert($0.id).inserted }

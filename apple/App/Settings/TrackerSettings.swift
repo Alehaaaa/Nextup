@@ -5,115 +5,150 @@ import NextupKit
 
 struct TraktSection: View {
     @Environment(AppModel.self) private var model
-    @State private var showingSignIn = false
-    @State private var signedIn = false
-    @State private var refreshing = false
-
-    var body: some View {
-        Section {
-            if signedIn {
-                LabeledContent("Status", value: "Connected")
-                LabeledContent("Watched History") {
-                    let history = model.watchedHistory.trakt
-                    Text("\(history.movies.count) movies · \(history.shows.count) shows")
-                }
-                Button(refreshing ? "Syncing History…" : "Sync History Now") {
-                    refreshing = true
-                    Task {
-                        await model.refreshWatchedHistory(force: true)
-                        refreshing = false
-                    }
-                }
-                .disabled(refreshing)
-                Button("Sign Out", role: .destructive) {
-                    model.trakt.signOut()
-                    model.accountsChanged()
-                    signedIn = false
-                    Task { await model.refreshWatchedHistory() }
-                }
-            } else {
-                Button("Connect Trakt") { showingSignIn = true }
-            }
-            Toggle("Hide Watched in Discovery", isOn: Binding(get: { model.preferences.hideWatchedInDiscovery },
-                                                               set: { model.preferences.hideWatchedInDiscovery = $0 }))
-        } footer: {
-            Text("Scrobbles what you watch, marks everything in your Trakt history as watched, and brings Continue Watching, recommendations, charts and your lists to Home and Discover. Hide Watched leaves watched titles out of charts and recommendations.")
-        }
-        .onAppear { signedIn = model.trakt.isSignedIn }
-        // Sync can bring an account in while this page is open.
-        .onChange(of: model.accountsRevision) { signedIn = model.trakt.isSignedIn }
-        .sheet(isPresented: $showingSignIn, onDismiss: {
-            signedIn = model.trakt.isSignedIn
-            if signedIn { Task { await model.refreshWatchedHistory(force: true) } }
-        }) {
-            TraktSignInView()
-                .environment(model)
-        }
-    }
-}
-
-/// Device-code sign-in: works the same on iPhone, iPad and Mac, no web view needed.
-struct TraktSignInView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @State private var attempt: UUID?
     @State private var code: TraktDeviceCode?
     @State private var message: String?
 
+    private var needsReconnect: Bool {
+        model.trakt.requiresReauthorization || (model.trakt.isSignedIn && model.traktHistoryStatus == .reconnect)
+    }
+
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 20) {
+        let _ = model.accountsRevision
+        Section {
+            if attempt != nil {
                 if let code {
-                    Text("Go to the address below and enter this code").foregroundStyle(.secondary)
+                    Text("Open Trakt and enter this code. Keep this screen open until Trakt approves it.")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Text(code.user_code)
-                        .font(.system(size: 44, weight: .bold, design: .monospaced))
+                        .font(.system(.title, design: .monospaced).weight(.semibold))
                         .textSelection(.enabled)
                     HStack {
                         Button("Copy Code") { Clipboard.copy(code.user_code) }.buttonStyle(.bordered)
-                        if let url = URL(string: code.verification_url) {
-                            Button("Open \(url.host ?? "trakt.tv")") { openURL(url) }.buttonStyle(.borderedProminent)
+                        if let url = URL(string: code.verification_url), url.scheme == "https",
+                           let host = url.host, host == "trakt.tv" || host.hasSuffix(".trakt.tv") {
+                            Button("Open Trakt") { openURL(url) }.buttonStyle(.borderedProminent)
                         }
                     }
                     ProgressView("Waiting for approval…")
                 } else {
-                    ProgressView()
+                    ProgressView("Connecting…")
                 }
-                if let message { Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                Button("Cancel") { clearAttempt() }
+            } else if needsReconnect {
+                LabeledContent("Status", value: "Reconnect required")
+                Button("Reconnect Trakt") { begin() }
+                Button("Sign Out", role: .destructive) { signOut() }
+            } else if model.trakt.isSignedIn {
+                switch model.traktHistoryStatus {
+                case .notChecked, .syncing:
+                    LabeledContent("Status", value: "Connecting…")
+                    ProgressView("Syncing watched history…")
+                case .synced:
+                    LabeledContent("Status", value: "Connected")
+                    LabeledContent("Watched History") {
+                        let history = model.watchedHistory.trakt
+                        Text("\(history.movies.count) movies · \(history.shows.count) shows")
+                    }
+                case .failed:
+                    LabeledContent("Status", value: "Sync failed")
+                    Text("Nextup couldn’t download your Trakt history. Try syncing again.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                case .reconnect: EmptyView()
+                }
+                Button("Sync History Now") { Task { await model.refreshWatchedHistory(force: true) } }
+                    .disabled(model.traktHistoryStatus == .syncing)
+                Button("Sign Out", role: .destructive) { signOut() }
+            } else {
+                Button("Connect Trakt") { begin() }
             }
-            .padding(32)
-            .navigationTitle("Connect Trakt")
-            .inlineTitle()
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            if let message {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
+            Toggle("Hide Watched in Discovery", isOn: Binding(get: { model.preferences.hideWatchedInDiscovery },
+                                                               set: { model.preferences.hideWatchedInDiscovery = $0 }))
+        } footer: {
+            Text("Connect Trakt to sync watched history, Continue Watching, and lists.")
         }
-        .task { await run() }
-        #if os(macOS)
-        .frame(minWidth: 440, minHeight: 360)
-        #endif
+        .task(id: model.accountsRevision) {
+            guard model.trakt.isSignedIn, !needsReconnect else { return }
+            clearAttempt()
+            await model.refreshWatchedHistory()
+        }
+        .task(id: attempt) {
+            if let attempt { await connect(attempt) }
+        }
     }
 
-    private func run() async {
+    private func begin() {
+        message = nil
+        code = nil
+        attempt = UUID()
+    }
+
+    private func clearAttempt() {
+        attempt = nil
+        code = nil
+    }
+
+    private func signOut() {
+        clearAttempt()
+        message = nil
+        model.trakt.signOut()
+        model.traktConnectionChanged()
+        Task { await model.refreshWatchedHistory() }
+    }
+
+    private func connect(_ id: UUID) async {
+        func fail(_ text: String) {
+            guard attempt == id, !Task.isCancelled else { return }
+            clearAttempt()
+            message = text
+        }
         do {
-            let code = try await model.trakt.requestDeviceCode()
-            self.code = code
-            var interval = UInt64(max(code.interval, 5))
-            let deadline = Date().addingTimeInterval(TimeInterval(code.expires_in))
-            while Date() < deadline, !Task.isCancelled {
-                try await Task.sleep(nanoseconds: interval * 1_000_000_000)
-                switch try await model.trakt.poll(deviceCode: code.device_code) {
+            // A saved session may have arrived via sync since the button was shown.
+            if model.trakt.isSignedIn, !needsReconnect {
+                clearAttempt()
+                return
+            }
+            let challenge = try await model.trakt.requestDeviceCode()
+            guard attempt == id, !Task.isCancelled else { return }
+            code = challenge
+            var interval = max(challenge.interval, 5)
+            let deadline = Date().addingTimeInterval(TimeInterval(challenge.expires_in))
+            while !Task.isCancelled, attempt == id {
+                guard Date().addingTimeInterval(TimeInterval(interval)) < deadline else {
+                    fail(String(localized: "The code expired. Try connecting again."))
+                    return
+                }
+                try await Task.sleep(for: .seconds(interval))
+                guard attempt == id else { return }
+                switch try await model.trakt.poll(deviceCode: challenge.device_code) {
                 case .authorized:
-                    model.accountsChanged()
-                    dismiss()
+                    guard !Task.isCancelled, attempt == id else { return }
+                    clearAttempt()
+                    model.traktConnectionChanged()
+                    Task {
+                        async let history: Void = model.refreshWatchedHistory(force: true)
+                        await model.refreshTraktLists()
+                        await history
+                    }
                     return
                 case .pending: continue
-                case .slowDown: interval += 1
-                case .expired: message = "The code expired. Close and try again."; return
-                case .denied: message = "Access was denied on Trakt."; return
+                case .slowDown: interval += 5
+                case .expired: fail(String(localized: "The code expired. Try connecting again.")); return
+                case .denied: fail(String(localized: "Access was denied on Trakt.")); return
                 }
             }
         } catch is CancellationError {
             return
         } catch {
-            message = error.localizedDescription
+            if let error = error as? TraktAuthorizationError {
+                fail(error.localizedDescription)
+            } else {
+                fail(String(localized: "Couldn’t connect to Trakt. Try again."))
+            }
         }
     }
 }

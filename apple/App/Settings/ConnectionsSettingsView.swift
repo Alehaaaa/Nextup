@@ -11,8 +11,6 @@ struct ConnectionsSettingsView: View {
         @Bindable var model = model
         let _ = model.accountsRevision
         Form {
-            if scope == .all {
-            }
             if scope != .tracking {
                 Section {
                     ForEach(DebridService.allCases) { service in
@@ -35,7 +33,8 @@ struct ConnectionsSettingsView: View {
             }
             if scope != .debrid {
                 Section {
-                    ServiceLink(title: "Trakt", connected: model.trakt.isSignedIn) { TraktSection() }
+                    ServiceLink(title: "Trakt", connected: model.trakt.isSignedIn,
+                                statusOverride: traktStatus) { TraktSection() }
                     ServiceLink(title: "Simkl", connected: model.simkl.isSignedIn) { SimklSection() }
                     ServiceLink(title: "MDBList", connected: model.mdblist.isConfigured) { MDBListSection() }
                 } header: {
@@ -69,6 +68,17 @@ struct ConnectionsSettingsView: View {
         .nextupSettingsForm()
         .navigationTitle(scope.title)
     }
+
+    private var traktStatus: LocalizedStringKey? {
+        if model.trakt.requiresReauthorization { return "Reconnect required" }
+        guard model.trakt.isSignedIn else { return nil }
+        switch model.traktHistoryStatus {
+        case .notChecked, .syncing: return "Connecting…"
+        case .failed: return "Sync failed"
+        case .reconnect: return "Reconnect required"
+        case .synced: return "Connected"
+        }
+    }
 }
 
 enum SettingsConnectionScope {
@@ -98,13 +108,14 @@ extension View {
 private struct ServiceLink<Page: View>: View {
     let title: String
     let connected: Bool
+    var statusOverride: LocalizedStringKey? = nil
     @ViewBuilder let page: () -> Page
 
     var body: some View {
         NavigationLink {
             Form { page() }.nextupSettingsForm().navigationTitle(title)
         } label: {
-            LabeledContent(title, value: connected ? "Connected" : "Not set")
+            LabeledContent(title) { Text(statusOverride ?? (connected ? "Connected" : "Not set")) }
         }
     }
 }
