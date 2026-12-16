@@ -5,6 +5,7 @@ on:
     paths:
       - "apple/**"
       - "scripts/mac/**"
+      - "updates/macos/whats-new.md"
       - ".github/workflows/mac-updates.yml"
 
 concurrency:
@@ -49,6 +50,25 @@ jobs:
             echo "RELEASE_TAG=$tag"
             echo "FEED=https://raw.githubusercontent.com/$GITHUB_REPOSITORY/refs/heads/$GITHUB_REF_NAME/updates/macos/appcast.xml"
           } >> "$GITHUB_ENV"
+      - name: Prepare the regular Mac release notes
+        if: env.EDITION == 'normal'
+        run: |
+          set -euo pipefail
+          notes=updates/macos/whats-new.md
+          prev=$(python3 -c 'import re, xml.etree.ElementTree as ET; url = ET.parse("updates/macos/appcast.xml").find("./channel/item/enclosure").attrib["url"]; print(re.search(r"/(nextup-mac-normal-[0-9]+)/Nextup\.zip$", url).group(1))')
+          git fetch --no-tags --depth=1 origin "refs/tags/$prev"
+          previous="$RUNNER_TEMP/nextup-previous-notes.md"
+          if ! git show "FETCH_HEAD:$notes" > "$previous" 2>/dev/null; then
+            : > "$previous"
+          fi
+          prepared="$RUNNER_TEMP/nextup-release-notes.md"
+          if [[ -s "$notes" ]] && ! cmp -s "$notes" "$previous"; then
+            cp "$notes" "$prepared"
+          else
+            printf '%s\n' '## What’s New' '' '- Maintenance update for Nextup on macOS.' > "$prepared"
+          fi
+          printf '\n%s\n' 'Requires macOS 26 or newer.' >> "$prepared"
+          echo "NEXTUP_RELEASE_NOTES=$prepared" >> "$GITHUB_ENV"
       - name: Build and verify the universal app
         working-directory: apple
         env:
@@ -116,10 +136,15 @@ jobs:
             echo "This source revision was superseded; no release or feed was published."
             exit 0
           fi
+          notes_args=(--notes "Universal macOS build from $GITHUB_REF_NAME. Requires macOS 26 or newer.")
+          if [[ "$EDITION" == normal ]]; then
+            test -s "$NEXTUP_RELEASE_NOTES"
+            notes_args=(--notes-file "$NEXTUP_RELEASE_NOTES")
+          fi
           gh release create "$RELEASE_TAG" "$UPDATE_OUT/Nextup.zip" "$UPDATE_OUT/Nextup.dmg" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Nextup for Mac ($EDITION) 0.1.$BUILD_NUMBER" \
-            --notes "Universal macOS build from $GITHUB_REF_NAME. Requires macOS 26 or newer."
+            "${notes_args[@]}"
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '[.assets[].name] | index("Nextup.zip") != null and index("Nextup.dmg") != null' | grep -Fx true
           path="repos/$GITHUB_REPOSITORY/contents/updates/macos/appcast.xml"
