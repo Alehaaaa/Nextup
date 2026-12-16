@@ -5,23 +5,25 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Nextup</title>
         <sparkle:bundleIdentifier>com.alehaaaa.nextup.native</sparkle:bundleIdentifier>
         <item>
-            <title>0.2.1</title>
-            <pubDate>Wed, 16 Dec 2026 15:49:46 +0000</pubDate>
-            <sparkle:version>1012</sparkle:version>
-            <sparkle:shortVersionString>0.2.1</sparkle:shortVersionString>
+            <title>0.2.4</title>
+            <pubDate>Wed, 16 Dec 2026 22:05:14 +0000</pubDate>
+            <sparkle:version>1017</sparkle:version>
+            <sparkle:shortVersionString>0.2.4</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <description sparkle:format="markdown"><![CDATA[## What’s New
 
-- Follow actors as well as directors. One Home row rotates through the people you follow and highlights their unwatched films.
-- People pages reserve space for biographies and birth details while they load. Death dates use a tombstone icon. Collection and title descriptions also get matching loading placeholders.
-- Continue Watching shows time left whenever the runtime is known, including paused Trakt movies and episodes. Upcoming episodes still say “Next.”
+- Home Spotlight, Search, and title details load independently instead of waiting for optional data.
+- Discover fetches posters as you scroll, including past the old 40-title limit.
+- In-progress movies show their progress on poster and landscape cards. Watchlisted titles have a small bookmark.
+- The People page adapts to window width, and clicking outside closes the portrait preview.
+- Season selection follows the real next episode. Manual history updates are saved locally and batched for Trakt and Simkl.
 
 Requires macOS 26 or newer.
 ]]></description>
-            <enclosure url="https://github.com/Alehaaaa/Nextup/releases/download/nextup-mac-normal-1012/Nextup.zip" length="46407733" type="application/octet-stream" sparkle:edSignature="KynB0aRLpEcsLiekqoeCUv71FL981ALu19VemNCdJNPf+xQnFnZDCC/bWJG1GAU98TV7RuAur5iV+FaQJ2z2BQ=="></enclosure>
+            <enclosure url="https://github.com/Alehaaaa/Nextup/releases/download/nextup-mac-normal-1017/Nextup.zip" length="46913288" type="application/octet-stream" sparkle:edSignature="0PuFFY6htltag/tO+xbWk2i2us/CShtx+x2X5u6iXYTd6XrOxTEfcLHRfSqEqSpFJq4u/XOg4N43VGxbDaiGBw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 6mTXYUBytWhkAz2vMdskBo2UkLYrjGEvNw4/HUMNVlrqS97yONGMOSkMwgvl3aZjQJGltptIWjHKqwDjP3KbDA==
-length: 1727
+edSignature: DivJKtMMHvPP5U+Tfc9lyaLZLWpMmU5rS1ZeXRQR1qiXSEuFMI8LixrT1PQPcXlr9YBCYEgPgVCsBCv6whEiBA==
+length: 1773
 -->
