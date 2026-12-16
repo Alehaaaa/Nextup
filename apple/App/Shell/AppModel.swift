@@ -9,6 +9,9 @@ final class AppModel {
     let secrets: SecretStoring
     let defaults: DefaultsStore
     let progress: WatchProgressStore
+    var resumeUndo: ResumeVisibility?
+    var resumeVisibilityRevision = 0
+    var profileSyncRequest = 0
     let addonClient = AddonClient()
     let trakt: TraktClient
     let simkl: SimklClient
@@ -63,6 +66,9 @@ final class AppModel {
             }
         }
     }
+    var directorFollows: [DirectorFollow] {
+        didSet { defaults.save(directorFollows, key: Keys.followedDirectors) }
+    }
     /// Saved on this device; shown as Home rows and in Discover.
     var favorites: [MediaItem] { didSet { defaults.save(favorites, key: Keys.favorites); settingsChanged() } }
     var watchlist: [MediaItem] { didSet { defaults.save(watchlist, key: Keys.watchlist); settingsChanged() } }
@@ -95,8 +101,12 @@ final class AppModel {
 
     /// What each Home row last loaded, so rows keep their titles while they reload.
     @ObservationIgnored var homeRowCache: [String: HomeRowState] = [:]
+    @ObservationIgnored lazy var publicHomeRowSnapshots =
+        defaults.load([String: PublicHomeRowSnapshot].self, key: PublicHomeRowSnapshot.storageKey) ?? [:]
     /// Shows whose auto-downloads are being topped up right now.
     @ObservationIgnored var autoDownloadsRunning: Set<String> = []
+    @ObservationIgnored var autoDownloadsPending: Set<String> = []
+    @ObservationIgnored var autoDownloadBatchRunning = false
     /// A Downloads folder scan is running; another request runs it once more afterwards.
     @ObservationIgnored var folderSyncRunning = false
     @ObservationIgnored var folderSyncAgain = false
@@ -118,6 +128,7 @@ final class AppModel {
         self.watchedHistory = history
         self.watchedSeriesByID = history.watchedSeriesIndex()
         self.addons = defaults.load([InstalledAddon].self, key: Keys.addons) ?? []
+        self.directorFollows = DirectorFollow.merged(defaults.load([DirectorFollow].self, key: Keys.followedDirectors) ?? [])
         self.favorites = defaults.load([MediaItem].self, key: Keys.favorites) ?? []
         self.watchlist = defaults.load([MediaItem].self, key: Keys.watchlist) ?? []
         self.preferences = defaults.load(Preferences.self, key: Keys.preferences) ?? Preferences()
@@ -137,6 +148,7 @@ final class AppModel {
     enum Keys {
         static let addons = "nextup.addons.v1"
         static let preferredDebrid = "nextup.preferredDebrid"
+        static let followedDirectors = "nextup.followedDirectors.v1"
         static let favorites = "nextup.favorites.v1"
         static let watchlist = "nextup.watchlist.v1"
         static let settingsChangedAt = "nextup.settingsChangedAt"
@@ -176,7 +188,9 @@ final class AppModel {
         for key in SecretKey.synced { if let value = secrets.string(for: key), !value.isEmpty { values[key] = value } }
         var state = SyncState(settingsChangedAt: Date(timeIntervalSinceReferenceDate: defaults.defaults.double(forKey: Keys.settingsChangedAt)),
                               addons: addons, favorites: favorites, watchlist: watchlist,
-                              secrets: values, progress: progress.all())
+                              secrets: values, progress: progress.syncSnapshot())
+        let visibility = progress.visibility()
+        state.resumeVisibility = visibility.isEmpty ? nil : visibility
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         state.homeLayout = try? encoder.encode(preferences.homeLayout)
@@ -210,6 +224,10 @@ final class AppModel {
         }
         defaults.defaults.set(state.settingsChangedAt.timeIntervalSinceReferenceDate, forKey: Keys.settingsChangedAt)
         progress.replaceAll(state.progress)
+        if let visibility = state.resumeVisibility, !visibility.isEmpty {
+            progress.setVisibility(visibility)
+            resumeVisibilityRevision += 1
+        }
         progressRevision += 1
         accountsRevision += 1
     }

@@ -91,6 +91,11 @@ extension AppModel {
         return (history.season, history.episode) > (local.season, local.episode) ? (history.season, history.episode, false) : local
     }
 
+    func localPlaybackURL(for target: SourceTarget) -> URL? {
+        target.item.playbackKeys(season: target.season, episode: target.episode)
+            .lazy.compactMap { self.downloads.localURL(for: $0) }.first
+    }
+
     /// Plays a movie or episode the way Settings says: the downloaded file if there is one; the same
     /// source as last time when it is half-watched; then the best source, or `pick` to choose one.
     /// `pick` also runs when no source opens by itself (`failed`).
@@ -102,7 +107,7 @@ extension AppModel {
             PlaybackRequest(url: url, item: item, season: target.season, episode: target.episode,
                             episodeTitle: target.episodeTitle, sourceLabel: label)
         }
-        if let local = downloads.localURL(for: item.playbackKey(season: target.season, episode: target.episode)) {
+        if let local = localPlaybackURL(for: target) {
             play?.callAsFunction(request(local, "Downloaded"))
             return
         }

@@ -29,11 +29,20 @@ public struct WatchProgress: Codable, Hashable, Sendable, Identifiable {
     /// Matches the Flutter app: past 90% counts as finished.
     public var isFinished: Bool { fraction >= 0.9 }
 
+    private static func isPreferred(_ a: WatchProgress, _ b: WatchProgress) -> Bool {
+        if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+        if a.season != b.season { return (a.season ?? -1) > (b.season ?? -1) }
+        if a.episode != b.episode { return (a.episode ?? -1) > (b.episode ?? -1) }
+        if a.isFinished != b.isFinished { return a.isFinished }
+        if a.position != b.position { return a.position > b.position }
+        return a.item.id < b.item.id
+    }
+
     /// Newest first, one entry per title. The newest keeps its place and position, and takes the
     /// ids and artwork it lacks from the older copies.
     public static func onePerTitle(_ entries: [WatchProgress]) -> [WatchProgress] {
         var result: [WatchProgress] = []
-        for entry in entries.sorted(by: { $0.updatedAt > $1.updatedAt }) {
+        for entry in entries.sorted(by: Self.isPreferred) {
             guard let first = result.firstIndex(where: { $0.item.isSameTitle(as: entry.item) }) else {
                 result.append(entry)
                 continue
@@ -61,22 +70,47 @@ extension Array where Element == WatchProgress {
 /// Local Continue Watching, capped like the Flutter app (50 entries).
 public final class WatchProgressStore: @unchecked Sendable {
     public static let cap = 50
+    public static let finishedMovieCap = 200
     private let store: DefaultsStore
     private let key = "nextup.continueWatching.v1"
+    private let visibilityKey = "nextup.continueWatching.visibility.v1"
     private let positionsKey = "nextup.playbackPositions.v1"
     private let lock = NSLock()
 
     public init(store: DefaultsStore = DefaultsStore()) { self.store = store }
 
     public func all() -> [WatchProgress] {
+        syncSnapshot().filter { !($0.isFinished && $0.item.kind == .movie) }
+    }
+
+    /// Includes finished movies as tombstones; callers presenting the rail use `all()`.
+    public func syncSnapshot() -> [WatchProgress] {
         lock.lock(); defer { lock.unlock() }
         return WatchProgress.onePerTitle(store.load([WatchProgress].self, key: key) ?? [])
+    }
+
+    public func visibility() -> [ResumeVisibility] {
+        lock.lock(); defer { lock.unlock() }
+        return store.load([ResumeVisibility].self, key: visibilityKey) ?? []
+    }
+
+    public func setVisibility(_ values: [ResumeVisibility]) {
+        lock.lock(); defer { lock.unlock() }
+        let existing = store.load([ResumeVisibility].self, key: visibilityKey) ?? []
+        store.save(ResumeVisibility.merged(existing + values), key: visibilityKey)
+    }
+
+    public static func capped(_ values: [WatchProgress]) -> [WatchProgress] {
+        let ordered = WatchProgress.onePerTitle(values)
+        let active = ordered.filter { !($0.isFinished && $0.item.kind == .movie) }.prefix(cap)
+        let finished = ordered.filter { $0.isFinished && $0.item.kind == .movie }.prefix(finishedMovieCap)
+        return (Array(active) + Array(finished)).sorted { $0.updatedAt > $1.updatedAt }
     }
 
     /// Saved resume position of a movie or episode, under whichever of its ids it was saved.
     public func position(for item: MediaItem, season: Int?, episode: Int?) -> Double? {
         // Continue Watching holds the latest position of the title, whichever id it was played by.
-        let entries = all()
+        let entries = syncSnapshot()
         if let entry = entries.firstIndex(of: item).map({ entries[$0] }), entry.season == season, entry.episode == episode {
             return entry.isFinished ? nil : entry.position
         }
@@ -91,11 +125,17 @@ public final class WatchProgressStore: @unchecked Sendable {
         return store.load([String: Double].self, key: positionsKey)?[playbackKey]
     }
 
+    private static func isOlder(_ a: WatchProgress, than b: WatchProgress) -> Bool { a.updatedAt < b.updatedAt }
+
     public func record(_ progress: WatchProgress) {
         lock.lock(); defer { lock.unlock() }
         var progress = progress
         var list = WatchProgress.onePerTitle(store.load([WatchProgress].self, key: key) ?? [])
-        if let old = list.firstIndex(of: progress.item) { progress.item = progress.item.filled(from: list.remove(at: old).item) }
+        if let old = list.firstIndex(of: progress.item) {
+            // A delayed player write must not undo a newer cross-device position.
+            guard !Self.isOlder(progress, than: list[old]) else { return }
+            progress.item = progress.item.filled(from: list.remove(at: old).item)
+        }
 
         var positions = store.load([String: Double].self, key: positionsKey) ?? [:]
         for key in progress.item.playbackKeys(season: progress.season, episode: progress.episode) {
@@ -103,23 +143,22 @@ public final class WatchProgressStore: @unchecked Sendable {
         }
         store.save(positions, key: positionsKey)
 
-        // A finished movie leaves the row; a finished episode keeps the show (Next Up) at that point.
-        if !(progress.isFinished && progress.item.kind == .movie) {
-            list.insert(progress, at: 0)
-        }
-        store.save(Array(list.sorted { $0.updatedAt > $1.updatedAt }.prefix(Self.cap)), key: key)
+        // Retain finished movies as merge tombstones; the row filters them out.
+        list.insert(progress, at: 0)
+        store.save(Self.capped(list), key: key)
     }
 
     /// Replaces Continue Watching with entries merged from another device.
     public func replaceAll(_ entries: [WatchProgress]) {
         lock.lock(); defer { lock.unlock() }
         var positions = store.load([String: Double].self, key: positionsKey) ?? [:]
-        let entries = WatchProgress.onePerTitle(entries)
-        for entry in entries where !entry.isFinished {
-            for key in entry.item.playbackKeys(season: entry.season, episode: entry.episode) { positions[key] = entry.position }
+        let local = store.load([WatchProgress].self, key: key) ?? []
+        let entries = Self.capped(local + entries)
+        for entry in entries {
+            for key in entry.item.playbackKeys(season: entry.season, episode: entry.episode) { positions[key] = entry.isFinished ? nil : entry.position }
         }
         store.save(positions, key: positionsKey)
-        store.save(Array(entries.prefix(Self.cap)), key: key)
+        store.save(entries, key: key)
     }
 
     public func remove(_ item: MediaItem) {

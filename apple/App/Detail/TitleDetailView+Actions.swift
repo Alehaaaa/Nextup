@@ -26,9 +26,9 @@ extension TitleDetailView {
                 .heroPlayStyle()
                 .controlSize(.large)
                 #if os(iOS)
-                .disabled(!arriving && item.imdbID == nil)
+                .disabled(!arriving && item.imdbID == nil && model.localPlaybackURL(for: primaryTarget) == nil)
                 #else
-                .disabled(item.imdbID == nil)
+                .disabled(item.imdbID == nil && model.localPlaybackURL(for: primaryTarget) == nil)
                 #endif
 
                 actionButton(model.isOnWatchlist(item) ? "Remove from Watchlist" : "Add to Watchlist",
@@ -81,7 +81,7 @@ extension TitleDetailView {
                 // A ring fills around the icon as the file arrives; tap pauses or resumes.
                 let record = movieDownload!
                 dialButton(fraction: record.fraction, running: state == .downloading || state == .queued) {
-                    if state == .downloading || state == .queued { model.downloads.pause(record.id) } else { model.downloads.resume(record.id) }
+                    if state == .downloading || state == .queued { model.downloads.pause(record.id) } else { model.resumeDownload(record.id) }
                 }
             }
         } else if !spotlightArriving && !activeEpisodeDownloads.isEmpty {
@@ -90,7 +90,7 @@ extension TitleDetailView {
             dialButton(fraction: active.count == 1 ? active[0].fraction : active.combinedFraction, running: running) {
                 for record in active {
                     if running { if record.state == .downloading || record.state == .queued { model.downloads.pause(record.id) } }
-                    else { model.downloads.resume(record.id) }
+                    else { model.resumeDownload(record.id) }
                 }
             }
         } else {
@@ -190,6 +190,10 @@ extension TitleDetailView {
 
     var primaryLabel: (title: String, code: String?) {
         if arriving { return ("Play", nil) }
+        if prefersFocusedPlayback, let episode = focusedEpisode {
+            let position = model.progress.position(for: item, season: episode.season, episode: episode.number)
+            return ((position ?? 0) > 0 ? "Resume" : "Play", Episode.formatCode(season: episode.season, episode: episode.number))
+        }
         if let next = nextUp {
             return (next.resume ? "Resume" : "Next", Episode.formatCode(season: next.season, episode: next.episode))
         }
@@ -203,6 +207,10 @@ extension TitleDetailView {
     /// What Play opens: the movie, or the episode to resume or start with.
     var primaryTarget: SourceTarget {
         guard item.kind == .series else { return SourceTarget(item: item) }
+        if prefersFocusedPlayback, let episode = focusedEpisode {
+            let title = episodes.first { $0.id == episode.id }?.title ?? episode.title
+            return SourceTarget(item: item, season: episode.season, episode: episode.number, episodeTitle: title)
+        }
         if let next = nextUp {
             let title = episodes.first { $0.season == next.season && $0.number == next.episode }?.title
             return SourceTarget(item: item, season: next.season, episode: next.episode, episodeTitle: title)

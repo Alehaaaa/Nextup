@@ -84,9 +84,12 @@ struct NextupApp: App {
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase != .inactive { Task { await sync.syncNow() } }
-                    if phase == .active { Task { await model.refreshWatchedHistory() } }
                     if phase == .active {
-                        Task { await model.syncDownloadsFolder() }
+                        Task {
+                            await model.syncDownloadsFolder()
+                            await model.refreshWatchedHistory()
+                            await model.topUpAllAutoDownloads()
+                        }
                         Task { await prepareDefaultProviders() }
                         if !sync.isConnected || sync.lastSync != nil {
                             Task { await model.installCinemetaIfNeeded() }

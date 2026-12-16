@@ -33,14 +33,14 @@ extension AppModel {
 
     /// One search per play attempt. Provider results can be consumed before the add-on deadline,
     /// and a prefetch's empty result still counts as a completed add-on lookup.
-    private func sourceUpdates(for target: SourceTarget) -> (AsyncStream<(StreamLookup, Int)>, Task<Void, Never>) {
+    private func sourceUpdates(for target: SourceTarget, fresh: Bool = false) -> (AsyncStream<(StreamLookup, Int)>, Task<Void, Never>) {
         let (updates, output) = AsyncStream<(StreamLookup, Int)>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let task = Task {
             defer { output.finish() }
             let started = Date()
             var item = target.item
             let key = Self.streamCacheKey(target)
-            let prefetch = addonStreamCache[key].flatMap { cached in
+            let prefetch = (fresh ? nil : addonStreamCache[key]).flatMap { cached in
                 Date().timeIntervalSince(cached.date) < 300 ? cached.task : nil
             }
             if item.imdbID == nil, let tmdbID = item.tmdbID, tmdb.isConfigured {
@@ -164,9 +164,9 @@ extension AppModel {
     /// Picks a source without asking: best quality first, trying a few until one opens.
     /// Used by automatic downloads, Up Next and Play Best Source. Downloads also respect the
     /// download quality cap.
-    func autoResolve(_ target: SourceTarget, attempts: Int = 4, remember: Bool = false) async throws -> ResolvedStream {
+    func autoResolve(_ target: SourceTarget, attempts: Int = 4, remember: Bool = false, freshSources: Bool = false) async throws -> ResolvedStream {
         let started = Date()
-        let (updates, search) = sourceUpdates(for: target)
+        let (updates, search) = sourceUpdates(for: target, fresh: freshSources)
         defer { search.cancel() }
         var tried = Set<String>()
         for await (lookup, _) in updates {

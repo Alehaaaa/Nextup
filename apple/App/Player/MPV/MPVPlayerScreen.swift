@@ -12,6 +12,8 @@ struct MPVPlayerScreen: View {
     let onClose: () -> Void
     @State private var scrubbing: Double?
     @State private var size: CGSize = .zero
+    @State private var detailsFrame: CGRect = .zero
+    @State private var detailTab: PlayerDetailTab = .info
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Until the picture first moves, the title's art and a spinner cover the screen.
     @State private var started = false
@@ -73,6 +75,7 @@ struct MPVPlayerScreen: View {
                 .padding(.bottom, session.controlsVisible ? 72 : 0)
                 .animation(.smooth, value: session.controlsVisible)
         }
+        .coordinateSpace(.named(PlayerOverlaySpace.player))
         .overlay(alignment: .top) {
             if let flash = session.flash { PlayerFlash(flash: flash).padding(.top, 72).transition(.opacity) }
         }
@@ -88,7 +91,13 @@ struct MPVPlayerScreen: View {
         .onChange(of: player.isLoaded && !player.isBuffering, initial: true) { _, playing in
             if playing { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.35)) { started = true } }
         }
-        .onChange(of: session.request.playbackKey) { started = false }
+        .onChange(of: session.request.playbackKey) {
+            started = false
+            detailTab = .info
+        }
+        .onChange(of: session.isPaused) { _, paused in
+            if !paused { detailTab = .info }
+        }
         .onChange(of: player.failure) { _, failure in
             // Don't come back to a source that can't be played.
             let request = session.request
@@ -119,14 +128,14 @@ struct MPVPlayerScreen: View {
 
     private var context: PlayerOverlayContext {
         PlayerOverlayContext(request: session.request, position: session.position, duration: session.duration,
-                             info: session.info, showsPausedPanel: pausedPanelShowing, isCompact: compact,
-                             isPaused: session.isPaused, controlsVisible: session.controlsVisible,
+                             detailsFrame: detailsFrame, detailTab: $detailTab, showsPausedPanel: pausedPanelShowing,
+                             isCompact: compact, isPaused: session.isPaused, controlsVisible: session.controlsVisible,
                              subtitleCue: player.subtitleCue,
                              play: { session.play() }, pause: { session.pause() }, seek: { session.seek(to: $0) },
                              playEpisode: { episode in Task { await session.play(episode: episode) } })
     }
 
-    /// One visibility rule for the paused tabs and the in-player details they replace.
+    /// Info uses the playing layout; only a different, available tab hides the normal details.
     private var pausedPanelShowing: Bool {
         !closing && (started || onTV) && player.failure == nil && session.controlsVisible && session.isPaused
             && !session.request.isClip && !PlayerOverlays.registered.isEmpty
@@ -220,12 +229,14 @@ struct MPVPlayerScreen: View {
             Spacer()
 
             VStack(alignment: .leading, spacing: 8) {
-                // Paused, the tabbed panel renders this same information in its Info tab.
-                if !pausedPanelShowing {
-                    PlayerInfoBlock(info: session.info, compact: compact, short: landscapePhone)
-                        .heroScaled(compact ? 1 : HeroScale.factor(for: size))
-                        .transition(.opacity)
-                }
+                let showsDetails = !pausedPanelShowing || detailTab == .info
+                PlayerInfoBlock(info: session.info, compact: compact, short: landscapePhone)
+                    .heroScaled(compact ? 1 : HeroScale.factor(for: size))
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(PlayerOverlaySpace.player)) }) {
+                        detailsFrame = $0
+                    }
+                    .opacity(showsDetails ? 1 : 0)
+                    .accessibilityHidden(!showsDetails)
                 MPVOptionsMenu(session: session, timeline: true)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 HStack(spacing: 12) {

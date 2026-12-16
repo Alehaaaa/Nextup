@@ -76,40 +76,39 @@ struct PlayerInfo: Equatable {
     }
 }
 
-/// Shared player details: a glance above the timeline, or full content in the paused Info tab.
+/// The player details above the timeline, shared unchanged by playing and paused Info.
 struct PlayerInfoBlock: View {
     let info: PlayerInfo
     let compact: Bool
     /// An iPhone on its side: no description and a narrower block, so it stays clear of play/pause.
     var short = false
-    var expanded = false
     @Environment(\.heroScale) private var scale
 
     var body: some View {
-        VStack(alignment: .leading, spacing: (expanded ? 8 : compact ? 4 : 6) * scale) {
+        VStack(alignment: .leading, spacing: (compact ? 4 : 6) * scale) {
             logo
             if let line = info.episodeLine {
-                Text(line).heroFont(compact ? .subheadline : .headline).lineLimit(expanded ? nil : 1)
+                Text(line).heroFont(compact ? .subheadline : .headline).lineLimit(1)
             }
             if !info.facts.isEmpty {
                 Text(info.facts.joined(separator: "  ·  "))
                     .heroFont(.caption)
                     .foregroundStyle(.white.opacity(0.8))
-                    .lineLimit(expanded ? nil : 1)
+                    .lineLimit(1)
             }
-            if !info.ratings.isEmpty, expanded || !short {
+            if !info.ratings.isEmpty, !short {
                 RatingsRow(ratings: info.ratings)
             }
-            if !info.overview.isEmpty, expanded || !short {
+            if !info.overview.isEmpty, !short {
                 Text(info.overview.readable)
-                    .heroFont(compact && !expanded ? .caption : .subheadline)
+                    .heroFont(compact ? .caption : .subheadline)
                     .foregroundStyle(.white.opacity(0.85))
-                    .lineLimit(expanded ? nil : compact ? 2 : 3)
+                    .lineLimit(compact ? 2 : 3)
             }
         }
-        .heroFrame(maxWidth: expanded ? 540 : short ? 280 : 440, alignment: .leading)
+        .heroFrame(maxWidth: short ? 280 : 440, alignment: .leading)
         .shadow(color: .black.opacity(0.6), radius: 6)
-        .allowsHitTesting(expanded)
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder

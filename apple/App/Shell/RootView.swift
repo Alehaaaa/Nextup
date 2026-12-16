@@ -95,6 +95,26 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: model.preparingPlayback)
+        .overlay(alignment: .bottom) {
+            if let change = model.resumeUndo {
+                HStack(spacing: 12) {
+                    Text("Hidden from Continue Watching")
+                    Button("Undo") { model.undoResumeHide(change) }
+                    Button("Dismiss", systemImage: "xmark") { model.resumeUndo = nil }
+                        .labelStyle(.iconOnly)
+                }
+                .padding(12)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.bottom, 14)
+                .task(id: change.updatedAt) {
+                    do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                    if model.resumeUndo == change { model.resumeUndo = nil }
+                }
+            }
+        }
+        .onChange(of: model.profileSyncRequest) {
+            Task { await sync.requestProfileSync() }
+        }
         .sheet(isPresented: Binding(get: { !hasSeenWelcome }, set: { if !$0 { hasSeenWelcome = true } })) {
             WelcomeView()
                 .environment(model)
@@ -191,7 +211,8 @@ struct SectionStack: View {
             }
             #endif
             .navigationDestination(for: EpisodeTitleRoute.self) { route in
-                TitleDetailView(item: route.item, focusedEpisode: route.episode)
+                TitleDetailView(item: route.item, focusedEpisode: route.episode,
+                                prefersFocusedPlayback: route.prefersFocusedPlayback)
             }
             .navigationDestination(for: AppPage.self) { AppPageView(page: $0) }
             .navigationDestination(for: BrowseSource.self) { source in

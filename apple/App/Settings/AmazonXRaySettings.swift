@@ -2,7 +2,7 @@ import SwiftUI
 import WebKit
 import NextupKit
 
-/// Settings → Playback → Amazon X-Ray. Signs the viewer into their own Amazon account so the player
+/// Settings → Connections → Amazon X-Ray. Signs the viewer into their own Amazon account so the player
 /// can show Prime Video's live X-Ray for shows and newer movies. Beta: it uses Amazon's own
 /// undocumented endpoints and may stop working when they change.
 struct AmazonXRaySettingsView: View {
@@ -11,7 +11,13 @@ struct AmazonXRaySettingsView: View {
     @State private var showSignIn = false
 
     var body: some View {
+        @Bindable var model = model
         Form {
+            Section {
+                Toggle("Show X-Ray in Player", isOn: $model.preferences.showXRay)
+            } footer: {
+                Text("Shows who is in a scene when X-Ray data is available.")
+            }
             Section {
                 if signedIn {
                     LabeledContent("Status", value: "Signed in")

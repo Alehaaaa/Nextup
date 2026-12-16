@@ -52,8 +52,8 @@ jobs:
         sudo xcode-select -s "$XCODE/Contents/Developer"
         xcodebuild -version
 
-    - name: Test Trakt and source preferences sync
-      run: swift test --package-path apple/Packages/NextupKit --filter 'TraktAuthTests|SourcePreferencesSyncTests'
+    - name: Test release regression suites
+      run: swift test --package-path apple/Packages/NextupKit --filter 'TraktAuthTests|SourcePreferencesSyncTests|DirectorDiscoveryTests|OfflineQueuePolicyTests|ResumeSyncTests'
 
     - name: Generate Xcode project
       working-directory: apple
@@ -61,13 +61,12 @@ jobs:
         brew install xcodegen
         xcodegen generate
 
-    # Keep SideStore's public versions monotonic on every build. The first
-    # coordinated release pairs iOS run 137 with regular Mac 0.1.1008.
+    # Run 140 starts the 0.2 release series. The build identifier stays timestamp-based.
     - name: Set public release version
       run: |
         set -euo pipefail
-        test "$GITHUB_RUN_NUMBER" -ge 137
-        echo "NEXTUP_VERSION=0.1.$((1008 + GITHUB_RUN_NUMBER - 137))" >> "$GITHUB_ENV"
+        test "$GITHUB_RUN_NUMBER" -ge 140
+        echo "NEXTUP_VERSION=0.2.$((GITHUB_RUN_NUMBER - 140))" >> "$GITHUB_ENV"
 
     - name: Build iOS (unsigned)
       working-directory: apple

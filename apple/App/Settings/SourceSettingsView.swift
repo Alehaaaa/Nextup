@@ -1,7 +1,7 @@
 import SwiftUI
 import NextupKit
 
-/// Sources & Filters: what Play and Download do, how sources are sorted, and the filters read off
+/// Sources & Filters: what Play does, how sources are sorted, and the filters read off
 /// each release name (quality range, codec, HDR, size). The same page opens from the Filters button
 /// in the sources sheet, so changes show up in the list straight away.
 struct SourceSettingsView: View {
@@ -13,9 +13,6 @@ struct SourceSettingsView: View {
             Section {
                 Picker("When You Press Play", selection: $model.preferences.playMode) {
                     ForEach(PlayMode.allCases) { Text($0.title).tag($0) }
-                }
-                Picker("When You Press Download", selection: $model.preferences.downloadMode) {
-                    ForEach(DownloadMode.allCases) { Text($0.title).tag($0) }
                 }
             } header: {
                 Text("Automatic Choice")

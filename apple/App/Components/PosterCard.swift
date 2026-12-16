@@ -386,8 +386,8 @@ struct TitleContextMenu: View {
         }
         if let onRemove {
             Section {
-                Button(role: .destructive, action: onRemove) {
-                    Label("Remove from Continue Watching", systemImage: "xmark.circle")
+                Button(action: onRemove) {
+                    Label("Hide from Continue Watching", systemImage: "eye.slash")
                 }
             }
         }
