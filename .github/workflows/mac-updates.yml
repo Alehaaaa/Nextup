@@ -46,6 +46,13 @@ jobs:
             # Build 1011 is the first regular Mac 0.2 release; leave the trial series alone.
             test "$build" -ge 1011
             version="0.2.$((build - 1011))"
+            # A manual build can already have reserved the shared marketing version.
+            override="$(git log -1 --format=%B | sed -nE 's/^Nextup-Version: (0\.2\.[0-9]+)$/\1/p')"
+            if [[ -n "$override" ]]; then
+              printf '%s\n' "$override" | grep -Eq '^0\.2\.[0-9]+$'
+              version="$override"
+            fi
+            python3 -c 'import sys, xml.etree.ElementTree as ET; ns={"s":"http://www.andymatuschak.org/xml-namespaces/sparkle"}; old=ET.parse("updates/macos/appcast.xml").findtext("./channel/item/s:shortVersionString", namespaces=ns); ver=lambda s: tuple(map(int,s.split("."))); assert old and ver(sys.argv[1]) >= ver(old), "Marketing version must not go backwards."' "$version"
           fi
           tag="nextup-mac-$edition-$build"
           {
