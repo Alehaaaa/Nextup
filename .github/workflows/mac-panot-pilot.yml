@@ -1,7 +1,7 @@
-name: Nextup Mac Panot pilot
+name: Nextup Mac trial
 on:
   push:
-    branches: ["mac/panot-pilot"]
+    branches: ["mac/trial"]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build:
     name: Build Mac trial
-    if: github.ref == 'refs/heads/mac/panot-pilot'
+    if: github.ref == 'refs/heads/mac/trial'
     runs-on: macos-26-intel
     timeout-minutes: 90
     steps:
@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - name: Check activation and expiry with synthetic credentials
         run: bash scripts/trial/test-invite.sh
-      - name: Build and verify the arm64 trial
+      - name: Build and verify the universal trial
         working-directory: apple
         env:
           INVITE_ORIGIN: https://nextup-trial.alehaaaa.workers.dev
@@ -60,7 +60,7 @@ jobs:
 
   deploy:
     name: Deploy only with configured GitHub environment secrets
-    if: github.ref == 'refs/heads/mac/panot-pilot'
+    if: github.ref == 'refs/heads/mac/trial'
     environment: nextup-trial
     runs-on: ubuntu-latest
     timeout-minutes: 12
