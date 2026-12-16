@@ -34,6 +34,7 @@ final class AppModel {
     let secrets: SecretStoring
     let defaults: DefaultsStore
     let progress: WatchProgressStore
+    let posterArtwork = CardPosterResolver()
     var resumeUndo: ResumeVisibility?
     var resumeVisibilityRevision = 0
     var profileSyncRequest = 0
@@ -117,6 +118,9 @@ final class AppModel {
 
     /// Bumped when Continue Watching changes so rails reload.
     private(set) var progressRevision = 0
+    @ObservationIgnored private var progressSnapshot: (revision: Int, entries: [WatchProgress])?
+    /// Reuse the paused movies that Home already fetches; tiles never start tracker requests.
+    var traktMovieCardProgress: (accounts: Int, entries: [TraktPausedEntry])?
     /// Bumped when an account or token changes.
     private(set) var accountsRevision = 0
 
@@ -396,8 +400,11 @@ final class AppModel {
     // MARK: Progress
 
     func continueWatching() -> [WatchProgress] {
-        _ = progressRevision
-        return progress.all()
+        let revision = progressRevision
+        if let progressSnapshot, progressSnapshot.revision == revision { return progressSnapshot.entries }
+        let entries = progress.all()
+        progressSnapshot = (revision, entries)
+        return entries
     }
 
     func record(_ entry: WatchProgress) {

@@ -45,26 +45,26 @@ extension AppModel {
 
     /// One page of a Simkl, MDBList or Trakt source. `served` is how many titles were already
     /// shown; `page` counts from 1 (Trakt pages by number).
-    func trackerPage(_ source: BrowseSource, served: Int, page: Int = 1) async throws -> BrowsePage {
+    func trackerPage(_ source: BrowseSource, served: Int, page: Int = 1, artworkLimit: Int = 40) async throws -> BrowsePage {
         switch source {
         case .traktChart(let chart, let kind):
             var result = try await trakt.chart(chart, kind: kind, page: page)
-            result.items = await tmdb.withArtwork(hidingWatched(result.items))
+            result.items = await tmdb.withArtwork(hidingWatched(result.items), limit: artworkLimit)
             return result
         case .traktLibrary(let library):
             guard trakt.isSignedIn else { return BrowsePage(items: [], hasMore: false) }
             var result = try await trakt.library(library, page: page)
             if library == .recommendations { result.items = hidingWatched(result.items) }
-            result.items = await tmdb.withArtwork(result.items)
+            result.items = await tmdb.withArtwork(result.items, limit: artworkLimit)
             return result
         case .traktList(let list):
             var result = try await trakt.listItems(list, page: page)
-            result.items = await tmdb.withArtwork(result.items)
+            result.items = await tmdb.withArtwork(result.items, limit: artworkLimit)
             return result
         case .traktRelated(let seed):
             guard page == 1 else { return BrowsePage(items: [], hasMore: false) }
             let related = try await trakt.related(to: seed, limit: 40)
-            return BrowsePage(items: await tmdb.withArtwork(hidingWatched(related), limit: 40), hasMore: false)
+            return BrowsePage(items: await tmdb.withArtwork(hidingWatched(related), limit: artworkLimit), hasMore: false)
         case .simkl(let raw):
             guard served == 0, let status = SimklClient.Status(rawValue: raw) else { return BrowsePage(items: [], hasMore: false) }
             return BrowsePage(items: try await simklLibrary(status), hasMore: false)

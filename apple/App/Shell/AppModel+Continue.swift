@@ -65,6 +65,22 @@ extension AppModel {
     }
 
 
+    /// The same saved movie position used by Continue Watching, without decoding storage
+    /// per tile or requiring metadata. Unfinished rewatches remain eligible.
+    func movieCardProgress(for item: MediaItem) -> Double? {
+        guard item.kind == .movie else { return nil }
+        let local = resumeEntry(for: item)
+        if let remote = traktMovieCardProgress, remote.accounts == accountsRevision, trakt.isSignedIn,
+           let entry = remote.entries.first(where: { $0.item.isSameTitle(as: item) }),
+           entry.progress.isFinite, entry.progress > 0, entry.progress < 0.9,
+           local == nil || (entry.date ?? .distantPast) > (local?.updatedAt ?? .distantPast),
+           !watchedHistory.isWatched(item, season: nil, episode: nil, since: entry.date ?? .distantPast) {
+            return entry.progress
+        }
+        guard let local, local.fraction.isFinite, local.fraction > 0, !isDone(local) else { return nil }
+        return local.fraction
+    }
+
     /// Continue Watching as shown. Finished titles never stay with a full bar: a movie leaves, and
     /// a show moves on to its next episode, or leaves when there is none out yet.
     func continueCards() -> [ContinueCard] {

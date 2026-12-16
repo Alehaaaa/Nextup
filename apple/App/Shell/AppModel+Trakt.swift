@@ -137,7 +137,9 @@ extension AppModel {
     /// Movies and episodes paused on Trakt, most recent first, one entry per title.
     func traktPaused(includeArtwork: Bool = true) async throws -> [TraktPausedEntry] {
         guard trakt.isSignedIn else { return [] }
+        let revision = accountsRevision
         await refreshWatchedHistory()
+        guard revision == accountsRevision, !Task.isCancelled else { return [] }
         var seen = Set<String>()
         var entries: [TraktPausedEntry] = try await trakt.playback()
             .sorted { ($0.paused_at ?? .distantPast) > ($1.paused_at ?? .distantPast) }
@@ -157,6 +159,11 @@ extension AppModel {
                 return TraktPausedEntry(item: item, season: entry.episode?.season, episode: entry.episode?.number,
                                         episodeTitle: entry.episode?.title, progress: entry.progress / 100, date: entry.paused_at)
             }
+        guard revision == accountsRevision, !Task.isCancelled else { return [] }
+        let movies = entries.filter { $0.item.kind == .movie }
+        if traktMovieCardProgress?.accounts != revision || traktMovieCardProgress?.entries != movies {
+            traktMovieCardProgress = (revision, movies)
+        }
         guard includeArtwork else { return entries }
         let metadata = tmdb
         let originalItems = entries.map(\.item)
