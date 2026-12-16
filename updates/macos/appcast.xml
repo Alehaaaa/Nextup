@@ -5,24 +5,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Nextup</title>
         <sparkle:bundleIdentifier>com.alehaaaa.nextup.native</sparkle:bundleIdentifier>
         <item>
-            <title>0.1.1009</title>
-            <pubDate>Wed, 16 Dec 2026 11:57:12 +0000</pubDate>
-            <sparkle:version>1009</sparkle:version>
-            <sparkle:shortVersionString>0.1.1009</sparkle:shortVersionString>
+            <title>0.1.1010</title>
+            <pubDate>Wed, 16 Dec 2026 13:37:33 +0000</pubDate>
+            <sparkle:version>1010</sparkle:version>
+            <sparkle:shortVersionString>0.1.1010</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <description sparkle:format="markdown"><![CDATA[## What’s New
 
-- This maintenance release keeps regular Mac in step with the iPhone and iPad icon update. The purple Mac icon is unchanged.
-- Settings starts with Home. Hide Spoilers now lives under Home → Title Details instead of Playback.
-- Trakt keeps the sign-in flow open, asks for a code only when you choose to connect, and shows watched counts after a successful sync.
-- Search cancels outdated requests and retries the current title query if Cinemeta becomes ready after launch.
+- Sources & Filters now sync between Nextup devices on the same WebDAV account and folder. This includes preferred and ignored keywords, quality and file size limits, codec and HDR filters, and source order.
+- Show tiles in Downloads now show how many episodes are downloaded, not how many remain to watch.
 
 Requires macOS 26 or newer.
 ]]></description>
-            <enclosure url="https://github.com/Alehaaaa/nextup/releases/download/nextup-mac-normal-1009/Nextup.zip" length="45834246" type="application/octet-stream" sparkle:edSignature="H6XrIlPoc/coXuCaIWOmG2T4/sX9wmUi2zxypVoilMAkt6so9lWA0dnBC/wvPpd2sBkQWF9A0dmLprOxmFZNCg=="></enclosure>
+            <enclosure url="https://github.com/Alehaaaa/Nextup/releases/download/nextup-mac-normal-1010/Nextup.zip" length="45883039" type="application/octet-stream" sparkle:edSignature="pjd3ejdhoY/qDht/+9HkMQtzujKCUAEk42qdNa2s2lRdjqx4YWmBQfTpECDylPcaZD/oF42xvIl5D2UO5XnmDw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: nQu4hA7Ob9kU+8UBr9QYL8bZsohdUfBy2TQsTuR27G42XuIxHO5SovWg5LEgeo6ajyl/rOwJ5TnG3rrbwbcPAw==
-length: 1742
+edSignature: bKG0Zomp2zN1wXwSMDuDADmF6ohgCYpjs2R5douPW9eOG1eG/BqUx7pqmTEqGWQ4C5wfXhn78ke5t8xH0sQnBw==
+length: 1574
 -->
