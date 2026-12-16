@@ -23,11 +23,11 @@
       "versions": [
         {
           "version": "0.2.5",
-          "buildVersion": "202612162310",
-          "date": "2026-12-16T22:11:58Z",
-          "localizedDescription": "What’s New:\n- Details open with cached logos and ratings; placeholders cover cold loads.\n- Landscape Watchlist tiles recover missing artwork. Shared logs record loading and failures.\n- People pages now have Liquid Glass reference links and a separate animated Follow button.\n- Following in Home Settings shows portrait tiles with names below.\n- Hide Watched filters title grids and refills Known For with unwatched credits.\n- Shows open on the correct next episode. Manual history edits are saved locally and batched for Trakt and Simkl.\n- Continue Watching keeps episode artwork steady during refreshes.\n\nTMDB is no longer bundled. Existing Keychain or synced setup is retained; new installs can add a token in Settings.",
-          "downloadURL": "https://github.com/Alehaaaa/Nextup/releases/download/native-local-0.2.5-e17a12d/Nextup-0.2.5-no-bundled-token.ipa?build=202612162310",
-          "size": 18556629,
+          "buildVersion": "202612162319",
+          "date": "2026-12-16T22:20:05Z",
+          "localizedDescription": "What’s New:\n- Spotlight buttons respond before logos load.\n- Details open with cached logos and ratings; placeholders cover cold loads.\n- Landscape Watchlist tiles recover missing artwork. Shared logs record loading and failures.\n- People pages now have Liquid Glass reference links and a separate animated Follow button.\n- Following in Home Settings shows portrait tiles with names below.\n- Hide Watched filters title grids and refills Known For with unwatched credits.\n- Shows open on the correct next episode. Manual history edits are saved locally and batched for Trakt and Simkl.\n- Continue Watching keeps episode artwork steady during refreshes.\n\nTMDB is no longer bundled. Existing Keychain or synced setup is retained; new installs can add a token in Settings.",
+          "downloadURL": "https://github.com/Alehaaaa/Nextup/releases/download/native-local-0.2.5-e17a12d/Nextup-0.2.5-no-bundled-token.ipa?build=202612162319",
+          "size": 18558119,
           "minOSVersion": "26.0"
         },
         {
