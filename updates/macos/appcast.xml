@@ -1,0 +1,19 @@
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Nextup</title>
+        <sparkle:bundleIdentifier>com.alehaaaa.nextup.native.trial.preview</sparkle:bundleIdentifier>
+        <item>
+            <title>0.1.1000</title>
+            <pubDate>Wed, 16 Dec 2026 01:21:04 +0100</pubDate>
+            <sparkle:version>1000</sparkle:version>
+            <sparkle:shortVersionString>0.1.1000</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/Alehaaaa/nextup/releases/download/nextup-mac-trial-1000/Nextup.zip" length="45961766" type="application/octet-stream" sparkle:edSignature="sDWiacIZ1kwY6tJkvQwwCZfKnvPu1ygIaDw2wfpPaGlijpchvP1DTLuEUxq6HMqtpwsHK71QdZ6z3foPW8O+Bw=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: B2OcWau9MNngsMxoAZkuCrILUu2kcb3NGzDXtntYGY3hKduoQX3a2oRCfJMyEeo2Vf4uqC0QzT7uhMTAS4KHBg==
+length: 1156
+-->
