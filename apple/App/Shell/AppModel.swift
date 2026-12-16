@@ -57,6 +57,9 @@ final class AppModel {
             downloads.allowsCellular = preferences.downloadOverCellular
             // Home's setup travels with sync, so a change to it is a settings change.
             if preferences.homeLayout != oldValue.homeLayout { settingsChanged() }
+            if !applyingSync, preferences.syncedSources != oldValue.syncedSources {
+                defaults.defaults.set(Date(), forKey: Keys.sourcePreferencesChangedAt)
+            }
         }
     }
     /// Saved on this device; shown as Home rows and in Discover.
@@ -142,6 +145,7 @@ final class AppModel {
         static let watchlist = "nextup.watchlist.v1"
         static let settingsChangedAt = "nextup.settingsChangedAt"
         static let preferences = "nextup.preferences.v1"
+        static let sourcePreferencesChangedAt = "nextup.sourcePreferencesChangedAt"
     }
 
     // MARK: Sync
@@ -152,6 +156,23 @@ final class AppModel {
     private func settingsChanged() {
         guard !applyingSync else { return }
         defaults.defaults.set(Date().timeIntervalSinceReferenceDate, forKey: Keys.settingsChangedAt)
+    }
+
+    func sourcePreferencesState() -> SourcePreferencesState<Preferences.SyncedSources>? {
+        let values = preferences.syncedSources
+        if let changedAt = defaults.defaults.object(forKey: Keys.sourcePreferencesChangedAt) as? Date {
+            return .init(changedAt: changedAt, values: values)
+        }
+        // Before this release Nextup didn't date edits to these settings. Seed customized
+        // settings only if the server doesn't already have them; never upload untouched defaults.
+        return values == Preferences().syncedSources ? nil : .init(changedAt: .distantPast, values: values)
+    }
+
+    func applySourcePreferences(_ state: SourcePreferencesState<Preferences.SyncedSources>) {
+        applyingSync = true
+        defer { applyingSync = false }
+        if preferences.syncedSources != state.values { preferences.syncedSources = state.values }
+        defaults.defaults.set(state.changedAt, forKey: Keys.sourcePreferencesChangedAt)
     }
 
     func syncState() -> SyncState {

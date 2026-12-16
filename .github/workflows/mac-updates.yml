@@ -69,9 +69,9 @@ jobs:
           fi
           printf '\n%s\n' 'Requires macOS 26 or newer.' >> "$prepared"
           echo "NEXTUP_RELEASE_NOTES=$prepared" >> "$GITHUB_ENV"
-      - name: Test Trakt sign-in and refresh
+      - name: Test Trakt and source preferences sync
         if: env.EDITION == 'normal'
-        run: swift test --package-path apple/Packages/NextupKit --filter TraktAuthTests
+        run: swift test --package-path apple/Packages/NextupKit --filter 'TraktAuthTests|SourcePreferencesSyncTests'
       - name: Build and verify the universal app
         working-directory: apple
         env:

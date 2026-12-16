@@ -1,6 +1,4 @@
 ## What’s New
 
-- This maintenance release keeps regular Mac in step with the iPhone and iPad icon update. The purple Mac icon is unchanged.
-- Settings starts with Home. Hide Spoilers now lives under Home → Title Details instead of Playback.
-- Trakt keeps the sign-in flow open, asks for a code only when you choose to connect, and shows watched counts after a successful sync.
-- Search cancels outdated requests and retries the current title query if Cinemeta becomes ready after launch.
+- Sources & Filters now sync between Nextup devices on the same WebDAV account and folder. This includes preferred and ignored keywords, quality and file size limits, codec and HDR filters, and source order.
+- Show tiles in Downloads now show how many episodes are downloaded, not how many remain to watch.

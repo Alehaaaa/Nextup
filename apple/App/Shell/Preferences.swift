@@ -107,6 +107,36 @@ struct Preferences: Codable, Equatable {
         }
     }
 
+    /// Source selection shared by Nextup devices. Storage, cellular use and batch size stay local.
+    struct SyncedSources: Codable, Equatable, Sendable {
+        var filters: SourceFilters
+        var sort: SourceSort
+        var hideLowQualitySources: Bool
+        var maxQuality: Int
+        var cachedFirst: Bool
+        var playMode: PlayMode
+        var downloadMode: DownloadMode
+        var downloadMaxQuality: Int
+    }
+
+    var syncedSources: SyncedSources {
+        get {
+            SyncedSources(filters: sourceFilters, sort: sourceSort, hideLowQualitySources: hideLowQualitySources,
+                          maxQuality: maxQuality, cachedFirst: cachedFirst, playMode: playMode,
+                          downloadMode: downloadMode, downloadMaxQuality: downloadMaxQuality)
+        }
+        set {
+            sourceFilters = newValue.filters
+            sourceSort = newValue.sort
+            hideLowQualitySources = newValue.hideLowQualitySources
+            maxQuality = newValue.maxQuality
+            cachedFirst = newValue.cachedFirst
+            playMode = newValue.playMode
+            downloadMode = newValue.downloadMode
+            downloadMaxQuality = newValue.downloadMaxQuality
+        }
+    }
+
     init(from decoder: Decoder) throws {
         // Every field is optional on disk, so new options never reset the saved ones.
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -206,7 +236,7 @@ extension Preferences {
 }
 
 /// Filters read off each release name, like the Flutter app's source filters.
-struct SourceFilters: Codable, Equatable {
+struct SourceFilters: Codable, Equatable, Sendable {
     /// Lowest quality to show (0 = any), `StreamQuality.rawValue`.
     var minQuality = 0
     /// Codecs to keep ("AVC", "HEVC", "AV1"); empty keeps all. Releases that name no codec are kept.
@@ -269,7 +299,7 @@ struct SourceFilters: Codable, Equatable {
     }
 }
 
-enum DynamicRangeFilter: String, Codable, CaseIterable, Identifiable {
+enum DynamicRangeFilter: String, Codable, CaseIterable, Identifiable, Sendable {
     case any, sdrOnly, hdrOnly
     var id: String { rawValue }
     var title: String {
@@ -322,7 +352,7 @@ enum QuickAccess: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum PlayMode: String, Codable, CaseIterable, Identifiable {
+enum PlayMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case ask, automatic
     var id: String { rawValue }
     var title: String {
@@ -333,7 +363,7 @@ enum PlayMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum SourceSort: String, Codable, CaseIterable, Identifiable {
+enum SourceSort: String, Codable, CaseIterable, Identifiable, Sendable {
     case best, addon, size, seeders
     var id: String { rawValue }
     var title: String {
@@ -347,7 +377,7 @@ enum SourceSort: String, Codable, CaseIterable, Identifiable {
 }
 
 /// What the Download button does, as in the Flutter app.
-enum DownloadMode: String, Codable, CaseIterable, Identifiable {
+enum DownloadMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case ask, automatic
     var id: String { rawValue }
     var title: String {

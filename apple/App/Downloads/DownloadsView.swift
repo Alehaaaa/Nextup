@@ -116,7 +116,8 @@ struct DownloadsView: View {
     private func card(_ group: DownloadGroup) -> some View {
         let sweep = group.sweep
         let poster = PosterCard(item: group.item, caption: group.caption,
-                                downloadFraction: sweep?.fraction, downloadStatus: sweep?.status)
+                                downloadFraction: sweep?.fraction, downloadStatus: sweep?.status,
+                                showsRemainingEpisodes: false)
         Group {
             if group.item.imdbID == nil, group.item.tmdbID == nil, !group.isShow, let record = group.finished.first {
                 Button { playLocal(record) } label: { poster }
@@ -211,11 +212,9 @@ struct DownloadGroup: Identifiable {
 
     var caption: String {
         if isShow {
-            var parts: [String] = []
-            let done = finished.count
-            if done > 0 { parts.append(done == 1 ? "1 episode" : "\(done) episodes") }
-            if !active.isEmpty { parts.append("\(active.count) downloading") }
-            return parts.joined(separator: " · ")
+            let count = finished.count
+            return count == 1 ? String(localized: "1 episode downloaded")
+                              : String(localized: "\(count) episodes downloaded")
         }
         if let record = finished.first { return Format.bytes(record.totalBytes) ?? "Downloaded" }
         guard let record = active.first else { return "" }

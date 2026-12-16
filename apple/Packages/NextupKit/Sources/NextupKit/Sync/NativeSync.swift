@@ -38,6 +38,17 @@ public struct SyncState: Codable, Equatable, Sendable {
     }
 }
 
+/// Independently dated so Home, accounts and watch activity can't overwrite source choices.
+public struct SourcePreferencesState<Value: Codable & Equatable & Sendable>: Codable, Equatable, Sendable {
+    public var changedAt: Date
+    public var values: Value
+
+    public init(changedAt: Date, values: Value) {
+        self.changedAt = changedAt
+        self.values = values
+    }
+}
+
 public enum NativeSync {
     static let folderName = "nextup-native"
 
@@ -59,6 +70,34 @@ public enum NativeSync {
         }
         try await client.put(FlutterSync.join(base, "state.enc"), data: try seal(merged, key: key))
         return merged
+    }
+
+    /// Called after the main sync has prepared the folder and key. Older app versions only
+    /// write state.enc, so they cannot erase this record during a staggered rollout.
+    public static func syncSourcePreferences<Value>(
+        local: SourcePreferencesState<Value>?, client: WebDAVClient, folder: String
+    ) async throws -> SourcePreferencesState<Value>? {
+        let base = FlutterSync.join(folder, folderName)
+        let path = FlutterSync.join(base, "source-preferences.enc")
+        let stored = try await client.getIfPresent(path)
+        guard stored != nil || local != nil else { return nil }
+
+        let key = try await sharedKey(client: client, base: base)
+        let context = Data("nextup-native-source-preferences-v1".utf8)
+        if let stored {
+            guard let box = try? AES.GCM.SealedBox(combined: stored),
+                  let clear = try? AES.GCM.open(box, using: key, authenticating: context),
+                  let remote = try? JSONDecoder().decode(SourcePreferencesState<Value>.self, from: clear)
+            else { throw Failure.damaged }
+            // A pre-upgrade seed never replaces an existing remote profile, even another seed.
+            if local.map({ $0.changedAt <= remote.changedAt }) ?? true { return remote }
+        }
+
+        guard let local else { return nil }
+        let box = try AES.GCM.seal(try JSONEncoder().encode(local), using: key, authenticating: context)
+        guard let combined = box.combined else { throw Failure.damaged }
+        try await client.put(path, data: combined)
+        return local
     }
 
     /// The key lives beside the data, like the Flutter app's `circle.authority`: whoever can sign in
