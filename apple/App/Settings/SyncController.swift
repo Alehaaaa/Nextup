@@ -56,16 +56,34 @@ final class SyncController {
         isSyncing = true
         defer { isSyncing = false }
         do {
+            let profile = account
             try await syncSnapshot(client)
+            guard isConnected, account == profile else { return }
             // After the native merge, so what the other devices saved is in place first; then push
             // anything the Flutter app's sync added.
             if await fillFromFlutter(client: client) {
                 try await syncSnapshot(client)
             }
+            guard isConnected, account == profile else { return }
+            try await syncSources(client, profile: profile)
+            guard isConnected, account == profile else { return }
             lastSync = Date()
             lastError = nil
         } catch {
             lastError = error.localizedDescription
+        }
+    }
+
+    private func syncSources(_ client: WebDAVClient, profile: WebDAVAccount) async throws {
+        // Editing Settings during a pull must not undo the edit. Take another snapshot
+        // in that case so the latest local choices can still reach the server.
+        while isConnected, account == profile, !Task.isCancelled {
+            let local = model.sourcePreferencesState()
+            let merged = try await NativeSync.syncSourcePreferences(local: local, client: client, folder: profile.folder)
+            guard isConnected, account == profile, !Task.isCancelled else { return }
+            guard local == model.sourcePreferencesState() else { continue }
+            if let merged, merged != local { model.applySourcePreferences(merged) }
+            return
         }
     }
 
