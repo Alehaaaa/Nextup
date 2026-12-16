@@ -50,7 +50,7 @@ jobs:
           plist="$app/Contents/Info.plist"
           test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "$BUNDLE_ID"
           test -z "$(plutil -extract NXTMDBToken raw "$plist" 2>/dev/null || true)"
-          ! plutil -extract NXTrialInviteOrigin raw "$plist" >/dev/null 2>&1
+          if plutil -extract NXTrialInviteOrigin raw "$plist" >/dev/null 2>&1; then echo "Unexpected trial configuration" >&2; exit 1; fi
           executable="$(plutil -extract CFBundleExecutable raw "$plist")"
           archs="$(lipo -archs "$app/Contents/MacOS/$executable")"
           [[ " $archs " == *' arm64 '* && " $archs " == *' x86_64 '* ]]

@@ -107,6 +107,9 @@ enum SettingsPane: String, Identifiable, Hashable {
         case .general:
             Form {
                 CacheSection()
+                #if canImport(Sparkle)
+                if MacUpdateChannel.shared != nil { Section { MacUpdateButton() } }
+                #endif
                 AboutSection()
             }
             .formStyle(.grouped)
