@@ -5,21 +5,24 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Nextup</title>
         <sparkle:bundleIdentifier>com.alehaaaa.nextup.native</sparkle:bundleIdentifier>
         <item>
-            <title>0.1.1007</title>
-            <pubDate>Wed, 16 Dec 2026 09:35:08 +0000</pubDate>
-            <sparkle:version>1007</sparkle:version>
-            <sparkle:shortVersionString>0.1.1007</sparkle:shortVersionString>
+            <title>0.1.1008</title>
+            <pubDate>Wed, 16 Dec 2026 11:21:40 +0000</pubDate>
+            <sparkle:version>1008</sparkle:version>
+            <sparkle:shortVersionString>0.1.1008</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <description sparkle:format="markdown"><![CDATA[## What’s New
 
-- **Release notes before you install.** Choose **Check for Updates** to see what’s new in Nextup before installing an update.
+- Nextup uses the same purple icon and release version on Mac, iPhone, and iPad.
+- Settings starts with Home. Hide Spoilers now lives under Home → Title Details instead of Playback.
+- Trakt keeps the sign-in flow open, asks for a code only when you choose to connect, and shows watched counts after a successful sync.
+- Search cancels outdated requests and retries the current title query if Cinemeta becomes ready after launch.
 
 Requires macOS 26 or newer.
 ]]></description>
-            <enclosure url="https://github.com/Alehaaaa/nextup/releases/download/nextup-mac-normal-1007/Nextup.zip" length="45764712" type="application/octet-stream" sparkle:edSignature="dZR7rZM/BImXR5HtwFXJpGzTK5rdgQcBO/mOqJM1xHt60OS6kwA+aTs+8vy8QhfR390V9co2JvVbxhH1cE1hBQ=="></enclosure>
+            <enclosure url="https://github.com/Alehaaaa/nextup/releases/download/nextup-mac-normal-1008/Nextup.zip" length="45834281" type="application/octet-stream" sparkle:edSignature="E8W/o8IeC/UTWhjl0dHJJO+RGUIK6DYRUfvl+sARwN2kbTVN4EI+1VUC7e2oPNbk5mdqrfNf5sWCfHkYz9hCAw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: zQTOJJMw1IDD0MzgYmilrbQdzryxcY2iEN5Q4bIr0RA/8E5EAKMCRDWEDuMh3cnd0yLKn72+35PmBarTeM30Bw==
-length: 1395
+edSignature: N/ufxO9toItC3e+NKsI0jJ/9Jh3Rio1htK2+HrfSxbXkS/3l+cJByLN3KZp5ASu2+Viw1xxZxUOg/cU0RyvJBQ==
+length: 1698
 -->
