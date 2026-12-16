@@ -2,6 +2,9 @@ name: Nextup Mac trial
 on:
   push:
     branches: ["mac/trial"]
+    paths:
+      - "workers/nextup-owner-invite/**"
+      - "scripts/trial/**"
   workflow_dispatch:
 
 permissions:
