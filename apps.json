@@ -1,9 +1,9 @@
 {
-  "name": "Nextup Swift",
+  "name": "Nextup Native",
   "identifier": "io.github.alehaaaa.nextup.native.commits",
-  "subtitle": "The native SwiftUI Nextup for iPhone and iPad, built from every commit.",
+  "subtitle": "The native Nextup app for iPhone and iPad.",
   "description": "Nextup is an independent, unofficial fork of Debrify with a Reels feed, Continue Watching synced across Trakt, Simkl and MDBList, offline-first downloads and a reworked glass interface.\n\nEvery commit to swift in Alehaaaa/nextup is built automatically and published here with a changelog of what changed since the previous build, so updates show up right in SideStore or AltStore. The source keeps the last few builds, so you can always roll back.\n\nNot affiliated with or endorsed by the official Debrify project.",
-  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/fa0ea9e3f2d28d9cf192a399fce413cc144cd4ea/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/43443203b5a4ea2ef00e028859847f201cf8bb5c/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
   "website": "https://github.com/Alehaaaa/nextup",
   "tintColor": "#7C4DFF",
   "featuredApps": [
@@ -11,16 +11,25 @@
   ],
   "apps": [
     {
-      "name": "Nextup Swift",
+      "name": "Nextup",
       "bundleIdentifier": "com.alehaaaa.nextup.native",
       "developerName": "Alehaaaa",
-      "subtitle": "Native beta of Nextup for iPhone and iPad.",
-      "localizedDescription": "A native SwiftUI rebuild of Nextup, shared with the Mac app. It is in early development and does not yet have every feature of the main app.\n\n• TMDB home rows, search and title pages\n• Stremio addons for catalogs and streams\n• Real-Debrid and TorBox playback\n• Trakt sign-in, scrobbling, paused items and watchlist\n• Continue Watching on this device\n\nNextup doesn't host or provide any content; you connect the services you already use.\n\nThese are untested builds of every commit, made by GitHub Actions. SideStore or AltStore re-signs them with your own certificate on install. Nextup is an independent fork of Debrify and isn't affiliated with the official project.",
-      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/fa0ea9e3f2d28d9cf192a399fce413cc144cd4ea/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+      "subtitle": "Nextup for iPhone and iPad.",
+      "localizedDescription": "A native SwiftUI rebuild of Nextup, shared with the Mac app. It is in early development and does not yet have every feature of the main app.\n\n• TMDB home rows, search and title pages\n• Stremio addons for catalogs and streams\n• Real-Debrid and TorBox playback\n• Trakt sign-in, scrobbling, paused items and watchlist\n• Continue Watching on this device\n\nNextup doesn't host or provide any content; you connect the services you already use.\n\nThese builds are made by GitHub Actions. SideStore or AltStore re-signs them with your own certificate on install. Nextup is an independent fork of Debrify and isn't affiliated with the official project.",
+      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/nextup/43443203b5a4ea2ef00e028859847f201cf8bb5c/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
       "tintColor": "#7C4DFF",
       "category": "entertainment",
       "screenshots": {},
       "versions": [
+        {
+          "version": "0.1.1008",
+          "buildVersion": "202612161113",
+          "date": "2026-12-16T11:23:02Z",
+          "localizedDescription": "What’s New:\n- Nextup has a new purple icon across the apps and native install sources.\n- Settings starts with Home, uses matching icons, and puts Hide Spoilers under Home → Title Details instead of Playback.\n- Trakt keeps the sign-in flow open, asks for a code only when you choose to connect, and shows watched counts after a successful sync.\n\nBuild 202612161113 from swift@4344320\nhttps://github.com/Alehaaaa/nextup/compare/fa0ea9e...4344320",
+          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-137-4344320/nextup-native-ios-137-4344320.ipa",
+          "size": 18840901,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "0.1.136",
           "buildVersion": "202612161035",
@@ -100,15 +109,6 @@
           "localizedDescription": "What's new:\n• Polish native artwork, episode cards, and title previews (d49f6e41)\n\nBuild 202612141435 from swift@d49f6e4\nhttps://github.com/Alehaaaa/nextup/compare/df39fe4...d49f6e4",
           "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-127-d49f6e4/nextup-native-ios-127-d49f6e4.ipa",
           "size": 18558646,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.126",
-          "buildVersion": "202612141350",
-          "date": "2026-12-14T13:57:19Z",
-          "localizedDescription": "What's new:\n• Smooth native iOS loading, episode artwork, and transitions (df39fe4f)\n\nBuild 202612141350 from swift@df39fe4\nhttps://github.com/Alehaaaa/nextup/compare/4f120f8...df39fe4",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-126-df39fe4/nextup-native-ios-126-df39fe4.ipa",
-          "size": 18469822,
           "minOSVersion": "26.0"
         }
       ],
