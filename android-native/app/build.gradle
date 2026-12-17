@@ -46,7 +46,13 @@ android {
         unitTests.includeAndroidResources = true
         unitTests.all {
             maxHeapSize = '1800m'
-            systemProperty 'user.home', rootProject.file('../toolchain/user-home').absolutePath
+            def suppliedHome = providers.gradleProperty("nextupRobolectricHome").orNull
+            def cloudHome = rootProject.file('../toolchain/user-home')
+            def testHome = suppliedHome ? rootProject.file(suppliedHome) : (cloudHome.isDirectory() ? cloudHome : file(System.getProperty("user.home")))
+            if (!new File(testHome, ".m2").exists() && !new File(testHome, ".m2").mkdirs()) {
+                throw new GradleException("Cannot create the Robolectric Maven directory")
+            }
+            systemProperty 'user.home', testHome.absolutePath
             systemProperty 'nextup.captureDir', rootProject.layout.projectDirectory.dir('captures').asFile.absolutePath
             systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
             for (property in ['https.proxyHost', 'https.proxyPort', 'http.proxyHost', 'http.proxyPort']) {

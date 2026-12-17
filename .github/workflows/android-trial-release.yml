@@ -41,7 +41,8 @@ jobs:
           bash fixture-tools/prepare-ci-sdk.sh "$ANDROID_HOME" build
           if ! command -v ffmpeg >/dev/null || [ ! -r /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ]; then sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core; fi
           bash fixture-tools/generate-clip.sh
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease "-PnextupTrialReceiptOrigin=$TRIAL_ORIGIN"
+          bash fixture-tools/prepare-ci-tests.sh "$RUNNER_TEMP/nextup-robolectric"
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease "-PnextupTrialReceiptOrigin=$TRIAL_ORIGIN" "-PnextupRobolectricHome=$RUNNER_TEMP/nextup-robolectric"
           test -s app/build/outputs/apk/release/app-release-unsigned.apk
       - uses: actions/upload-artifact@v4
         with:
