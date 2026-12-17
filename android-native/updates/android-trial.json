@@ -1,1 +1,15 @@
-{"schema":1,"channel":"android-trial","applicationId":"com.alehaaaa.nextup.android.trial","release":null}
+{
+  "schema": 1,
+  "channel": "android-trial",
+  "applicationId": "com.alehaaaa.nextup.android.trial",
+  "release": {
+    "tag": "android-trial-v0.1.0-alpha03",
+    "versionName": "0.1.0-alpha03",
+    "versionCode": 3,
+    "minSdk": 28,
+    "certificateSha256": "29cea222a61e3a3043e71749eaaa43b5d52e811ee2e75a9b62e7413a490c30d9",
+    "sha256": "a9f577bcaf6000a3d1048bc0aa8ed6b486d6a53fb6cc2aa0a9720685023dd5db",
+    "releasePage": "https://github.com/Alehaaaa/Nextup/releases/tag/android-trial-v0.1.0-alpha03",
+    "apkUrl": "https://github.com/Alehaaaa/Nextup/releases/download/android-trial-v0.1.0-alpha03/Nextup-Android-Trial-0.1.0-alpha03.apk"
+  }
+}
