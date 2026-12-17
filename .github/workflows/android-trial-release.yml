@@ -154,7 +154,7 @@ jobs:
           fi
           gh release create "$tag" "$apk" "$apk.sha256" --repo "$repo" --target "$GITHUB_SHA" \
             --draft --prerelease --latest=false --title "Nextup Android Trial $VERSION" \
-            --notes "Nextup downloads and verifies Android Trial updates in Settings on phone and TV. Choose Check for updates, then Update now. Give Nextup permission to install updates if Android asks, and confirm the system installer prompt. Upgrading from a build before alpha06 still uses its existing GitHub link one last time."
+            --notes "Android Trial: swipeable Clips with YouTube playback when embedding is permitted, tappable cast and crew, People pages and More Like This, plus the same live provider catalog as Swift. A valid Android trial enables TMDB and OMDb metadata automatically without distributing provider keys. Provider installation saves validated definitions; provider-to-stream playback is not included. From alpha06, use Settings > Check for updates > Update now."
           gh release edit "$tag" --repo "$repo" --draft=false --latest=false
           gh api "repos/$repo/releases/tags/$tag" > published.json
           python3 - "$VERSION" "$VERSION_CODE" "$MIN_SDK" "$CERT" "$sha" "$apk" "$tag" <<'PY'

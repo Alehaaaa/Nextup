@@ -6,19 +6,64 @@ import com.alehaaaa.nextup.android.core.requireActivationOrigin
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.net.URI
+import java.time.Duration
+import java.time.Instant
+
+internal class TmdbSession(val client: TmdbClient, val token: String) {
+    override fun toString() = "TmdbSession([redacted])"
+}
 
 internal class ProviderHub(
     private val vault: ConnectionVault,
     transport: ProviderTransport,
     origin: URI?,
     private val storageDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clock: () -> Instant = Instant::now,
 ) {
     val tmdb = TmdbClient(transport)
     private val omdb = OmdbClient(transport)
     val debrid = DebridClient(transport)
     private val gateway = origin?.let { ReceiptGateway(it, transport) }
     val supportsTrial get() = gateway != null
+    private val metadataRefresh = Mutex()
+    private class TrialMetadata(val token: String, val checkedAt: Instant, val receipt: TrialReceipt?)
+    @Volatile private var lastTrialMetadata: TrialMetadata? = null
+
+    suspend fun metadataSession(): TmdbSession? {
+        key(ConnectionSlot.TMDB)?.let { return TmdbSession(tmdb, it) }
+        val server = gateway ?: return null
+        val trial = currentTrialMetadata() ?: return null
+        if (trial.metadata?.contains(ConnectionSlot.TMDB) != true) return null
+        return server.tmdbSession(trial) { removeTrial(trial.token) }
+    }
+
+    suspend fun metadataTrialSlots(): Set<ConnectionSlot> = currentTrialMetadata()?.metadata.orEmpty()
+    suspend fun metadataTrialActive(): Boolean = metadataTrialSlots().isNotEmpty()
+
+    private suspend fun currentTrialMetadata(): TrialReceipt? = metadataRefresh.withLock {
+        val stored = key(ConnectionSlot.TRIAL)?.receipt() ?: return@withLock null
+        val now = clock()
+        if (!stored.expiresAt.isAfter(now)) return@withLock null
+        val cached = lastTrialMetadata
+        if (cached?.token == stored.token && Duration.between(cached.checkedAt, now).seconds in 0..59)
+            return@withLock cached.receipt?.takeIf { it.expiresAt.isAfter(now) }
+        try {
+            trialStatus()?.takeIf { it.expiresAt.isAfter(now) }
+        } catch (_: ProviderFailure) {
+            lastTrialMetadata = TrialMetadata(stored.token, now, null)
+            null
+        }
+    }
+
+    private suspend fun removeTrial(token: String) {
+        withContext(storageDispatcher) {
+            if (vault.read(ConnectionSlot.TRIAL)?.receipt()?.token == token) vault.write(ConnectionSlot.TRIAL, null)
+        }
+        if (lastTrialMetadata?.token == token) lastTrialMetadata = null
+    }
 
     suspend fun connected(slot: ConnectionSlot): Boolean = key(slot) != null
     suspend fun key(slot: ConnectionSlot): String? = withContext(storageDispatcher) { vault.read(slot) }
@@ -41,6 +86,7 @@ internal class ProviderHub(
         val receipt = client.activate(code)
         // Store only the revocable gateway receipt, never legacy bundled provider secrets.
         withContext(storageDispatcher) { vault.write(ConnectionSlot.TRIAL, receipt.encoded()) }
+        lastTrialMetadata = TrialMetadata(receipt.token, clock(), receipt)
         return receipt
     }
 
@@ -53,21 +99,24 @@ internal class ProviderHub(
                 val stillCurrent = vault.read(ConnectionSlot.TRIAL)?.receipt()
                 if (stillCurrent?.token == current.token) vault.write(ConnectionSlot.TRIAL, refreshed.encoded())
             }
+            lastTrialMetadata = TrialMetadata(refreshed.token, clock(), refreshed)
             refreshed
         } catch (e: ProviderFailure) {
-            if (e.kind == FailureKind.Credentials || e.kind == FailureKind.TrialEnded) {
-                withContext(storageDispatcher) {
-                    if (vault.read(ConnectionSlot.TRIAL)?.receipt()?.token == current.token) vault.write(ConnectionSlot.TRIAL, null)
-                }
-            }
+            if (e.kind == FailureKind.Credentials || e.kind == FailureKind.TrialEnded) removeTrial(current.token)
             throw e
         }
     }
 
     suspend fun ratings(imdb: String): List<ScoreValue> {
         key(ConnectionSlot.OMDB)?.let { return omdb.ratings(imdb, it) }
-        val receipt = key(ConnectionSlot.TRIAL)?.receipt() ?: return emptyList()
-        return gateway?.ratings(receipt, imdb).orEmpty()
+        val receipt = currentTrialMetadata() ?: return emptyList()
+        if (receipt.metadata?.contains(ConnectionSlot.OMDB) == false) return emptyList()
+        return try {
+            gateway?.ratings(receipt, imdb).orEmpty()
+        } catch (e: ProviderFailure) {
+            if (e.kind == FailureKind.Credentials || e.kind == FailureKind.TrialEnded) removeTrial(receipt.token)
+            throw e
+        }
     }
 
     suspend fun ready(slot: ConnectionSlot): List<CloudItem> {

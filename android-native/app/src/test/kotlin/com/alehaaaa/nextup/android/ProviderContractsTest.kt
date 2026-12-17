@@ -175,6 +175,91 @@ class ProviderContractsTest {
         assertEquals(listOf("/v1/activate", "/v1/status"), calls)
     }
 
+    @Test fun activationImmediatelyEnablesTrialMetadataWithoutStoringProviderKeys() = runBlocking {
+        val vault = FixtureVault()
+        val fakeReceipt = "cached-trial-receipt-fixture"
+        val calls = mutableListOf<HttpCall>()
+        val hub = ProviderHub(vault, ProviderTransport { call ->
+            calls.add(call)
+            assertEquals("trial.example.org", call.uri.host)
+            when (call.uri.path) {
+                "/v1/activate" -> reply("""{"token":"$fakeReceipt","expiresAt":1900000000,"services":{"tmdb":true,"omdb":true}}""")
+                "/v1/tmdb/3/search/multi" -> {
+                    assertEquals(fakeReceipt, call.token)
+                    assertEquals("GET", call.method)
+                    assertEquals("query=A%26B&include_adult=false", call.uri.rawQuery)
+                    assertNull(call.payload)
+                    reply("""{"results":[{"media_type":"movie","id":9,"title":"Fixture"}]}""")
+                }
+                "/v1/ratings" -> {
+                    assertEquals(fakeReceipt, call.token)
+                    reply("""{"Ratings":[{"Source":"Metacritic","Value":"87/100"}]}""")
+                }
+                else -> error("Unexpected route")
+            }
+        }, URI("https://trial.example.org"), clock = { Instant.ofEpochSecond(1_850_000_000) })
+        assertNull(hub.metadataSession())
+        val receipt = hub.activateInvite("FAKEINVITE")
+        assertEquals(setOf(ConnectionSlot.TMDB, ConnectionSlot.OMDB), receipt.metadata)
+        assertEquals(setOf(ConnectionSlot.TRIAL), vault.items.keys)
+        assertEquals(setOf(ConnectionSlot.TMDB, ConnectionSlot.OMDB), hub.metadataTrialSlots())
+        val meta = requireNotNull(hub.metadataSession())
+        assertFalse(meta.token == fakeReceipt)
+        assertFalse(meta.toString().contains(meta.token))
+        assertEquals("Fixture", meta.client.search("A&B", meta.token).single().title)
+        assertEquals(listOf(ScoreValue("Metacritic", "87/100")), hub.ratings("tt1234567"))
+        assertEquals(listOf("/v1/activate", "/v1/tmdb/3/search/multi", "/v1/ratings"), calls.map { it.uri.path })
+    }
+
+    @Test fun personalMetadataWinsWhileTrialEntitlementsRevalidateCachedReceipts() = runBlocking {
+        val token = "stored-trial-receipt-fixture"
+        val vault = FixtureVault().apply {
+            write(ConnectionSlot.TMDB, "personal-tmdb-token")
+            write(ConnectionSlot.OMDB, "personal-omdb-token")
+            write(ConnectionSlot.TRIAL, TrialReceipt(token, Instant.ofEpochSecond(1_900_000_000)).encoded())
+        }
+        val calls = mutableListOf<String>()
+        val hub = ProviderHub(vault, ProviderTransport { call ->
+            calls += call.uri.path
+            when (call.uri.path) {
+                "/3/trending/all/week" -> {
+                    assertEquals(TMDB_HOST, call.uri.host)
+                    assertEquals("personal-tmdb-token", call.token)
+                    reply("""{"results":[]}""")
+                }
+                "/" -> {
+                    assertEquals(OMDB_HOST, call.uri.host)
+                    assertEquals("i=tt1234567&apikey=personal-omdb-token", call.uri.rawQuery)
+                    reply("""{"Response":"True","imdbID":"tt1234567","Ratings":[]}""")
+                }
+                "/v1/status" -> {
+                    assertEquals(token, call.token)
+                    reply("""{"expiresAt":1900000000,"services":{"tmdb":true,"omdb":false}}""")
+                }
+                "/v1/tmdb/3/trending/all/week" -> {
+                    assertEquals(token, call.token)
+                    assertEquals("trial.example.org", call.uri.host)
+                    reply("", 410)
+                }
+                else -> error("Unexpected call")
+            }
+        }, URI("https://trial.example.org"), clock = { Instant.ofEpochSecond(1_850_000_000) })
+        val personal = requireNotNull(hub.metadataSession())
+        personal.client.trending(personal.token)
+        hub.ratings("tt1234567")
+        assertEquals(listOf("/3/trending/all/week", "/"), calls)
+        hub.disconnect(ConnectionSlot.TMDB)
+        hub.disconnect(ConnectionSlot.OMDB)
+        assertEquals(setOf(ConnectionSlot.TMDB), hub.metadataTrialSlots())
+        assertTrue(hub.ratings("tt1234567").isEmpty())
+        val trial = requireNotNull(hub.metadataSession())
+        val rejected = runCatching { trial.client.trending(trial.token) }.exceptionOrNull() as ProviderFailure
+        assertEquals(FailureKind.TrialEnded, rejected.kind)
+        assertNull(vault.read(ConnectionSlot.TRIAL))
+        assertNull(hub.metadataSession())
+        assertEquals(listOf("/3/trending/all/week", "/", "/v1/status", "/v1/tmdb/3/trending/all/week"), calls)
+    }
+
     @Test fun failedCredentialDoesNotReplaceAnExistingKeyAndHostsAreConstrained() = runBlocking {
         val vault = FixtureVault().apply { write(ConnectionSlot.TMDB, "fixture-old") }
         val hub = ProviderHub(vault, ProviderTransport { reply("", 401) }, null)

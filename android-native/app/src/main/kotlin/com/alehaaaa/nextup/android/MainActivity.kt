@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -129,7 +130,14 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
     var route by rememberSaveable { mutableStateOf("Home") }
     var subsection by rememberSaveable { mutableStateOf<String?>(null) }
     var welcome by rememberSaveable { mutableStateOf(showWelcome ?: !settings.welcomed) }
-    var selected by remember { mutableStateOf<CinemaTitle?>(null) }
+    val detailPages = remember { mutableStateListOf<MetadataPage>() }
+    val detailState = rememberSaveableStateHolder()
+    val peopleCache = remember { PeopleMetadataCache() }
+    val detailReturnFocus = remember { mutableStateMapOf<Long, String>() }
+    var nextDetailId by rememberSaveable { mutableLongStateOf(0) }
+    val detailPage = detailPages.lastOrNull()
+    val selected = (detailPage as? MetadataPage.Title)?.media
+    val personPage = detailPage as? MetadataPage.Person
     var detailed by remember { mutableStateOf<CinemaTitle?>(null) }
     var metaFailed by remember { mutableStateOf(false) }
     var extraScores by remember { mutableStateOf<List<ScoreValue>>(emptyList()) }
@@ -191,7 +199,7 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
         searching = false
     }
     LaunchedEffect(providers, connectionChange) {
-        liveTmdb = attempt { providers.connected(ConnectionSlot.TMDB) } ?: false
+        liveTmdb = attempt { providers.metadataSession() != null } ?: false
     }
     LaunchedEffect(selected?.key, cinemeta, loads) {
         val item = selected ?: return@LaunchedEffect
@@ -223,12 +231,30 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
     val spotlightInfoFocus = remember { FocusRequester() }
     val railFocus = remember { FocusRequester() }
     val homeState = rememberLazyListState()
+    fun closeDetails() {
+        detailPages.removeLastOrNull()?.let {
+            detailState.removeState(it.index)
+            detailReturnFocus.remove(it.index)
+        }
+    }
+    fun clearDetails() { while (detailPages.isNotEmpty()) closeDetails() }
     fun open(item: Title, key: String) {
+        clearDetails()
         focusKey = key
         extraScores = emptyList()
         detailed = null
         metaFailed = false
-        selected = item.media
+        detailPages += MetadataPage.Title(item.media, ++nextDetailId)
+    }
+    fun rememberReturnFocus(tag: String) {
+        detailPage?.let { detailReturnFocus[it.index] = tag }
+    }
+    fun openLinkedTitle(item: CinemaTitle, returnTag: String) {
+        rememberReturnFocus(returnTag)
+        extraScores = emptyList()
+        detailed = null
+        metaFailed = false
+        detailPages += MetadataPage.Title(item, ++nextDetailId)
     }
     fun toggle(item: Title) {
         savedItems = if (item.id in saved) savedItems.filterNot { it.key == item.id } else savedItems + item.media
@@ -245,7 +271,8 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
     }
     fun go(destination: String, section: String? = null) {
         if (destination in setOf("Settings", "Clips") && route in phoneDestinations) underlyingRoute = route
-        selected = null; route = destination; subsection = section; browsingTmdb = false; focusKey = ""
+        clearDetails()
+        route = destination; subsection = section; browsingTmdb = false; focusKey = ""
     }
     fun closePanel() { go(underlyingRoute) }
     fun finishWelcome(section: String? = null) {
@@ -262,9 +289,9 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
         TrialWelcome(tv, providers, dismiss = { finishWelcome() }, open = { finishWelcome(it) }) { connectionChange++ }
         return
     }
-    BackHandler(title != null || route != "Home") {
+    BackHandler(detailPage != null || route != "Home") {
         when {
-            title != null -> selected = null
+            detailPage != null -> closeDetails()
             subsection != null -> subsection = null
             route in setOf("Settings", "Clips") -> closePanel()
             else -> go("Home")
@@ -291,7 +318,7 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
             else -> (pageHeight * .72f).coerceAtLeast(480.dp)
         }
         val panel = route in setOf("Settings", "Clips")
-        val showBottomBar = !tv && title == null && !panel &&
+        val showBottomBar = !tv && detailPage == null && !panel &&
             WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0
         val nav = 22.dp
         val side = if (tv) 44.dp else 20.dp
@@ -315,19 +342,25 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
             // The scroll viewport ends above the measured bar. With no bar, Scaffold
             // supplies the remaining system inset instead. Do not guess its height.
             Box(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).clipToBounds()) {
-                if (title != null) {
-                    key(title.id) {
+                if (personPage != null) {
+                    detailState.SaveableStateProvider(personPage.index) {
+                        PersonPage(personPage.person, providers, connectionChange, peopleCache, detailReturnFocus[personPage.index],
+                            tv, side, navigateBack = ::closeDetails,
+                            onTitle = ::openLinkedTitle, backControl = { modifier -> BackAction(tv, modifier, ::closeDetails) })
+                    }
+                } else if (title != null && detailPage is MetadataPage.Title) {
+                    detailState.SaveableStateProvider(detailPage.index) {
                         val seasons = title.media.episodes.map { it.season }.distinct()
                         var selectedSeason by rememberSaveable { mutableStateOf(resume.latest(title.id)?.season ?: -1) }
                         val season = selectedSeason.takeIf { it in seasons } ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()
                         val defaultEpisode = resume.latest(title.id)?.let { last ->
                             title.media.episodes.firstOrNull { it.season == last.season && it.number == last.episode }
                         } ?: title.media.episodes.firstOrNull { it.season == season && !it.upcoming }
-                        LazyColumn(contentPadding = PaddingValues(bottom = nav)) {
+                        LazyColumn(Modifier.testTag("titleDetailsPage"), contentPadding = PaddingValues(bottom = nav)) {
                             item {
                                 Hero(title, tv, detailsHeight, panoramic = tv || landscape, details = true, page = 0, saved = title.id in saved,
                                     play = { source(title, defaultEpisode) }, save = { toggle(title) },
-                                    info = { source(title, defaultEpisode) }, back = { selected = null },
+                                    info = { source(title, defaultEpisode) }, back = ::closeDetails,
                                     primaryFocus = if (tv) Modifier.focusRequester(detailFocus) else Modifier)
                             }
                             if (title.media.kind == CinemaKind.Series) {
@@ -346,6 +379,14 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
                                     if (metaFailed) Pill("Retry episode details", tv, Modifier.padding(horizontal = side)) { loads++ }
                                     else Text(if (detailed == null) "Loading episodes…" else "No episodes listed.", Modifier.padding(horizontal = side))
                                 }
+                            }
+                            item(key = "title-people") {
+                                TitlePeopleSections(title.media, providers, connectionChange, peopleCache, detailReturnFocus[detailPage.index], tv, side,
+                                    onPerson = { person, tag ->
+                                        rememberReturnFocus(tag)
+                                        detailPages += MetadataPage.Person(person, ++nextDetailId)
+                                    },
+                                    onTitle = ::openLinkedTitle, onConnect = { go("Settings", "Connections") })
                             }
                         }
                     }
@@ -406,6 +447,9 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
                             MediaRail("series", shows.map { display(it) }, tv, side, false, saved, focusKey, railFocus, { open(it, "series-${it.id}") }, ::toggle)
                         }
                     }
+                } else if (route == "Clips") {
+                    ClipsPage(cinemeta, tv, side, providers, onBack = ::closePanel,
+                        onTitle = { open(display(it), "") }, isSaved = { it.key in saved }, toggleSaved = { toggle(display(it)) })
                 } else {
                     LazyColumn(Modifier.testTag("route-$route").fillMaxSize().statusBarsPadding(),
                         contentPadding = PaddingValues(top = if (tv) 76.dp else 14.dp, bottom = nav)) {
@@ -451,9 +495,6 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
                                 }
                             }
                             "Downloads" -> item { Text("No downloads on this device.", Modifier.padding(side)) }
-                            "Clips" -> item {
-                                ClipsPage(cinemeta, tv, side, onTitle = { open(display(it), "") })
-                            }
                             "Settings" -> item {
                                 Box(Modifier.padding(horizontal = side, vertical = 10.dp)) {
                                     TrialSettings(subsection, tv, providers, cinemeta, settings, { subsection = it },
@@ -465,7 +506,7 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
                         }
                     }
                 }
-                if (title == null) {
+                if (detailPage == null && route != "Clips") {
                     if (tv) {
                         Row(Modifier.align(Alignment.TopStart).padding(start = 44.dp, top = 19.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -493,11 +534,11 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
             }
         }
     }
-    LaunchedEffect(tv, selected?.key, route, focusKey, spotlight.isNotEmpty(), welcome) {
-        if (!tv || welcome) return@LaunchedEffect
+    LaunchedEffect(tv, detailPage?.index, route, focusKey, spotlight.isNotEmpty(), welcome) {
+        if (!tv || welcome || personPage != null) return@LaunchedEffect
         withFrameNanos { }
         when {
-            title != null -> runCatching { detailFocus.requestFocus() }
+            title != null -> if (detailReturnFocus[detailPage?.index] == null) runCatching { detailFocus.requestFocus() } else Unit
             focusKey.isNotEmpty() && focusKey != "spotlight" -> runCatching {
                 if (!railFocus.requestFocus() && route == "Home") {
                     val key = focusKey.substringBefore('-')
@@ -586,7 +627,7 @@ private fun Hero(item: Title, tv: Boolean, height: androidx.compose.ui.unit.Dp, 
             }
         }
         if (back != null) Box(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = if (tv) 44.dp else 16.dp, top = 10.dp)) {
-            BackAction(tv, back)
+            BackAction(tv, click = back)
         }
     }
 }
@@ -612,8 +653,8 @@ private fun HeroMetadata(item: Title, inlineGenres: Boolean, centered: Boolean) 
 }
 
 @Composable
-private fun BackAction(tv: Boolean, click: () -> Unit) {
-    val surface = Modifier.size(if (tv) 44.dp else 48.dp).semantics { contentDescription = "Back" }
+private fun BackAction(tv: Boolean, modifier: Modifier = Modifier, click: () -> Unit) {
+    val surface = modifier.size(if (tv) 44.dp else 48.dp).semantics { contentDescription = "Back" }
     if (tv) TvAction(surface, Glass, Paper, click) { BackChevron(androidx.tv.material3.LocalContentColor.current) }
     else Box(surface.clip(CircleShape).background(Glass).border(1.dp, Paper.copy(alpha = .12f), CircleShape)
         .clickable(role = Role.Button, onClick = click), contentAlignment = Alignment.Center) { BackChevron(Paper) }

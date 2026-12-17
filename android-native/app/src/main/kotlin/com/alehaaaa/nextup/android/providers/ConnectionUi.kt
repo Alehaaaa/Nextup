@@ -28,6 +28,7 @@ internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit,
     var selected by remember { mutableStateOf<ConnectionSlot?>(null) }
     var secret by remember { mutableStateOf("") }
     var connected by remember { mutableStateOf(emptySet<ConnectionSlot>()) }
+    var trialSlots by remember { mutableStateOf(emptySet<ConnectionSlot>()) }
     var note by remember { mutableStateOf<String?>(null) }
     var library by remember { mutableStateOf(emptyList<CloudItem>()) }
     var libraryFor by remember { mutableStateOf<ConnectionSlot?>(null) }
@@ -40,6 +41,7 @@ internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit,
         connected = ConnectionSlot.entries.filter {
             providerAttempt { hub.connected(it) }.getOrDefault(false)
         }.toSet()
+        trialSlots = providerAttempt { hub.metadataTrialSlots() }.getOrDefault(emptySet())
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -52,8 +54,19 @@ internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit,
         groups.forEach { (heading, slots) -> SettingGroup(heading) {
             slots.forEach { slot ->
                 val linked = slot in connected
-                SettingRow(if (linked) "Replace ${slot.label} key" else "Connect ${slot.label}",
-                    if (linked) "Connected" else null, tv) {
+                val trial = slot in trialSlots
+                SettingRow(
+                    title = when {
+                        linked -> "Replace ${slot.label} key"
+                        trial -> slot.label
+                        else -> "Connect ${slot.label}"
+                    },
+                    detail = when {
+                        linked -> "Connected"
+                        trial -> "Trial active · add your own key"
+                        else -> null
+                    }, tv = tv,
+                ) {
                     if (!busy) { selected = slot; secret = "" }
                 }
                 if (linked) Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -186,8 +199,8 @@ internal fun LiveCatalogPanel(hub: ProviderHub, tv: Boolean, query: String?, con
         if (query?.isBlank() == true) return@LaunchedEffect
         if (query != null) delay(275)
         val loaded = providerAttempt {
-            val key = hub.key(ConnectionSlot.TMDB) ?: throw ProviderFailure(FailureKind.Credentials)
-            if (query == null) hub.tmdb.trending(key) else hub.tmdb.search(query, key)
+            val session = hub.metadataSession() ?: throw ProviderFailure(FailureKind.Credentials)
+            if (query == null) session.client.trending(session.token) else session.client.search(query, session.token)
         }
         items = loaded.getOrDefault(emptyList())
         catalogStatus = loaded.fold({ if (it.isEmpty()) "No matching titles." else null }, { it.providerMessage() })
@@ -201,8 +214,8 @@ internal fun LiveCatalogPanel(hub: ProviderHub, tv: Boolean, query: String?, con
         val title = selected ?: return@LaunchedEffect
         detailStatus = "Loading title…"
         val data = providerAttempt {
-            val key = hub.key(ConnectionSlot.TMDB) ?: throw ProviderFailure(FailureKind.Credentials)
-            hub.tmdb.details(title, key)
+            val session = hub.metadataSession() ?: throw ProviderFailure(FailureKind.Credentials)
+            session.client.details(title, session.token)
         }
         detail = data.getOrNull()
         detailStatus = data.exceptionOrNull()?.providerMessage()
@@ -216,8 +229,8 @@ internal fun LiveCatalogPanel(hub: ProviderHub, tv: Boolean, query: String?, con
         val number = season ?: return@LaunchedEffect
         seasonStatus = "Loading episodes…"
         val data = providerAttempt {
-            val key = hub.key(ConnectionSlot.TMDB) ?: throw ProviderFailure(FailureKind.Credentials)
-            hub.tmdb.episodes(current.id, number, key)
+            val session = hub.metadataSession() ?: throw ProviderFailure(FailureKind.Credentials)
+            session.client.episodes(current.id, number, session.token)
         }
         episodes = data.getOrDefault(emptyList())
         seasonStatus = data.fold({ if (it.isEmpty()) "No episodes listed." else null }, { it.providerMessage() })

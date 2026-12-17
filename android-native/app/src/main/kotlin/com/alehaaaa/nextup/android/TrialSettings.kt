@@ -135,10 +135,7 @@ internal fun TrialSettings(section: String?, tv: Boolean, hub: ProviderHub, cine
                 Hint("Built in and enabled. Provides movies, series, search and episode information without an account.")
                 Hint("Installing additional add-ons isn’t supported on Android yet.")
             }
-            "Providers" -> SettingGroup("Providers") {
-                Hint("Cinemeta is preinstalled for catalogs and metadata. Manage your own debrid and metadata services in Connections.")
-                SettingRow("Connections", null, tv) { open("Connections") }
-            }
+            "Providers" -> ProvidersCatalogPanel(tv)
             "Storage" -> SettingGroup("Storage") {
                 var cleared by remember { mutableStateOf(false) }
                 SettingRow("Clear Cinemeta cache", null, tv, indicator = "") {
