@@ -1,4 +1,4 @@
-import { androidConfigured, androidReceiptRoute } from "./android-receipts.mjs";
+import { activationGate, androidConfigured, androidReceiptRoute } from "./android-receipts.mjs";
 export { AndroidTrialReceipts } from "./android-receipts.mjs";
 
 const MAX_BODY = 1024;
@@ -81,7 +81,7 @@ export default {
     try {
       const url = new URL(request.url);
       if (url.protocol !== "https:") return output(400, {code: "https_required"});
-      if (url.pathname === "/healthz" && request.method === "GET" && !url.search) return output(200, androidConfigured(env) ? {version: 3, androidReceipts: 1} : {version: 3});
+      if (url.pathname === "/healthz" && request.method === "GET" && !url.search) return output(200, androidConfigured(env) ? {version: 3, androidReceipts: 1, sharedTrialCode: true} : {version: 3});
       const android = await androidReceiptRoute(request, env, url);
       if (android) return android;
       if (url.pathname !== "/v2/activate" || url.search) return output(404, {code: "unknown_route"});
@@ -91,6 +91,8 @@ export default {
       if (!provider(allDebrid, 160) || !provider(omdb, 64)) return output(503, {code: "unavailable"});
       const code = env.NEXTUP_TRIAL_INVITE_CODE;
       if (typeof code !== "string" || !INVITE.test(code)) return output(503, {code: "unavailable"});
+      const limited = await activationGate(request, env);
+      if (limited) return limited;
       const submitted = await readRequest(request);
       if (!await matches(submitted.code, code)) return output(401, {code: "unknown"});
       if (submitted.wantsTMDB) {

@@ -1,8 +1,11 @@
-const ANDROID_CODE = /^[A-Z]{24,64}(?![\s\S])/;
+const SHARED_CODE = /^[A-Z]{5,64}(?![\s\S])/;
+const OLD_ANDROID_CODE = /^[A-Z]{24,64}(?![\s\S])/;
 const TOKEN = /^[0-9a-f]{64}(?![\s\S])/;
 const ID = /^tt[0-9]{6,12}(?![\s\S])/;
 const MONTH = 30 * 24 * 60 * 60;
 const MAX_RECEIPTS = 16;
+const GLOBAL_ACTIVATIONS_PER_MINUTE = 20;
+const IP_ACTIVATIONS_PER_MINUTE = 5;
 const RATING_SOURCES = new Set(["Internet Movie Database", "Rotten Tomatoes", "Metacritic"]);
 const encoder = new TextEncoder();
 const paths = new Set(["/v1/activate", "/v1/status", "/v1/ratings"]);
@@ -60,12 +63,28 @@ async function postedJson(request) {
   return readJson(request, 1024);
 }
 
+// The same low-entropy pilot PIN is used for both clients, never compiled into either app.
 export function androidConfigured(env) {
-  const code = env.NEXTUP_ANDROID_TRIAL_INVITE_CODE;
-  const legacy = env.NEXTUP_TRIAL_INVITE_CODE;
-  return typeof code === "string" && ANDROID_CODE.test(code) &&
-    typeof legacy === "string" && legacy.length > 0 && code !== legacy &&
+  const code = env.NEXTUP_TRIAL_INVITE_CODE;
+  return typeof code === "string" && SHARED_CODE.test(code) &&
     !!env.ANDROID_TRIAL_RECEIPTS && !!env.ANDROID_TRIAL_RATE;
+}
+
+function receiptStore(env) {
+  return env.ANDROID_TRIAL_RECEIPTS.get(env.ANDROID_TRIAL_RECEIPTS.idFromName("android-trial-v1"));
+}
+
+export async function activationGate(request, env) {
+  if (!androidConfigured(env)) return json(503, {code: "unavailable"});
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!ip || ip.length > 64 || !/^[0-9a-f:.]+$/i.test(ip)) return json(503, {code: "unavailable"});
+  const ipHash = await hash(ip);
+  if (!(await env.ANDROID_TRIAL_RATE.limit({key: "activate:" + ipHash})).success)
+    return json(429, {code: "rate_limited"}, {"Retry-After": "60"});
+  const decision = await receiptStore(env).fetch(new Request("https://android-receipts.internal/throttle", {
+    method: "POST", body: JSON.stringify({ipHash}),
+  }));
+  return decision.status === 200 ? null : decision;
 }
 
 // Public handler delegates only validated invite/token hashes to private, non-routable storage.
@@ -75,21 +94,22 @@ export async function androidReceiptRoute(request, env, url) {
   const method = url.pathname === "/v1/status" ? "GET" : "POST";
   if (request.method !== method) return json(405, {code: "invalid"}, {"Allow": method});
   if (!androidConfigured(env)) return json(503, {code: "unavailable"});
-  const generation = await hash("nextup/android/invite/" + env.NEXTUP_ANDROID_TRIAL_INVITE_CODE);
-  const store = env.ANDROID_TRIAL_RECEIPTS.get(env.ANDROID_TRIAL_RECEIPTS.idFromName("android-trial-v1"));
+  const code = env.NEXTUP_TRIAL_INVITE_CODE;
+  const previous = env.NEXTUP_ANDROID_TRIAL_INVITE_CODE;
+  const generation = await hash("nextup/android/invite/" + code);
+  const previousGeneration = typeof previous === "string" && previous !== code && OLD_ANDROID_CODE.test(previous)
+    ? await hash("nextup/android/invite/" + previous) : null;
+  const store = receiptStore(env);
   const invoke = (path, tokenHash) => store.fetch(new Request("https://android-receipts.internal/" + path, {
     method: "POST",
-    body: JSON.stringify({generation, tokenHash}),
+    body: JSON.stringify({generation, previousGeneration, tokenHash}),
   }));
   if (url.pathname === "/v1/activate") {
-    const ip = request.headers.get("CF-Connecting-IP");
-    if (!ip || ip.length > 64 || !/^[0-9a-f:.]+$/i.test(ip)) return json(503, {code: "unavailable"});
-    if (!(await env.ANDROID_TRIAL_RATE.limit({key: "activate:" + await hash(ip)})).success) {
-      return json(429, {code: "rate_limited"}, {"Retry-After": "60"});
-    }
+    const limited = await activationGate(request, env);
+    if (limited) return limited;
     let body;
     try { body = await postedJson(request); } catch { return json(400, {code: "invalid"}); }
-    if (typeof body?.code !== "string" || !ANDROID_CODE.test(body.code) ||
+    if (typeof body?.code !== "string" || !SHARED_CODE.test(body.code) ||
         !equal(await hash("nextup/android/invite/" + body.code), generation)) {
       return json(401, {code: "unknown"});
     }
@@ -145,6 +165,8 @@ export class AndroidTrialReceipts {
     this.sql.exec("CREATE TABLE IF NOT EXISTS entitlements (generation TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS receipts (token_hash TEXT PRIMARY KEY, generation TEXT NOT NULL)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS receipt_generation ON receipts(generation)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS activation_quota (id INTEGER PRIMARY KEY, bucket INTEGER NOT NULL, used INTEGER NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS activation_ip_quota (ip_hash TEXT PRIMARY KEY, used INTEGER NOT NULL)");
   }
 
   async fetch(request) {
@@ -153,13 +175,38 @@ export class AndroidTrialReceipts {
     const path = new URL(request.url).pathname;
     let body;
     try { body = await readJson(request, 1024); } catch { return json(400, {code: "invalid"}); }
-    const {generation, tokenHash} = body ?? {};
+    if (path === "/throttle") {
+      const {ipHash} = body ?? {};
+      if (typeof ipHash !== "string" || !TOKEN.test(ipHash)) return json(400, {code: "invalid"});
+      return this.storage.transactionSync(() => {
+        const bucket = Math.floor(Date.now() / 60_000);
+        const [quota] = this.sql.exec("SELECT bucket, used FROM activation_quota WHERE id = 1").toArray();
+        if (!quota || quota.bucket !== bucket) {
+          this.sql.exec("DELETE FROM activation_ip_quota");
+          this.sql.exec("INSERT OR REPLACE INTO activation_quota VALUES (1, ?, 0)", bucket);
+        }
+        const used = quota?.bucket === bucket ? quota.used : 0;
+        const [ip] = this.sql.exec("SELECT used FROM activation_ip_quota WHERE ip_hash = ?", ipHash).toArray();
+        if (used >= GLOBAL_ACTIVATIONS_PER_MINUTE || (ip?.used ?? 0) >= IP_ACTIVATIONS_PER_MINUTE)
+          return json(429, {code: "rate_limited"}, {"Retry-After": "60"});
+        this.sql.exec("INSERT OR REPLACE INTO activation_ip_quota VALUES (?, ?)", ipHash, (ip?.used ?? 0) + 1);
+        this.sql.exec("UPDATE activation_quota SET used = ? WHERE id = 1", used + 1);
+        return json(200, {});
+      });
+    }
+    const {generation, previousGeneration, tokenHash} = body ?? {};
+    if (previousGeneration != null && (typeof previousGeneration !== "string" || !TOKEN.test(previousGeneration)))
+      return json(400, {code: "invalid"});
     if (typeof generation !== "string" || !TOKEN.test(generation) ||
         typeof tokenHash !== "string" || !TOKEN.test(tokenHash)) return json(400, {code: "invalid"});
     return this.storage.transactionSync(() => {
       const now = Math.floor(Date.now() / 1000);
       if (path === "/issue") {
-        this.sql.exec("INSERT OR IGNORE INTO entitlements VALUES (?, ?)", generation, now + MONTH);
+        const previous = previousGeneration
+          ? this.sql.exec("SELECT expires_at FROM entitlements WHERE generation = ?", previousGeneration).toArray()[0]
+          : null;
+        const deadline = Math.min(now + MONTH, previous?.expires_at ?? Infinity);
+        this.sql.exec("INSERT OR IGNORE INTO entitlements VALUES (?, ?)", generation, deadline);
         const {expires_at} = this.sql.exec("SELECT expires_at FROM entitlements WHERE generation = ?", generation).one();
         if (expires_at <= now) return json(410, {code: "trial_ended"});
         const {count} = this.sql.exec("SELECT COUNT(*) AS count FROM receipts WHERE generation = ?", generation).one();
@@ -169,8 +216,8 @@ export class AndroidTrialReceipts {
       }
       if (path === "/verify") {
         const [row] = this.sql.exec(
-          "SELECT e.expires_at FROM receipts r JOIN entitlements e ON r.generation = e.generation WHERE r.token_hash = ? AND r.generation = ?",
-          tokenHash, generation).toArray();
+          "SELECT e.expires_at FROM receipts r JOIN entitlements e ON r.generation = e.generation WHERE r.token_hash = ? AND r.generation IN (?, ?)",
+          tokenHash, generation, previousGeneration ?? "").toArray();
         if (!row) return json(401, {code: "invalid_receipt"});
         if (row.expires_at <= now) return json(410, {code: "trial_ended"});
         return json(200, {expiresAt: row.expires_at});

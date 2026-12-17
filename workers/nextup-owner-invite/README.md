@@ -4,7 +4,7 @@ This private owner pilot uses a regular free Cloudflare Worker. No Zero Trust, c
 GitHub Actions environment: `nextup-trial`; branch: `mac/panot-pilot`.
 - Environment variable: `CLOUDFLARE_ACCOUNT_ID`.
 - Encrypted environment secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts Edit), `ALLDEBRID_TRIAL_KEY`, `OMDB_TRIAL_KEY`.
-- Set encrypted `NEXTUP_TRIAL_INVITE_CODE` directly on the Worker (24–64 uppercase letters; use a cryptographically random invite and never commit it). Deployments preserve this binding.
+- Set encrypted `NEXTUP_TRIAL_INVITE_CODE` directly on the Worker (5–64 uppercase letters). The shared private pilot PIN is server configuration, never an app constant. Deployments preserve this binding.
 
 The native build receives only the Worker URL. There is a single visible code entry and no manual pairing. The code is a private bearer invite, not single-use; rotate it after the pilot. After 30 days, the app removes the local trial Keychain copies; this does not revoke the keys at either provider. Rotate the private test credentials before any wider rollout.
 
@@ -17,15 +17,17 @@ binary. Manual workflow dispatch offers `worker_only`; leave it checked to skip
 the Mac artifact build. The separate signed Mac update workflow does not watch
 these Worker/workflow files and its appcast isn't changed.
 
-1. Provision the dedicated encrypted Worker secret
-   `NEXTUP_ANDROID_TRIAL_INVITE_CODE` in the same deployed Worker. Generate
-   24–64 cryptographically random uppercase letters, without reusing the Mac
-   invite. Do not record either invite in GitHub variables, app code, release
-   artifacts, logs, or plaintext configuration. If needed, use the Cloudflare
-   dashboard's **Secret** type or interactive `wrangler secret put`. The
-   Worker fails closed when the Android value is absent, malformed, or equal
-   to the Mac invite. The existing secrets-file deployment continues to manage
-   provider secrets and does not upload the Android invite from GitHub.
+1. Use the existing encrypted `NEXTUP_TRIAL_INVITE_CODE` on this Worker for
+   both clients. Do not copy it into Android or disclose it beyond the existing
+   pilot. The only accepted input is this shared value. A separately configured
+   legacy Android invite is no longer accepted for activation: leave its
+   existing protected binding in place only to recognize previous receipts and
+   their earlier expiry. Never restore an old PIN to extend or restore access.
+   Anyone who knows the shared PIN can still use the legacy Mac route to
+   obtain provider credentials. Keep this strictly private; moving Mac to
+   server-side receipts (or separating codes again) is required before
+   distributing it more broadly. Rate limits can't protect against a person
+   who already knows the PIN.
 2. The deploy token must be allowed to edit the existing Worker script and add
    its SQLite Durable Object class/migration and Workers Rate Limiting
    binding. The SQLite DO is supported on Workers Free. Check that the
@@ -33,7 +35,7 @@ these Worker/workflow files and its appcast isn't changed.
    this Cloudflare account. No other Worker, provider signing key, or Android
    copy of the account secrets is needed.
 3. Verify that `GET /healthz` still reports `"version": 3` and now reports
-   `"androidReceipts": 1`. Verify synthetic invalid requests return 401 on
+   `"androidReceipts": 1` and `"sharedTrialCode": true`. Verify synthetic invalid requests return 401 on
    both activation endpoints, without redeeming any real invite. Only then set
    `ANDROID_TRIAL_GATEWAY_ORIGIN` to this same HTTPS Worker origin for Android
    release builds (no path, secret, or query). Never implement Android against
@@ -43,14 +45,25 @@ these Worker/workflow files and its appcast isn't changed.
    proxies only validated IMDb IDs to OMDb and returns whitelisted ratings.
    The Android worker has no stream resolver or account-library proxy.
 
+Both Android and legacy Mac activations share rate limits: at most five
+attempts per network IP and twenty across the Worker per fixed UTC minute,
+enforced atomically with the private Durable Object in addition to the edge
+limiter. The activation counters are bounded and reset every minute. Heavy
+invalid traffic can temporarily block new activations but not existing
+receipts, ratings, or already-provisioned Mac clients. Missing protection
+fails closed rather than exposing the lower-entropy PIN to unlimited guesses.
+
 The first successful Android redemption starts a single server-held 30-day
-period for that invitation. Up to 16 receipts (random, independently issued,
-and stored only as hashes) can share that original deadline; retries and
-reinstalls never extend it. Rotating the Android invite invalidates existing
-receipts while the new invite is configured; do not restore old invite codes.
-A newly generated invite has its own 30-day window starting at its first
-redemption. Keep the Durable Object binding and storage across deploys. Deleting
-its storage resets eligibility and invalidates receipts.
+period unless an earlier receipt-based Android entitlement already exists.
+When migrating the previous separate binding, both old and newly minted
+receipts use the earlier deadline if that binding was actually redeemed; an
+unused legacy binding does not start the clock early. Existing receipts
+remain valid until their original deadline while that legacy binding is
+retained. Do not remove it before the last receipt expires. Up to 16 new
+receipts can share the new generation's deadline; retries and reinstalls do
+not extend it. A previous expired entitlement also cannot extend by migrating.
+Keep the Durable Object binding and storage across deploys. Deleting its
+storage resets eligibility and invalidates receipts.
 
 Run the isolated tests (Node 24; in-memory SQLite and synthetic upstreams only):
 `node --test scripts/trial/android-receipts.test.mjs`.
