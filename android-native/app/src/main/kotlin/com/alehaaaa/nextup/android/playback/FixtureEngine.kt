@@ -4,7 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.view.Surface
-import com.alehaaaa.nextup.android.R
+import android.net.Uri
 
 internal interface FixtureEngine : PlaybackCommands {
     val requiresSurface: Boolean
@@ -15,8 +15,8 @@ internal fun interface FixtureEngineFactory {
     fun create(context: Context, events: EngineEvents): FixtureEngine
 }
 
-/** Android's platform decoder is the temporary offline fixture backend, not libmpv. */
-internal class PlatformFixtureEngine(context: Context, private val events: EngineEvents) : FixtureEngine {
+/** Platform decoder for an explicitly selected local or provider video. */
+internal class PlatformMediaEngine(context: Context, private val events: EngineEvents, private val uri: Uri) : FixtureEngine {
     private val app = context.applicationContext
     private var player: MediaPlayer? = null
     private var prepared = false
@@ -49,8 +49,10 @@ internal class PlatformFixtureEngine(context: Context, private val events: Engin
             }
             mp.setOnCompletionListener { if (!released && player === it) events.completed() }
             mp.setOnErrorListener { _, _, _ -> if (!released) events.failed(); true }
-            app.resources.openRawResourceFd(R.raw.nextup_fixture).use {
-                mp.setDataSource(it.fileDescriptor, it.startOffset, it.length)
+            when (uri.scheme) {
+                "content" -> mp.setDataSource(app, uri)
+                "https" -> mp.setDataSource(uri.toString())
+                else -> throw IllegalArgumentException("Unsupported media scheme")
             }
             mp.prepareAsync()
         }
@@ -74,7 +76,7 @@ internal class PlatformFixtureEngine(context: Context, private val events: Engin
 }
 
 internal class PreferenceResumeStore(context: Context) : ResumeStore {
-    private val prefs = context.applicationContext.getSharedPreferences("nextup_fixture_resume_v1", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences("nextup_playback_resume_v1", Context.MODE_PRIVATE)
     override fun read(key: PlaybackKey): Long = prefs.getLong(key.storageKey, 0)
     override fun latest(titleId: String): PlaybackKey? {
         val token = prefs.getString("latest:$titleId", null) ?: return null

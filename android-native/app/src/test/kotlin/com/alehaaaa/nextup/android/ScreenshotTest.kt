@@ -9,6 +9,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -36,13 +38,15 @@ class ScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     @Test @Config(qualifiers = "w390dp-h844dp-port-night-xxhdpi")
     fun phone() {
-        compose.setContent { NextupAppUi(false) }
+        compose.setContent { NextupAppUi(false, catalogOverride = screenshotCatalog(), showWelcome = false) }
+        awaitCatalog()
         compose.onNodeWithText("Nextup").assertDoesNotExist()
         verifyRatingsOrder()
         val playHeight = playBounds().let { it.bottom - it.top }
         val titleTop = compose.onNodeWithTag("heroTitle").getUnclippedBoundsInRoot().top
         capture("Nextup-Android-Phone-Home.png")
         compose.onNodeWithContentDescription("Signal Coast details").performClick()
+        compose.waitUntil(7_500) { compose.onAllNodesWithText("Season 2").fetchSemanticsNodes().isNotEmpty() }
         verifyDetails(playHeight, titleTop)
         verifyHeaderGeometry(390f, inline = false, details = true)
         capture("Nextup-Android-Phone-Details.png")
@@ -51,7 +55,8 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-night-xhdpi")
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     fun television() {
-        compose.setContent { NextupAppUi(true) }
+        compose.setContent { NextupAppUi(true, catalogOverride = screenshotCatalog(), showWelcome = false) }
+        awaitCatalog()
         verifyRatingsOrder()
         val playHeight = playBounds().let { it.bottom - it.top }
         val titleTop = compose.onNodeWithTag("heroTitle").getUnclippedBoundsInRoot().top
@@ -63,6 +68,7 @@ class ScreenshotTest {
         info.assertIsFocused()
         compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("Episodes").assertExists()
+        compose.waitUntil(7_500) { compose.onAllNodesWithText("Season 2").fetchSemanticsNodes().isNotEmpty() }
         verifyDetails(playHeight, titleTop)
         verifyHeaderGeometry(960f, inline = true, details = true)
         capture("Nextup-Android-TV-Details.png")
@@ -71,7 +77,8 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-night-xhdpi")
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     fun televisionNavigation() {
-        compose.setContent { NextupAppUi(true) }
+        compose.setContent { NextupAppUi(true, catalogOverride = screenshotCatalog(), showWelcome = false) }
+        awaitCatalog()
         val dots = compose.onNodeWithTag("spotlightDots")
         val bounds = dots.getUnclippedBoundsInRoot()
         assertEquals(480f, (bounds.left.value + bounds.right.value) / 2f, 1f)
@@ -92,7 +99,7 @@ class ScreenshotTest {
         compose.onNodeWithContentDescription("Add to watchlist").assertIsFocused()
         compose.onNodeWithContentDescription("Spotlight title 4 of 4").assertExists()
         dpad(Key.DirectionRight)
-        compose.onNodeWithContentDescription("Night Crossing details").assertIsFocused()
+        compose.onNodeWithContentDescription("The River Road details").assertIsFocused()
         dpad(Key.DirectionRight)
         compose.onNodeWithContentDescription("Spotlight title 1 of 4").assertExists()
         compose.onNodeWithContentDescription("Signal Coast details").assertIsFocused()
@@ -112,8 +119,27 @@ class ScreenshotTest {
         settings.assertIsFocused()
         dpad(Key.DirectionCenter)
         compose.onNodeWithTag("route-Settings").assertExists()
-        compose.onNodeWithText("Nextup Trial").assertExists()
+        compose.onNodeWithText("Sources & Filters").assertExists()
         capture("Nextup-Android-TV-Settings.png")
+    }
+
+    private fun awaitCatalog() {
+        compose.waitUntil(7_500) { compose.onAllNodesWithTag("heroTitle").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h844dp-port-night-xxhdpi")
+    fun phoneWelcomeAndGroupedSettings() {
+        compose.setContent { NextupAppUi(false, catalogOverride = screenshotCatalog(), showWelcome = true) }
+        compose.onNodeWithText("Welcome to Nextup").assertExists()
+        compose.onNodeWithTag("trialInvite").assertExists()
+        compose.onNodeWithText("Start Watching").performClick()
+        compose.onNodeWithTag("trialWelcome").assertDoesNotExist()
+        awaitCatalog()
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Sources & Filters").assertExists()
+        compose.onNodeWithText("Connections").performClick()
+        compose.onNodeWithText("Debrid").assertExists()
+        compose.onNodeWithText("Connect AllDebrid").assertExists()
     }
 
     private fun playBounds() = compose.onNodeWithContentDescription("Play").getUnclippedBoundsInRoot()

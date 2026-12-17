@@ -1,6 +1,6 @@
 package com.alehaaaa.nextup.android.playback
 
-/** IDs refer to the current local fixture catalog, never provider URLs or display labels. */
+/** IDs are stable local identities, never provider URLs. */
 internal data class PlaybackKey(val titleId: String, val season: Int? = null, val episode: Int? = null) {
     init {
         require(titleId.matches(Regex("[a-z0-9-]+")))

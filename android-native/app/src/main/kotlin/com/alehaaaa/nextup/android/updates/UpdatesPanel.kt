@@ -18,14 +18,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun UpdatesPanel(tv: Boolean, updates: AndroidTrialUpdates = remember { AndroidTrialUpdates() }) {
+internal fun UpdatesPanel(tv: Boolean, updates: AndroidTrialUpdates = remember { AndroidTrialUpdates() }, compact: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
     var noBrowser by remember { mutableStateOf(false) }
     var outcome by remember { mutableStateOf<UpdateResult?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text("Android Trial updates", style = MaterialTheme.typography.titleLarge)
+        if (!compact) Text("Android Trial updates", style = MaterialTheme.typography.titleLarge)
         Text("Installed: ${BuildConfig.VERSION_NAME}")
         Pill(if (checking) "Checking…" else "Check for updates", tv) {
             if (checking) return@Pill

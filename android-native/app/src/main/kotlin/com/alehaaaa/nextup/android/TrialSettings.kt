@@ -1,0 +1,285 @@
+package com.alehaaaa.nextup.android
+
+import android.content.Context
+import android.net.Uri
+import android.text.format.DateFormat
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.alehaaaa.nextup.android.providers.*
+import com.alehaaaa.nextup.android.updates.UpdatesPanel
+import java.util.Date
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class AndroidPreferences(context: Context) {
+    private val prefs = context.getSharedPreferences("nextup_android_library", Context.MODE_PRIVATE)
+    private val flags = mutableStateMapOf<String, Boolean>()
+    var welcomed: Boolean
+        get() = prefs.getBoolean("welcomed", false)
+        set(value) { prefs.edit().putBoolean("welcomed", value).apply() }
+
+    fun flag(key: String, default: Boolean): Boolean = flags[key] ?: prefs.getBoolean(key, default)
+    fun set(key: String, value: Boolean) { flags[key] = value; prefs.edit().putBoolean(key, value).apply() }
+
+    fun savedTitles(): List<CinemaTitle> = runCatching {
+        JSONArray(prefs.getString("watchlist", "[]") ?: "[]").objects(500).mapNotNull { json ->
+            val kind = CinemaKind.entries.firstOrNull { it.path == json.string("type") } ?: return@mapNotNull null
+            parseCinemaTitle(kind, json)
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveTitles(titles: List<CinemaTitle>) {
+        val array = JSONArray()
+        titles.takeLast(500).forEach {
+            array.put(JSONObject().put("id", it.id).put("type", it.kind.path).put("name", it.name)
+                .put("releaseInfo", it.year).put("description", it.description).put("poster", it.poster)
+                .put("background", it.backdrop).put("genres", JSONArray(it.genres)).put("runtime", it.runtime)
+                .put("imdbRating", it.imdb).put("certification", it.certification))
+        }
+        prefs.edit().putString("watchlist", array.toString()).apply()
+    }
+}
+
+@Composable
+internal fun TrialSettings(section: String?, tv: Boolean, hub: ProviderHub, cinemeta: Cinemeta,
+                           preferences: AndroidPreferences, open: (String) -> Unit, welcome: () -> Unit,
+                           changed: () -> Unit, play: (String, Uri) -> Unit) {
+    val scope = rememberCoroutineScope()
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        when (section) {
+            null -> {
+                SettingGroup("App") {
+                    SettingRow("Home", "Home Rows, Title Details", tv) { open("Home") }
+                    SettingRow("Playback", "Video and player controls", tv) { open("Playback") }
+                    SettingRow("Sources & Filters", "Playback source selection", tv) { open("Sources & Filters") }
+                    SettingRow("Downloads", null, tv) { open("Downloads") }
+                    SettingRow("Ratings", "Shown on title pages", tv) { open("Ratings") }
+                }
+                SettingGroup("Services") {
+                    SettingRow("Connections", "Debrid, trackers, metadata and sync", tv) { open("Connections") }
+                    SettingRow("Trial Access", "30-day private trial", tv) { open("Trial Access") }
+                }
+                SettingGroup("Content") {
+                    SettingRow("Addons", "Cinemeta installed", tv) { open("Addons") }
+                    SettingRow("Providers", null, tv) { open("Providers") }
+                }
+                SettingGroup("Storage") { SettingRow("Saved Answers and Artwork", null, tv) { open("Storage") } }
+                SettingGroup("About") {
+                    SettingRow("Version", BuildConfig.VERSION_NAME, tv) { open("About") }
+                    UpdatesPanel(tv, compact = true)
+                    SettingRow("Welcome", "Show setup again", tv, indicator = "›", click = welcome)
+                }
+            }
+            "Home" -> {
+                SettingGroup("Home Rows") {
+                    SettingFlag("Spotlight", "homeSpotlight", true, preferences, tv)
+                    SettingFlag("Continue Watching", "homeContinue", true, preferences, tv)
+                    SettingFlag("Watchlist", "homeWatchlist", true, preferences, tv)
+                    SettingFlag("Popular Movies", "homeMovies", true, preferences, tv)
+                    SettingFlag("Popular Series", "homeSeries", true, preferences, tv)
+                }
+                SettingGroup("Title Details") {
+                    SettingFlag("Hide Spoilers", "hideSpoilers", false, preferences, tv)
+                    Hint("Hides episode titles and stills for episodes you haven’t started.")
+                }
+            }
+            "Connections" -> {
+                ConnectionsPanel(hub, tv, change = changed, play = play)
+                SettingGroup("Trackers") {
+                    Hint("Trakt, Simkl and MDBList aren’t connected on Android yet.")
+                }
+                SettingGroup("Sync") { SettingRow("Nextup Sync", null, tv) { open("Sync") } }
+            }
+            "Trial Access" -> SettingGroup("Private trial") { TrialInviteForm(hub, tv, changed) }
+            "Ratings" -> SettingGroup("Shown on Title Pages") {
+                SettingFlag("IMDb", "rating-IMDb", true, preferences, tv)
+                SettingFlag("Rotten Tomatoes", "rating-Rotten Tomatoes", true, preferences, tv)
+                SettingFlag("Metacritic", "rating-Metacritic", true, preferences, tv)
+                Hint("Cinemeta supplies IMDb where available. Connect OMDb for more ratings.")
+            }
+            "Addons" -> SettingGroup("Installed") {
+                Text("Cinemeta", style = MaterialTheme.typography.titleMedium)
+                Hint("Built in and enabled. Provides movies, series, search and episode information without an account.")
+                Hint("Installing additional add-ons isn’t supported on Android yet.")
+            }
+            "Providers" -> SettingGroup("Providers") {
+                Hint("Cinemeta is preinstalled for catalogs and metadata. Manage your own debrid and metadata services in Connections.")
+                SettingRow("Connections", null, tv) { open("Connections") }
+            }
+            "Storage" -> SettingGroup("Storage") {
+                var cleared by remember { mutableStateOf(false) }
+                SettingRow("Clear Cinemeta cache", null, tv, indicator = "") {
+                    scope.launch { cinemeta.clearCache(); cleared = true }
+                }
+                Hint(if (cleared) "Cinemeta cache cleared. Your Watchlist and playback positions are kept."
+                    else "Nextup keeps recent catalog and episode information for offline browsing.")
+            }
+            "About" -> SettingGroup("About") {
+                UpdatesPanel(tv, compact = true)
+                Hint("An unofficial fork of Debrify, not affiliated with the Debrify project.")
+            }
+            "Playback" -> SettingGroup("Playback") {
+                Hint("Android currently plays local videos and compatible ready files from connected debrid accounts. Swift’s autoplay, skip intro, and audio and subtitle preferences aren’t available here yet.")
+            }
+            "Sources & Filters" -> SettingGroup("Sources & Filters") {
+                Hint("Automatic source matching and Swift’s quality, codec, file size and keyword filters aren’t available on Android yet.")
+                SettingRow("Connections", null, tv) { open("Connections") }
+            }
+            "Downloads" -> SettingGroup("Downloads") {
+                Hint("Download queues and automatic downloads aren’t available on Android yet. You can play an existing video from your device.")
+            }
+            "Sync" -> SettingGroup("Nextup Sync") {
+                Hint("WebDAV sync isn’t available on Android yet. Your Watchlist and playback positions stay on this device.")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingFlag(label: String, key: String, default: Boolean, prefs: AndroidPreferences, tv: Boolean) {
+    val checked = prefs.flag(key, default)
+    SettingRow(label, null, tv, indicator = if (checked) "On" else "Off", role = Role.Switch, checked = checked) {
+        prefs.set(key, !checked)
+    }
+}
+
+@Composable
+internal fun SettingGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, Modifier.padding(start = 4.dp).semantics { heading() }, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge)
+        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface) {
+            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
+        }
+    }
+}
+
+@Composable
+internal fun SettingRow(title: String, detail: String?, tv: Boolean, indicator: String = "›",
+                        modifier: Modifier = Modifier, role: Role = Role.Button, checked: Boolean = false, click: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    val color = MaterialTheme.colorScheme.onSurface
+    val behavior = if (role == Role.Switch) Modifier.then(
+        Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = { click() })) else Modifier.clickable(role = role, onClick = click)
+    Row(modifier.fillMaxWidth().heightIn(min = 49.dp).onFocusChanged { focused = it.isFocused }.clip(shape)
+        .background(if (tv && focused) MaterialTheme.colorScheme.primary.copy(alpha = .17f) else MaterialTheme.colorScheme.surfaceContainer)
+        .border(2.dp, if (tv && focused) MaterialTheme.colorScheme.primary else ColorTransparent, shape)
+        .then(behavior).padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = color, style = MaterialTheme.typography.titleMedium)
+            if (detail != null) Hint(detail)
+        }
+        if (indicator.isNotBlank()) Text(indicator, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+private val ColorTransparent = androidx.compose.ui.graphics.Color.Transparent
+
+@Composable
+private fun Hint(value: String) {
+    Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+internal fun TrialWelcome(tv: Boolean, hub: ProviderHub, dismiss: () -> Unit, open: (String) -> Unit, changed: () -> Unit) {
+    val startFocus = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Image(painterResource(R.drawable.nextup_icon), null, Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
+                Text("Welcome to Nextup", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(Modifier.testTag("trialWelcome").widthIn(max = 540.dp).heightIn(max = if (tv) 290.dp else 450.dp)
+                .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                Hint("Browse and search right away with Cinemeta. Connect the services you use to play, track and sync. You can do all of this later in Settings.")
+                TrialInviteForm(hub, tv, changed)
+                SettingRow("Sync from another device", null, tv) { open("Sync") }
+                SettingRow("Connect a debrid service", null, tv) { open("Connections") }
+                SettingRow("Manage add-ons", "Cinemeta is already installed", tv) { open("Addons") }
+                SettingRow("Track what you watch", null, tv) { open("Connections") }
+            }
+        },
+        confirmButton = { Pill("Start Watching", tv, if (tv) Modifier.focusRequester(startFocus) else Modifier, primary = true, click = dismiss) },
+        dismissButton = { Pill("Skip", tv, click = dismiss) },
+        modifier = if (tv) Modifier.widthIn(max = 610.dp) else Modifier,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = !tv),
+    )
+    LaunchedEffect(tv) { if (tv) { withFrameNanos { }; runCatching { startFocus.requestFocus() } } }
+}
+
+@Composable
+private fun TrialInviteForm(hub: ProviderHub, tv: Boolean, changed: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var activated by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    fun expires(receipt: TrialReceipt) = "Trial ends ${DateFormat.getDateFormat(context).format(Date.from(receipt.expiresAt))}."
+    LaunchedEffect(hub) {
+        if (hub.supportsTrial) {
+            try { activated = hub.trialStatus()?.let(::expires) }
+            catch (e: CancellationException) { throw e }
+            catch (e: ProviderFailure) { status = e.providerMessage() }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("30-day private trial", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        if (activated != null) {
+            Hint(activated.orEmpty())
+        } else {
+            OutlinedTextField(code, { code = it.take(64).uppercase(java.util.Locale.ROOT) }, label = { Text("Invite code") },
+                enabled = hub.supportsTrial && !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
+                modifier = Modifier.fillMaxWidth().testTag("trialInvite"))
+            if (!hub.supportsTrial) Hint("Invite activation isn’t available in this Android build. You can still browse or connect your own accounts.")
+            else Pill(if (busy) "Activating…" else "Activate Trial", tv) {
+                if (busy) return@Pill
+                if (!validInviteFormat(code)) { status = "Enter a valid invite code."; return@Pill }
+                val entered = code
+                code = ""; busy = true; status = null
+                scope.launch {
+                    try { activated = expires(hub.activateInvite(entered)); changed() }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { status = e.providerMessage() }
+                    finally { busy = false }
+                }
+            }
+        }
+        status?.let { Hint(it) }
+    }
+}

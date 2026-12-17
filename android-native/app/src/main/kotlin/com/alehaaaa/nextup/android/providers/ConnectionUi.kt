@@ -25,7 +25,7 @@ catch (e: CancellationException) { throw e }
 catch (e: Exception) { Result.failure(e) }
 
 @Composable
-internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit) {
+internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit, play: (String, android.net.Uri) -> Unit) {
     var selected by remember { mutableStateOf<ConnectionSlot?>(null) }
     var secret by remember { mutableStateOf("") }
     var connected by remember { mutableStateOf(emptySet<ConnectionSlot>()) }
@@ -45,29 +45,13 @@ internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Nextup Trial", style = MaterialTheme.typography.titleLarge)
-        if (!hub.supportsTrial) Text("Trial activation isn’t configured in this build. You can connect your own provider accounts below.")
-        else if (ConnectionSlot.TRIAL in connected) {
-            Pill("Check trial status", tv) {
-                if (busy) return@Pill
-                busy = true
-                scope.launch {
-                    try {
-                        note = providerAttempt {
-                            hub.trialStatus()?.let { "Trial expires ${DateFormat.getDateFormat(context).format(Date.from(it.expiresAt))}." }
-                                ?: "No active trial."
-                        }.getOrElse { it.providerMessage() }
-                        refresh++
-                    } finally { busy = false }
-                }
-            }
-        } else {
-            Pill("Enter trial invite", tv) { if (!busy) selected = ConnectionSlot.TRIAL }
-        }
-        Text("Connections", style = MaterialTheme.typography.titleLarge)
         if (busy) Text("Checking connection…", Modifier.testTag("connectionChecking"))
         note?.let { Text(it, Modifier.testTag("connectionStatus")) }
-        ConnectionSlot.entries.filterNot { it == ConnectionSlot.TRIAL }.forEach { slot ->
+        listOf(ConnectionSlot.ALL_DEBRID, ConnectionSlot.REAL_DEBRID, ConnectionSlot.TORBOX, ConnectionSlot.TMDB, ConnectionSlot.OMDB).forEach { slot ->
+            if (slot == ConnectionSlot.ALL_DEBRID || slot == ConnectionSlot.TMDB) Text(
+                if (slot == ConnectionSlot.ALL_DEBRID) "Debrid" else "Metadata",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+
             val linked = slot in connected
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(slot.label, style = MaterialTheme.typography.titleMedium)
@@ -124,7 +108,21 @@ internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit)
                             } finally { busy = false }
                         }
                     }
-                    if (selectedFiles == item) files.take(40).forEach { Text(it.name) }
+                    if (selectedFiles == item) files.take(40).forEach { file ->
+                        val playable = file.name.substringAfterLast('.', "").lowercase() in setOf("mp4", "mkv", "webm", "m4v", "ts", "mov", "avi")
+                        if (!playable) Text(file.name)
+                        else Pill(file.name.substringAfterLast('/'), tv) {
+                            if (busy) return@Pill
+                            busy = true
+                            scope.launch {
+                                try {
+                                    providerAttempt { hub.openReadyFile(slot, file) }.fold(onSuccess = {
+                                        play(file.name.substringAfterLast('/'), android.net.Uri.parse(it.toString()))
+                                    }, onFailure = { note = it.providerMessage() })
+                                } finally { busy = false }
+                            }
+                        }
+                    }
                 }
             }
         }

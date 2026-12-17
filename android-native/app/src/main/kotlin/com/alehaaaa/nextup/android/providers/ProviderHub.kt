@@ -80,6 +80,11 @@ internal class ProviderHub(
         return debrid.files(service, key(slot) ?: throw ProviderFailure(FailureKind.Credentials), item)
     }
 
+    suspend fun openReadyFile(slot: ConnectionSlot, file: CloudFile): URI {
+        if (slot.debrid() != file.service) throw ProviderFailure(FailureKind.Rejected)
+        return debrid.resolveFile(key(slot) ?: throw ProviderFailure(FailureKind.Credentials), file)
+    }
+
     companion object {
         fun production(context: Context): ProviderHub {
             val origin = BuildConfig.TRIAL_RECEIPT_ORIGIN.takeIf(String::isNotBlank)?.let {

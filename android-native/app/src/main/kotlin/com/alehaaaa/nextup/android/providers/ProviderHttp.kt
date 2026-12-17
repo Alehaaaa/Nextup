@@ -19,6 +19,7 @@ internal class HttpCall(
     val payload: ByteArray? = null,
     val contentType: String? = null,
     val maximumBytes: Int = 1024 * 1024,
+    val cinemetaRedirect: Boolean = false,
 ) {
     override fun toString() = "HttpCall([redacted])"
 }
@@ -28,7 +29,9 @@ internal class HttpReply(val code: Int, val bytes: ByteArray) {
 internal fun interface ProviderTransport { suspend fun execute(call: HttpCall): HttpReply }
 
 internal class HttpsProviderTransport(private val allowedHosts: Set<String>) : ProviderTransport {
-    override suspend fun execute(call: HttpCall): HttpReply = runInterruptible(Dispatchers.IO) {
+    override suspend fun execute(call: HttpCall): HttpReply = runInterruptible(Dispatchers.IO) { once(call) }
+
+    private fun once(call: HttpCall): HttpReply {
         val url = call.uri
         if (!isHttps(url) || url.host !in allowedHosts || call.method !in listOf("GET", "POST") ||
             call.maximumBytes !in 1..4 * 1024 * 1024 ||
@@ -51,7 +54,13 @@ internal class HttpsProviderTransport(private val allowedHosts: Set<String>) : P
                 connection.outputStream.use { it.write(payload) }
             }
             val status = connection.responseCode
-            if (status !in 200..299) return@runInterruptible HttpReply(status, byteArrayOf())
+            if (status in setOf(301, 302, 307, 308) && call.cinemetaRedirect && url.host == CINEMETA &&
+                call.method == "GET" && call.token == null && call.payload == null && url.path.startsWith("/catalog/")) {
+                val target = connection.getHeaderField("Location")?.let { runCatching { URI(it) }.getOrNull() }
+                if (target != null && isHttps(target) && target.host == CINEMETA_CATALOG)
+                    return once(HttpCall(target, maximumBytes = call.maximumBytes))
+            }
+            if (status !in 200..299) return HttpReply(status, byteArrayOf())
             val announcedSize = connection.contentLengthLong
             if (announcedSize > call.maximumBytes) throw ProviderFailure(FailureKind.InvalidResponse)
             val bytes = connection.inputStream.use { input ->
@@ -66,7 +75,7 @@ internal class HttpsProviderTransport(private val allowedHosts: Set<String>) : P
                 }
                 out.toByteArray()
             }
-            HttpReply(status, bytes)
+            return HttpReply(status, bytes)
         } catch (e: InterruptedException) {
             throw e
         } catch (e: CancellationException) {

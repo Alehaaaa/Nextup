@@ -1,6 +1,8 @@
 package com.alehaaaa.nextup.android
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -124,65 +126,26 @@ class PlaybackScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test @Config(qualifiers = "w390dp-h844dp-port-night-xxhdpi")
-    fun phonePlaysOfflineFromSourcesAndResumes() {
-        runFlow(false)
-    }
+    fun phonePlayerPersistsAndRestoresPosition() = runFlow(false)
 
-    @Test @Config(qualifiers = "w390dp-h844dp-port-night-xxhdpi")
-    fun pickingAnEpisodeUpdatesTheResumeTargetWithoutChangingAnotherEpisode() {
-        val store = PreferenceResumeStore(compose.activity)
-        val engines = mutableListOf<FakeEngine>()
-        val factory = FixtureEngineFactory { _, events -> FakeEngine(events).also(engines::add) }
-        compose.setContent { NextupAppUi(false, store, factory) }
-        compose.onNodeWithContentDescription("Signal Coast details").performClick()
-        compose.onNodeWithContentDescription("Play season 2 episode 6").performSemanticsAction(SemanticsActions.OnClick)
-        compose.onNodeWithText("Signal Coast · S2 E6").assertExists()
-        compose.runOnIdle { engines.last().position = 15_007 }
-        compose.onNodeWithText("Back").performSemanticsAction(SemanticsActions.OnClick)
-        compose.onNodeWithTag("fixturePlayer").assertDoesNotExist()
-        assertEquals(PlaybackKey("signal", 2, 6), store.latest("signal"))
-        assertEquals(0L, store.read(Signal.key))
-        compose.onNodeWithContentDescription("Play").performClick()
-        compose.onNodeWithText("Signal Coast · S2 E6").assertExists()
-        compose.runOnIdle { assertEquals(listOf(15_007L), engines.last().seeks) }
-    }
-
-    @OptIn(ExperimentalTestApi::class)
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-night-xhdpi")
-    fun televisionPlaysWithRemoteAndResumes() {
-        runFlow(true)
-    }
+    fun televisionPlayerPersistsAndRestoresPosition() = runFlow(true)
 
-    @OptIn(ExperimentalTestApi::class)
     private fun runFlow(tv: Boolean) {
         val engines = mutableListOf<FakeEngine>()
         val store = PreferenceResumeStore(compose.activity)
         val factory = FixtureEngineFactory { _, events -> FakeEngine(events).also(engines::add) }
-        compose.setContent { NextupAppUi(tv, store, factory) }
-        fun remote(label: String) {
-            val control = compose.onNodeWithContentDescription(label)
-            control.performSemanticsAction(SemanticsActions.RequestFocus)
-            control.assertIsFocused()
-            compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
-        }
-        if (tv) {
-            remote("Signal Coast details")
-            remote("Play")
-        } else {
-            compose.onNodeWithContentDescription("Signal Coast details").performClick()
-            compose.onNodeWithContentDescription("Sources").performClick()
-            compose.onNodeWithText("Play offline clip").performClick()
+        compose.setContent {
+            var active by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+            if (active) FixturePlayer(Signal, tv, store, factory, onExit = { active = false })
+            else Pill("Resume playback", tv) { active = true }
         }
         compose.onNodeWithTag("fixturePlayer").assertExists()
-        compose.onNodeWithText("Signal Coast · S2 E5").assertExists()
         compose.runOnIdle { engines.last().position = 12_345 }
         compose.onNodeWithText("Back").performSemanticsAction(SemanticsActions.OnClick)
-        compose.onNodeWithTag("fixturePlayer").assertDoesNotExist()
-        assertEquals(12_345L, PreferenceResumeStore(compose.activity).read(Signal.key))
+        assertEquals(12_345L, store.read(Signal.key))
         assertEquals(0L, store.read(PlaybackKey("signal", 2, 6)))
-
-        if (tv) remote("Play") else compose.onNodeWithContentDescription("Play").performClick()
-        compose.onNodeWithTag("fixturePlayer").assertExists()
+        compose.onNodeWithText("Resume playback").performClick()
         compose.runOnIdle {
             assertEquals(2, engines.size)
             assertTrue(engines.first().closed)

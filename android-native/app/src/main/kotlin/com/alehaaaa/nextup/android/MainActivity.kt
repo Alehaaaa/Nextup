@@ -5,6 +5,15 @@ import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.delay
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
@@ -41,7 +50,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
@@ -79,51 +87,132 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-internal fun NextupAppUi(tv: Boolean, storeOverride: ResumeStore? = null,
-                        fixtureFactory: FixtureEngineFactory = DefaultFixtureFactory, providerOverride: ProviderHub? = null) {
+internal fun NextupAppUi(tv: Boolean, providerOverride: ProviderHub? = null, catalogOverride: Cinemeta? = null,
+                         showWelcome: Boolean? = null) {
     val context = LocalContext.current
-    val store = remember(context, storeOverride) { storeOverride ?: PreferenceResumeStore(context) }
     val providers = remember(context, providerOverride) { providerOverride ?: ProviderHub.production(context) }
-    MaterialTheme(colorScheme = darkColorScheme(primary = Tint, background = Ink, onBackground = Paper, surface = Ink, onSurface = Paper)) {
-        if (tv) TelevisionTheme(colorScheme = televisionColors(primary = Tint)) { NextupPreview(true, store, fixtureFactory, providers) }
-        else NextupPreview(false, store, fixtureFactory, providers)
+    val cinemeta = remember(context, catalogOverride) { catalogOverride ?: Cinemeta.production(context) }
+    val settings = remember(context) { AndroidPreferences(context) }
+    val resume = remember(context) { PreferenceResumeStore(context) }
+    MaterialTheme(colorScheme = darkColorScheme(primary = Tint, background = Ink, onBackground = Paper, surface = Ink,
+        onSurface = Paper, onSurfaceVariant = Muted, surfaceContainer = Color(0xFF202029))) {
+        Surface(color = Ink, contentColor = Paper) {
+            if (tv) TelevisionTheme(colorScheme = televisionColors(primary = Tint)) {
+                NextupLibrary(true, providers, cinemeta, settings, resume, showWelcome)
+            } else NextupLibrary(false, providers, cinemeta, settings, resume, showWelcome)
+        }
     }
 }
 
-private val DefaultFixtureFactory = FixtureEngineFactory { context, events -> PlatformFixtureEngine(context, events) }
-
-private data class Title(val id: String, val name: String, val year: String, val kind: String, val length: String, val genres: String, val ratings: List<Score>, val description: String, val art: Int)
+private data class Title(val media: CinemaTitle, val ratings: List<Score> = emptyList()) {
+    val id get() = media.key
+    val name get() = media.name
+    val year get() = media.year
+    val length get() = media.episodes.map { it.season }.distinct().count { it > 0 }.let {
+        if (it > 0) "$it " + if (it == 1) "Season" else "Seasons" else media.runtime.orEmpty()
+    }
+    val genres get() = media.genres.joinToString(" · ")
+    val description get() = media.description
+}
 private data class Score(val provider: String, val value: String, val icon: Int)
-private fun previewScores(imdb: String, rottenTomatoes: String, metacritic: String) = listOf(
-    Score("IMDb", imdb, R.drawable.rating_imdb),
-    Score("Rotten Tomatoes", rottenTomatoes, R.drawable.rating_rt),
-    Score("Metacritic", metacritic, R.drawable.rating_meta),
-)
-private val titles = listOf(
-    Title("signal", "Signal Coast", "2026", "Series", "2 Seasons", "Mystery · Thriller", previewScores("8.3", "87%", "76"), "A lighthouse keeper picks up a radio signal from a ship that vanished years ago.", R.drawable.preview_signal),
-    Title("orbit", "Low Orbit", "2025", "Movie", "1h 42m", "Sci-fi · Drama", previewScores("7.8", "81%", "71"), "Two engineers have one night to bring a research satellite home.", R.drawable.preview_orbit),
-    Title("road", "The River Road", "2026", "Movie", "1h 29m", "Drama · Adventure", previewScores("7.5", "79%", "66"), "Following a lost map changes a quiet summer.", R.drawable.preview_road),
-    Title("night", "Night Crossing", "2025", "Series", "1 Season", "Thriller · Drama", previewScores("8.1", "85%", "74"), "A stranger boards the last train out of the city.", R.drawable.preview_night),
-)
 private val phoneDestinations = listOf("Home", "Discover", "Search", "Downloads", "Settings")
 private val televisionDestinations = listOf("Home", "Discover", "Downloads", "Settings")
 
+private suspend fun <T> attempt(block: suspend () -> T): T? = try { block() }
+catch (e: CancellationException) { throw e }
+catch (_: Exception) { null }
+
 @Composable
-private fun NextupPreview(tv: Boolean, resume: ResumeStore, fixtureFactory: FixtureEngineFactory, providers: ProviderHub) {
+private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemeta,
+                          settings: AndroidPreferences, resume: ResumeStore, showWelcome: Boolean?) {
     var route by rememberSaveable { mutableStateOf("Home") }
-    var id by rememberSaveable { mutableStateOf<String?>(null) }
+    var subsection by rememberSaveable { mutableStateOf<String?>(null) }
+    var welcome by rememberSaveable { mutableStateOf(showWelcome ?: !settings.welcomed) }
+    var selected by remember { mutableStateOf<CinemaTitle?>(null) }
+    var detailed by remember { mutableStateOf<CinemaTitle?>(null) }
+    var metaFailed by remember { mutableStateOf(false) }
+    var extraScores by remember { mutableStateOf<List<ScoreValue>>(emptyList()) }
     var focusKey by rememberSaveable { mutableStateOf("") }
     var page by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
-    var saved by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var active by remember { mutableStateOf<PlaybackTarget?>(null) }
-    var sources by remember { mutableStateOf<PlaybackTarget?>(null) }
+    var savedItems by remember { mutableStateOf(settings.savedTitles()) }
+    var movies by remember { mutableStateOf<List<CinemaTitle>>(emptyList()) }
+    var shows by remember { mutableStateOf<List<CinemaTitle>>(emptyList()) }
+    var loads by remember { mutableIntStateOf(0) }
     var connectionChange by remember { mutableIntStateOf(0) }
     var liveTmdb by remember { mutableStateOf(false) }
-    LaunchedEffect(providers, connectionChange) {
-        liveTmdb = try { providers.connected(ConnectionSlot.TMDB) } catch (_: ProviderFailure) { false }
+    var browsingTmdb by rememberSaveable { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var catalogFailed by remember { mutableStateOf(false) }
+    var searchItems by remember { mutableStateOf<List<CinemaTitle>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var searchFailed by remember { mutableStateOf(false) }
+    var pendingSource by remember { mutableStateOf<PlaybackTarget?>(null) }
+    var picking by remember { mutableStateOf<PlaybackTarget?>(null) }
+    var playing by remember { mutableStateOf<Pair<PlaybackTarget, Uri>?>(null) }
+    var sourceError by remember { mutableStateOf(false) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = picking
+        picking = null
+        if (uri != null && target != null) {
+            pendingSource = null
+            playing = target to uri
+        }
     }
-    val title = titles.firstOrNull { it.id == id }
+    LaunchedEffect(cinemeta, loads) {
+        loading = true
+        catalogFailed = false
+        supervisorScope {
+            val m = async { attempt { cinemeta.catalog(CinemaKind.Movie) } }
+            val t = async { attempt { cinemeta.catalog(CinemaKind.Series) } }
+            val movieResult = m.await()
+            val showResult = t.await()
+            movieResult?.let { movies = it }
+            showResult?.let { shows = it }
+            catalogFailed = movieResult == null || showResult == null
+        }
+        loading = false
+    }
+    LaunchedEffect(route, query, cinemeta) {
+        searchItems = emptyList(); searchFailed = false
+        searching = route == "Search" && query.isNotBlank()
+        if (!searching) return@LaunchedEffect
+        delay(300)
+        supervisorScope {
+            val m = async { attempt { cinemeta.catalog(CinemaKind.Movie, query) } }
+            val t = async { attempt { cinemeta.catalog(CinemaKind.Series, query) } }
+            val a = m.await(); val b = t.await()
+            searchItems = a.orEmpty() + b.orEmpty()
+            searchFailed = a == null || b == null
+        }
+        searching = false
+    }
+    LaunchedEffect(providers, connectionChange) {
+        liveTmdb = attempt { providers.connected(ConnectionSlot.TMDB) } ?: false
+    }
+    LaunchedEffect(selected?.key, cinemeta, loads) {
+        val item = selected ?: return@LaunchedEffect
+        detailed = null; metaFailed = false
+        detailed = attempt { cinemeta.details(item) }
+        metaFailed = detailed == null
+    }
+    LaunchedEffect(selected?.key, providers, connectionChange) {
+        extraScores = emptyList()
+        selected?.let { extraScores = attempt { providers.ratings(it.id) }.orEmpty() }
+    }
+    fun display(item: CinemaTitle, extra: List<ScoreValue> = emptyList()): Title {
+        val values = extra.associate { it.name to it.display }
+        val ordered = listOfNotNull(
+            (values["IMDb"] ?: item.imdb)?.let { Score("IMDb", it, R.drawable.rating_imdb) },
+            values["Rotten Tomatoes"]?.let { Score("Rotten Tomatoes", it, R.drawable.rating_rt) },
+            values["Metacritic"]?.let { Score("Metacritic", it, R.drawable.rating_meta) },
+        )
+        return Title(item, ordered.filter { settings.flag("rating-${it.provider}", true) })
+    }
+
+    val title = selected?.let { item -> display(detailed?.takeIf { it.key == item.key } ?: item, extraScores) }
+    val spotlight = (shows.take(3) + movies.take(3)).map { display(it) }
+    val saved = savedItems.map { it.key }
     val heroFocus = remember { FocusRequester() }
     val detailFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
@@ -131,38 +220,50 @@ private fun NextupPreview(tv: Boolean, resume: ResumeStore, fixtureFactory: Fixt
     val spotlightInfoFocus = remember { FocusRequester() }
     val railFocus = remember { FocusRequester() }
     val homeState = rememberLazyListState()
-    fun open(item: Title, key: String) { focusKey = key; id = item.id }
+    fun open(item: Title, key: String) {
+        focusKey = key
+        extraScores = emptyList()
+        detailed = null
+        metaFailed = false
+        selected = item.media
+    }
     fun toggle(item: Title) {
-        saved = ArrayList(if (item.id in saved) saved.filterNot { it == item.id } else saved + item.id)
+        savedItems = if (item.id in saved) savedItems.filterNot { it.key == item.id } else savedItems + item.media
+        settings.saveTitles(savedItems)
     }
-    fun target(item: Title, key: PlaybackKey? = null): PlaybackTarget {
-        val mediaKey = key ?: resume.latest(item.id) ?: when (item.id) {
-            "signal" -> PlaybackKey(item.id, 2, 5)
-            "night" -> PlaybackKey(item.id, 1, 3)
-            else -> PlaybackKey(item.id)
-        }
-        val label = mediaKey.season?.let { "S$it E${mediaKey.episode}" }
-        return PlaybackTarget(mediaKey, item.name, label)
+    fun source(item: Title, episode: CinemaEpisode? = null) {
+        val key = episode?.let { PlaybackKey(item.id, it.season, it.number) }
+            ?: resume.latest(item.id) ?: PlaybackKey(item.id)
+        pendingSource = PlaybackTarget(key, item.name, key.season?.let { "S$it E${key.episode}" })
     }
-    active?.let { playing ->
-        FixturePlayer(playing, tv, resume, fixtureFactory, onExit = { active = null })
+    fun go(destination: String, section: String? = null) {
+        selected = null; route = destination; subsection = section; browsingTmdb = false; focusKey = ""
+    }
+    fun finishWelcome(section: String? = null) {
+        settings.welcomed = true; welcome = false
+        if (section != null) go("Settings", section)
+    }
+    playing?.let { (target, uri) ->
+        val factory = remember(uri) { FixtureEngineFactory { context, events -> PlatformMediaEngine(context, events, uri) } }
+        FixturePlayer(target, tv, resume, factory, onExit = { playing = null })
         return
     }
     BackHandler(title != null || route != "Home") {
-        if (title != null) id = null else { route = "Home"; focusKey = "" }
+        when {
+            title != null -> selected = null
+            subsection != null -> subsection = null
+            else -> go("Home")
+        }
     }
-    sources?.let { entry ->
-        val sourceFocus = remember { FocusRequester() }
-        AlertDialog(onDismissRequest = { sources = null }, title = { Text("Sources") },
-            text = { Text("This preview uses a bundled test clip. No provider account is connected.") },
-            confirmButton = {
-                Pill("Play offline clip", tv, if (tv) Modifier.focusRequester(sourceFocus) else Modifier) {
-                    sources = null
-                    active = entry
-                }
-                LaunchedEffect(tv) { if (tv) { withFrameNanos { }; sourceFocus.requestFocus() } }
-            },
-            dismissButton = { Pill("Cancel", tv) { sources = null } })
+    pendingSource?.let {
+        AlertDialog(onDismissRequest = { pendingSource = null; sourceError = false }, title = { Text("Sources") },
+            text = { Text(if (sourceError) "This device has no video file picker." else
+                "Cinemeta provides catalog information, not streams. Choose a video file you own, or browse ready files in Connections.") },
+            confirmButton = { Pill("Choose video file", tv) {
+                try { picking = it; pickFile.launch(arrayOf("video/*")) }
+                catch (_: android.content.ActivityNotFoundException) { picking = null; sourceError = true }
+            } },
+            dismissButton = { Pill("Connections", tv) { pendingSource = null; sourceError = false; go("Settings", "Connections") } })
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink)) {
         val pageHeight = maxHeight
@@ -174,111 +275,140 @@ private fun NextupPreview(tv: Boolean, resume: ResumeStore, fixtureFactory: Fixt
             landscape -> 325.dp
             else -> (pageHeight * .72f).coerceAtLeast(480.dp)
         }
-        val nav = if (title == null && !tv) 90.dp else 18.dp
+        val nav = if (title == null && !tv) 102.dp else 22.dp
         val side = if (tv) 44.dp else 20.dp
         if (title != null) {
             key(title.id) {
-                var season by rememberSaveable { mutableIntStateOf(target(title).key.season ?: 1) }
+                val seasons = title.media.episodes.map { it.season }.distinct()
+                var selectedSeason by rememberSaveable { mutableStateOf(resume.latest(title.id)?.season ?: -1) }
+                val season = selectedSeason.takeIf { it in seasons } ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()
+                val defaultEpisode = resume.latest(title.id)?.let { last ->
+                    title.media.episodes.firstOrNull { it.season == last.season && it.number == last.episode }
+                } ?: title.media.episodes.firstOrNull { it.season == season && !it.upcoming }
                 LazyColumn(contentPadding = PaddingValues(bottom = nav)) {
                     item {
                         Hero(title, tv, detailsHeight, panoramic = tv || landscape, details = true, page = 0, saved = title.id in saved,
-                            play = { active = target(title) }, save = { toggle(title) },
-                            info = { sources = target(title) }, back = { id = null },
+                            play = { source(title, defaultEpisode) }, save = { toggle(title) },
+                            info = { source(title, defaultEpisode) }, back = { selected = null },
                             primaryFocus = if (tv) Modifier.focusRequester(detailFocus) else Modifier)
                     }
-                    if (title.kind == "Series") {
+                    if (title.media.kind == CinemaKind.Series) {
                         item { Section("Episodes", side) }
-                        item {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = side), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                listOf(1, 2).take(if (title.id == "signal") 2 else 1).forEach { number ->
-                                    Pill("Season $number", tv, chosen = season == number) { season = number }
+                        if (seasons.isNotEmpty()) {
+                            item {
+                                LazyRow(contentPadding = PaddingValues(horizontal = side), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    items(seasons) { number ->
+                                        Pill(if (number == 0) "Specials" else "Season $number", tv, chosen = season == number) { selectedSeason = number }
+                                    }
                                 }
                             }
+                            item { CinemaEpisodeRail(title.media.episodes.filter { it.season == season }, title, tv, side, settings.flag("hideSpoilers", false),
+                                watched = { resume.read(PlaybackKey(title.id, it.season, it.number)) > 0 }) { source(title, it) } }
+                        } else item {
+                            if (metaFailed) Pill("Retry episode details", tv, Modifier.padding(horizontal = side)) { loads++ }
+                            else Text(if (detailed == null) "Loading episodes…" else "No episodes listed.", Modifier.padding(horizontal = side))
                         }
-                        item { FixtureEpisodeRail(title, season, tv, side) { episode ->
-                            active = target(title, PlaybackKey(title.id, season, episode))
-                        } }
                     }
-                    item { Section("More Like This", side) }
-                    item { MediaRail("related", titles.filterNot { it.id == id }, tv, side, false, saved, "", railFocus, { open(it, "") }, ::toggle) }
                 }
             }
         } else if (route == "Home") {
+            val resumedItems = (savedItems + movies + shows).distinctBy { it.key }.map { display(it) }.filter { resume.latest(it.id) != null }
             LazyColumn(state = homeState, contentPadding = PaddingValues(bottom = nav)) {
-                item(key = "spotlight") {
+                if (spotlight.isNotEmpty() && settings.flag("homeSpotlight", true)) item(key = "spotlight") {
+                    val current = page.coerceIn(0, spotlight.lastIndex)
                     if (tv) {
-                        Hero(titles[page], true, heroHeight, true, false, page, titles[page].id in saved,
-                            play = { active = target(titles[page]) },
-                            save = { toggle(titles[page]) }, info = { open(titles[page], "spotlight") },
+                        val item = spotlight[current]
+                        Hero(item, true, heroHeight, true, false, current, item.id in saved,
+                            play = { source(item) }, save = { toggle(item) }, info = { open(item, "spotlight") },
                             primaryFocus = Modifier.focusRequester(heroFocus), infoFocus = Modifier.focusRequester(spotlightInfoFocus),
-                            previous = { page = (page + titles.lastIndex) % titles.size },
-                            next = { page = (page + 1) % titles.size }, openArt = { open(titles[page], "spotlight") })
+                            previous = { page = (current + spotlight.lastIndex) % spotlight.size },
+                            next = { page = (current + 1) % spotlight.size }, spotlightCount = spotlight.size)
                     } else {
-                        val pager = rememberPagerState(initialPage = page) { titles.size }
+                        val pager = rememberPagerState(initialPage = current) { spotlight.size }
                         val scope = rememberCoroutineScope()
                         LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { page = it } }
-                        HorizontalPager(state = pager) { p ->
-                            val item = titles[p]
-                            Hero(item, false, heroHeight, landscape, false, p, item.id in saved,
-                                play = { active = target(item) },
-                                save = { toggle(item) }, info = { open(item, "spotlight") }, openArt = { open(item, "spotlight") },
-                                previous = { if (p > 0) scope.launch { pager.animateScrollToPage(p - 1) } },
-                                next = { if (p < titles.lastIndex) scope.launch { pager.animateScrollToPage(p + 1) } })
+                        HorizontalPager(state = pager) { index ->
+                            spotlight.getOrNull(index)?.let { item ->
+                                Hero(item, false, heroHeight, landscape, false, index, item.id in saved,
+                                    play = { source(item) }, save = { toggle(item) }, info = { open(item, "spotlight") }, openArt = { open(item, "spotlight") },
+                                    previous = { if (index > 0) scope.launch { pager.animateScrollToPage(index - 1) } },
+                                    next = { if (index < spotlight.lastIndex) scope.launch { pager.animateScrollToPage(index + 1) } },
+                                    spotlightCount = spotlight.size)
+                            }
                         }
                     }
                 }
-                item(key = "resume") {
-                    Section("Continue Watching", side)
-                    val items = titles.sortedByDescending { resume.read(target(it).key) > 0 }.let { ordered ->
-                        ordered.filter { resume.read(target(it).key) > 0 } + listOf(titles[0], titles[3], titles[1]).filter { resume.read(target(it).key) == 0L }
+                if (loading || catalogFailed) item {
+                    Box(Modifier.padding(start = side, end = side, top = if (spotlight.isEmpty()) 95.dp else 0.dp)) {
+                        if (loading) Text("Loading Cinemeta…")
+                        else Pill("Retry Cinemeta", tv) { loads++ }
                     }
-                    val progress = items.mapNotNull { item ->
-                        val entry = target(item)
-                        val position = resume.read(entry.key).takeIf { it > 0 } ?: return@mapNotNull null
-                        val left = ((45_000 - position).coerceAtLeast(0) + 999) / 1000
-                        item.id to (listOfNotNull(entry.episodeLabel, "$left sec left").joinToString(" · ") to
-                            (position / 45_000f).coerceIn(0f, 1f))
-                    }.toMap()
-                    MediaRail("resume", items, tv, side, true, saved, focusKey, railFocus,
-                        { open(it, "resume-${it.id}") }, ::toggle, progress)
                 }
-                if (saved.isNotEmpty()) item(key = "watchlist") {
+                if (resumedItems.isNotEmpty() && settings.flag("homeContinue", true)) item(key = "resume") {
+                    Section("Continue Watching", side)
+                    MediaRail("resume", resumedItems, tv, side, true, saved, focusKey, railFocus, { open(it, "resume-${it.id}") }, ::toggle)
+                }
+                if (saved.isNotEmpty() && settings.flag("homeWatchlist", true)) item(key = "watchlist") {
                     Section("Watchlist", side)
-                    MediaRail("watchlist", titles.filter { it.id in saved }, tv, side, false, saved, focusKey, railFocus, { open(it, "watchlist-${it.id}") }, ::toggle)
+                    MediaRail("watchlist", savedItems.map { display(it) }, tv, side, false, saved, focusKey, railFocus, { open(it, "watchlist-${it.id}") }, ::toggle)
                 }
-                item(key = "discover") {
-                    Section("Discover", side)
-                    MediaRail("discover", titles.drop(1) + titles.first(), tv, side, false, saved, focusKey, railFocus, { open(it, "discover-${it.id}") }, ::toggle)
+                if (movies.isNotEmpty() && settings.flag("homeMovies", true)) item(key = "movies") {
+                    Section("Popular Movies", side)
+                    MediaRail("movies", movies.map { display(it) }, tv, side, false, saved, focusKey, railFocus, { open(it, "movies-${it.id}") }, ::toggle)
+                }
+                if (shows.isNotEmpty() && settings.flag("homeSeries", true)) item(key = "series") {
+                    Section("Popular Series", side)
+                    MediaRail("series", shows.map { display(it) }, tv, side, false, saved, focusKey, railFocus, { open(it, "series-${it.id}") }, ::toggle)
                 }
             }
         } else {
-            LazyColumn(Modifier.testTag("route-$route"), contentPadding = PaddingValues(top = if (tv) 86.dp else 52.dp, bottom = nav)) {
-                item { Section(route, side) }
+            LazyColumn(Modifier.testTag("route-$route").fillMaxSize().statusBarsPadding(),
+                contentPadding = PaddingValues(top = if (tv) 76.dp else 14.dp, bottom = nav)) {
+                item {
+                    if (subsection != null) Row(Modifier.padding(start = side), verticalAlignment = Alignment.CenterVertically) {
+                        BackAction(tv) { subsection = null }
+                        Section(subsection.orEmpty(), 12.dp)
+                    } else Section(route, side)
+                }
                 when (route) {
                     "Search", "Discover" -> {
                         if (route == "Search") item {
-                            OutlinedTextField(query, { query = it }, label = { Text("Search titles") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(side))
+                            OutlinedTextField(query, { query = it }, label = { Text("Search titles") }, singleLine = true,
+                                modifier = Modifier.fillMaxWidth().padding(side))
                         }
-                        if (liveTmdb) item("live-tmdb") {
+                        if (liveTmdb) item {
+                            Pill(if (browsingTmdb) "Use Cinemeta" else "Use TMDB", tv, Modifier.padding(horizontal = side, vertical = 6.dp)) {
+                                browsingTmdb = !browsingTmdb
+                            }
+                        }
+                        if (liveTmdb && browsingTmdb) item("live-tmdb") {
                             Box(Modifier.padding(horizontal = side, vertical = 10.dp)) {
                                 LiveCatalogPanel(providers, tv, query.takeIf { route == "Search" }, connectionChange)
                             }
                         } else {
-                            val results = if (route == "Search") titles.filter { it.name.contains(query.trim(), ignoreCase = true) } else titles
-                            if (results.isEmpty()) item { Text("No matching titles", Modifier.padding(side)) }
-                            else item { MediaRail(route, results, tv, side, false, saved, focusKey, railFocus, { open(it, "$route-${it.id}") }, ::toggle) }
-                            item { Text("Connect TMDB in Settings to use the live catalog.", Modifier.padding(side), color = Muted) }
+                            val results = if (route == "Search") searchItems else movies + shows
+                            if ((route == "Search" && searching) || (route == "Discover" && loading)) item { Text("Loading Cinemeta…", Modifier.padding(side)) }
+                            if (route == "Search" && query.isNotBlank() && results.isEmpty() && !searching) item {
+                                Text(if (searchFailed) "Couldn’t search Cinemeta. Check your connection." else "No matching titles.", Modifier.padding(side))
+                            }
+                            if (route == "Discover" && !loading && catalogFailed) item { Pill("Retry Cinemeta", tv, Modifier.padding(horizontal = side)) { loads++ } }
+                            CinemaKind.entries.forEach { kind ->
+                                val entries = results.filter { it.kind == kind }
+                                if (entries.isNotEmpty()) item(kind.path) {
+                                    Section(kind.label, side)
+                                    MediaRail(kind.path, entries.map { display(it) }, tv, side, false, saved, focusKey, railFocus,
+                                        { open(it, "${kind.path}-${it.id}") }, ::toggle)
+                                }
+                            }
                         }
                     }
-                    "Downloads" -> item { Text("No offline titles in this preview.", Modifier.padding(side)) }
-                    "Settings" -> {
-                        item {
-                            Box(Modifier.padding(horizontal = side, vertical = 10.dp)) { UpdatesPanel(tv) }
-                        }
-                        item {
+                    "Downloads" -> item { Text("No downloads on this device.", Modifier.padding(side)) }
+                    "Settings" -> item {
                         Box(Modifier.padding(horizontal = side, vertical = 10.dp)) {
-                            ConnectionsPanel(providers, tv) { connectionChange++ }
-                        }
+                            TrialSettings(subsection, tv, providers, cinemeta, settings, { subsection = it },
+                                { welcome = true }, { connectionChange++ }) { name, uri ->
+                                playing = PlaybackTarget(PlaybackKey("cloud-" + name.hashCode().toUInt()), name, null) to uri
+                            }
                         }
                     }
                 }
@@ -293,24 +423,17 @@ private fun NextupPreview(tv: Boolean, resume: ResumeStore, fixtureFactory: Fixt
                     televisionDestinations.forEach { destination ->
                         val destinationFocus = if (destination == "Settings") Modifier.focusRequester(settingsFocus)
                             .focusProperties { right = searchFocus } else Modifier
-                        Pill(destination, true, modifier = destinationFocus, chosen = destination == route, small = true) {
-                            route = destination
-                            focusKey = ""
-                        }
+                        Pill(destination, true, modifier = destinationFocus, chosen = destination == route, small = true) { go(destination) }
                     }
                 }
                 Box(Modifier.align(Alignment.TopEnd).padding(end = 44.dp, top = 16.dp)) {
                     SearchAction(chosen = route == "Search", modifier = Modifier.focusRequester(searchFocus)
-                        .focusProperties { left = settingsFocus }) {
-                        route = "Search"
-                        focusKey = ""
-                    }
+                        .focusProperties { left = settingsFocus }) { go("Search") }
                 }
-            }
-            else {
+            } else {
                 NavigationBar(Modifier.align(Alignment.BottomCenter), containerColor = Ink.copy(alpha = .97f), tonalElevation = 0.dp) {
                     phoneDestinations.forEach { destination ->
-                        NavigationBarItem(selected = destination == route, onClick = { route = destination; focusKey = "" },
+                        NavigationBarItem(selected = destination == route, onClick = { go(destination) },
                             icon = { NavMark(destination) }, label = { Text(destination, maxLines = 1, fontSize = 10.sp) },
                             colors = NavigationBarItemDefaults.colors(indicatorColor = Color(0xFF3B2D58), selectedIconColor = Tint, selectedTextColor = Paper, unselectedIconColor = Muted, unselectedTextColor = Muted))
                     }
@@ -318,21 +441,18 @@ private fun NextupPreview(tv: Boolean, resume: ResumeStore, fixtureFactory: Fixt
             }
         }
     }
-    LaunchedEffect(tv, id, route, focusKey) {
-        if (!tv) return@LaunchedEffect
+    if (welcome) TrialWelcome(tv, providers, dismiss = { finishWelcome() }, open = { finishWelcome(it) }) { connectionChange++ }
+    LaunchedEffect(tv, selected?.key, route, focusKey, spotlight.isNotEmpty(), welcome) {
+        if (!tv || welcome) return@LaunchedEffect
         withFrameNanos { }
         when {
             title != null -> runCatching { detailFocus.requestFocus() }
-            focusKey.isNotEmpty() && focusKey != "spotlight" -> {
-                if (!runCatching { railFocus.requestFocus() }.getOrDefault(false) && route == "Home") {
-                    val index = when {
-                        focusKey.startsWith("resume-") -> 1
-                        focusKey.startsWith("watchlist-") -> 2
-                        else -> if (saved.isEmpty()) 2 else 3
-                    }
-                    if (index < homeState.layoutInfo.totalItemsCount) homeState.scrollToItem(index)
-                    withFrameNanos { }
-                    runCatching { railFocus.requestFocus() }
+            focusKey.isNotEmpty() && focusKey != "spotlight" -> runCatching {
+                if (!railFocus.requestFocus() && route == "Home") {
+                    val key = focusKey.substringBefore('-')
+                    val visible = homeState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+                    visible?.let { homeState.scrollToItem(it.index) }
+                    withFrameNanos { }; railFocus.requestFocus()
                 }
             }
             route == "Home" -> runCatching {
@@ -345,7 +465,7 @@ private fun NextupPreview(tv: Boolean, resume: ResumeStore, fixtureFactory: Fixt
 @Composable
 private fun Hero(item: Title, tv: Boolean, height: androidx.compose.ui.unit.Dp, panoramic: Boolean, details: Boolean, page: Int, saved: Boolean,
                  play: () -> Unit, save: () -> Unit, info: () -> Unit, primaryFocus: Modifier = Modifier, infoFocus: Modifier = Modifier,
-                 back: (() -> Unit)? = null, previous: (() -> Unit)? = null, next: (() -> Unit)? = null, openArt: (() -> Unit)? = null) {
+                 back: (() -> Unit)? = null, previous: (() -> Unit)? = null, next: (() -> Unit)? = null, openArt: (() -> Unit)? = null, spotlightCount: Int = 0) {
     val centered = !tv && !panoramic
     val tvBackdropHeight = height * (if (details) .95f else .81f)
     val tvTitleClearance = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + (if (details) 70.dp else 76.dp)
@@ -359,7 +479,7 @@ private fun Hero(item: Title, tv: Boolean, height: androidx.compose.ui.unit.Dp, 
     Box(Modifier.fillMaxWidth().heightIn(min = height)) {
         val backdrop = if (tv) Modifier.fillMaxWidth().height(tvBackdropHeight).testTag("tvBackdrop") else Modifier.matchParentSize()
         Box(backdrop) {
-            Image(painterResource(item.art), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+            Artwork(item.media.backdrop ?: item.media.poster, Modifier.fillMaxSize(),
                 alignment = if (panoramic) Alignment.TopCenter else Alignment.CenterEnd)
             if (!centered) Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
                 0f to Ink.copy(alpha = .94f), .38f to Ink.copy(alpha = .64f), .77f to Color.Transparent)))
@@ -401,14 +521,14 @@ private fun Hero(item: Title, tv: Boolean, height: androidx.compose.ui.unit.Dp, 
                 Pill(if (details) "⋯" else "ⓘ", tv, modifier = infoFocus.then(infoKeys).width(48.dp),
                     label = if (details) "Sources" else "${item.name} details", click = info)
             }
-            if (!details) Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = if (tv) 6.dp else 0.dp), contentAlignment = Alignment.Center) {
+            if (!details && spotlightCount > 1) Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = if (tv) 6.dp else 0.dp), contentAlignment = Alignment.Center) {
                 Row(Modifier.testTag("spotlightDots").semantics {
-                    contentDescription = "Spotlight title ${page + 1} of ${titles.size}"
+                    contentDescription = "Spotlight title ${page + 1} of $spotlightCount"
                     customActions = listOfNotNull(
                         previous?.takeIf { tv || page > 0 }?.let { CustomAccessibilityAction("Previous Spotlight title") { it(); true } },
-                        next?.takeIf { tv || page < titles.lastIndex }?.let { CustomAccessibilityAction("Next Spotlight title") { it(); true } })
+                        next?.takeIf { tv || page < spotlightCount - 1 }?.let { CustomAccessibilityAction("Next Spotlight title") { it(); true } })
                 }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    titles.indices.forEach { p ->
+                    (0 until spotlightCount).forEach { p ->
                         Box(Modifier.size(width = if (p == page) 14.dp else 5.dp, height = 5.dp).clip(CircleShape).background(if (p == page) Paper else Muted.copy(alpha = .42f)))
                     }
                 }
@@ -425,15 +545,18 @@ private fun HeroMetadata(item: Title, inlineGenres: Boolean, centered: Boolean) 
     Column(verticalArrangement = Arrangement.spacedBy(3.dp),
         horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${item.year}  ·  ${item.length}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("16+", Modifier.testTag("heroCertification").border(1.dp, Muted.copy(alpha = .45f), RoundedCornerShape(4.dp))
-                .padding(horizontal = 4.dp), color = Muted, fontSize = 11.sp, maxLines = 1)
-            if (inlineGenres) {
-                Text("·", Modifier.clearAndSetSemantics {}, color = Muted, fontSize = 13.sp)
+            val facts = listOf(item.year, item.length).filter(String::isNotBlank).joinToString(" · ")
+            if (facts.isNotBlank()) Text(facts, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            item.media.certification?.let {
+                Text(it, Modifier.testTag("heroCertification").border(1.dp, Muted.copy(alpha = .45f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp), color = Muted, fontSize = 11.sp, maxLines = 1)
+            }
+            if (inlineGenres && item.genres.isNotBlank()) {
+                if (facts.isNotBlank()) Text("·", Modifier.clearAndSetSemantics {}, color = Muted, fontSize = 13.sp)
                 Text(item.genres, Modifier.testTag("heroGenres"), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (!inlineGenres) Text(item.genres, Modifier.testTag("heroGenres"), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!inlineGenres && item.genres.isNotBlank()) Text(item.genres, Modifier.testTag("heroGenres"), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -510,13 +633,11 @@ private fun Section(name: String, side: androidx.compose.ui.unit.Dp) {
 
 @Composable
 private fun MediaRail(key: String, items: List<Title>, tv: Boolean, side: androidx.compose.ui.unit.Dp, wide: Boolean,
-                      saved: List<String>, focusKey: String, focus: FocusRequester, open: (Title) -> Unit, toggle: (Title) -> Unit,
-                      fixtureProgress: Map<String, Pair<String, Float>> = emptyMap()) {
+                      saved: List<String>, focusKey: String, focus: FocusRequester, open: (Title) -> Unit, toggle: (Title) -> Unit) {
     LazyRow(contentPadding = PaddingValues(start = side, end = side, top = 2.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(items, key = { it.id }) { item ->
             val isSaved = item.id in saved
-            val progress = key == "resume"
-            val info = fixtureProgress[item.id]?.first ?: if (progress) when (item.id) { "signal" -> "S2 E5 · 32 min left"; "night" -> "S1 E3 · 18 min left"; else -> "41 min left" } else item.year
+            val info = item.year
             val w = if (wide) { if (tv) 224.dp else 171.dp } else { if (tv) 140.dp else 118.dp }
             val shape = RoundedCornerShape(10.dp)
             var focused by remember { mutableStateOf(false) }
@@ -528,13 +649,8 @@ private fun MediaRail(key: String, items: List<Title>, tv: Boolean, side: androi
                     customActions = listOf(CustomAccessibilityAction(if (isSaved) "Remove from watchlist" else "Add to watchlist") { toggle(item); true })
                 }) {
                 Box(Modifier.fillMaxWidth().aspectRatio(if (wide) 1.78f else .67f).clip(shape)) {
-                    Image(painterResource(item.art), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-                    if (isSaved) Text("▮", Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = if (progress) 9.dp else 4.dp).clearAndSetSemantics {}, color = Paper, fontSize = 15.sp)
-                    if (progress) {
-                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(Color(0x99534C62))) {
-                            Box(Modifier.fillMaxWidth(fixtureProgress[item.id]?.second ?: when (item.id) { "night" -> .62f; "orbit" -> .59f; else -> .26f }).fillMaxHeight().background(Tint))
-                        }
-                    }
+                    Artwork(if (wide) item.media.backdrop ?: item.media.poster else item.media.poster, Modifier.matchParentSize())
+                    if (isSaved) Text("▮", Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 4.dp).clearAndSetSemantics {}, color = Paper, fontSize = 15.sp)
                 }
                 Text(item.name, Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp), fontWeight = FontWeight.SemiBold, color = Paper, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(info, Modifier.padding(start = 2.dp, bottom = 5.dp).clearAndSetSemantics {}, color = Muted, fontSize = 12.sp, maxLines = 1)
@@ -544,24 +660,29 @@ private fun MediaRail(key: String, items: List<Title>, tv: Boolean, side: androi
 }
 
 @Composable
-private fun FixtureEpisodeRail(title: Title, season: Int, tv: Boolean, side: androidx.compose.ui.unit.Dp, play: (Int) -> Unit) {
-    val episodeNumbers = when {
-        title.id == "signal" && season == 2 -> listOf(5, 6)
-        title.id == "night" -> listOf(3, 4)
-        else -> listOf(1, 2)
+private fun Artwork(url: String?, modifier: Modifier, alignment: Alignment = Alignment.Center) {
+    Box(modifier.background(Color(0xFF242331))) {
+        if (url != null) AsyncImage(url, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = alignment)
     }
-    LazyRow(contentPadding = PaddingValues(start = side, end = side, top = 2.dp, bottom = 16.dp),
+}
+
+@Composable
+private fun CinemaEpisodeRail(episodes: List<CinemaEpisode>, title: Title, tv: Boolean, side: androidx.compose.ui.unit.Dp,
+                              hideSpoilers: Boolean, watched: (CinemaEpisode) -> Boolean, play: (CinemaEpisode) -> Unit) {
+    LazyRow(contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(episodeNumbers, key = { it }) { episode ->
+        items(episodes, key = { it.number }) { episode ->
             val shape = RoundedCornerShape(10.dp)
             var focused by remember { mutableStateOf(false) }
-            val label = "Play season $season episode $episode"
+            val hidden = hideSpoilers && !watched(episode)
+            val label = if (episode.upcoming) "Episode ${episode.number}, upcoming" else "Play season ${episode.season} episode ${episode.number}"
             Column(Modifier.width(if (tv) 224.dp else 171.dp).onFocusChanged { focused = it.isFocused }
                 .clip(shape).border(2.dp, if (tv && focused) Tint else Color.Transparent, shape)
-                .clickable(role = Role.Button) { play(episode) }.semantics { contentDescription = label }) {
-                Image(painterResource(title.art), null, Modifier.fillMaxWidth().aspectRatio(1.78f).clip(shape),
-                    contentScale = ContentScale.Crop)
-                Text("Episode $episode", Modifier.padding(5.dp).clearAndSetSemantics {}, color = Paper, fontSize = 13.sp)
+                .clickable(enabled = !episode.upcoming, role = Role.Button) { play(episode) }.semantics { contentDescription = label }) {
+                Artwork(if (hidden) title.media.backdrop else episode.image ?: title.media.backdrop,
+                    Modifier.fillMaxWidth().aspectRatio(1.78f).clip(shape))
+                Text(if (hidden) "Episode ${episode.number}" else "${episode.number}. ${episode.name}",
+                    Modifier.padding(5.dp), color = Paper, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }

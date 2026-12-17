@@ -30,11 +30,10 @@ class ProviderScreenTest {
                 else -> error("Unexpected path")
             }
         }, null, Dispatchers.Main.immediate)
-        compose.setContent { NextupAppUi(false, providerOverride = hub) }
-        compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Replace TMDB key").assertExists()
-        compose.onNodeWithText("Connect AllDebrid").assertExists()
+        compose.setContent { NextupAppUi(false, providerOverride = hub, catalogOverride = screenshotCatalog(), showWelcome = false) }
         compose.onNodeWithText("Discover").performClick()
+        compose.waitUntil(7_500) { compose.onAllNodesWithText("Use TMDB").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Use TMDB").performClick()
         compose.onNodeWithTag("liveCatalog").assertExists()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Fixture Movie · 2025").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Fixture Movie · 2025").performClick()
