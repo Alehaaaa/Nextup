@@ -3,13 +3,13 @@
   "channel": "android-trial",
   "applicationId": "com.alehaaaa.nextup.android.trial",
   "release": {
-    "tag": "android-trial-v0.1.0-alpha06",
-    "versionName": "0.1.0-alpha06",
-    "versionCode": 6,
+    "tag": "android-trial-v0.1.0-alpha07",
+    "versionName": "0.1.0-alpha07",
+    "versionCode": 7,
     "minSdk": 28,
     "certificateSha256": "29cea222a61e3a3043e71749eaaa43b5d52e811ee2e75a9b62e7413a490c30d9",
-    "sha256": "9e8b4a9cca936909be6295deee0afa677b267bebf5d754342cf40cd9ba1d3781",
-    "releasePage": "https://github.com/Alehaaaa/Nextup/releases/tag/android-trial-v0.1.0-alpha06",
-    "apkUrl": "https://github.com/Alehaaaa/Nextup/releases/download/android-trial-v0.1.0-alpha06/Nextup-Android-Trial-0.1.0-alpha06.apk"
+    "sha256": "82684a7b12c3fa806296a400386dacbc5740a456810c2010b7a86dda733bb229",
+    "releasePage": "https://github.com/Alehaaaa/Nextup/releases/tag/android-trial-v0.1.0-alpha07",
+    "apkUrl": "https://github.com/Alehaaaa/Nextup/releases/download/android-trial-v0.1.0-alpha07/Nextup-Android-Trial-0.1.0-alpha07.apk"
   }
 }
