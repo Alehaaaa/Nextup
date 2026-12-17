@@ -1,3 +1,6 @@
+import { androidConfigured, androidReceiptRoute } from "./android-receipts.mjs";
+export { AndroidTrialReceipts } from "./android-receipts.mjs";
+
 const MAX_BODY = 1024;
 const INVITE = /^[A-Z]{5,64}(?![\s\S])/;
 const PROVIDER = /^[A-Za-z0-9_-]+(?![\s\S])/;
@@ -78,7 +81,9 @@ export default {
     try {
       const url = new URL(request.url);
       if (url.protocol !== "https:") return output(400, {code: "https_required"});
-      if (url.pathname === "/healthz" && request.method === "GET" && !url.search) return output(200, {version: 3});
+      if (url.pathname === "/healthz" && request.method === "GET" && !url.search) return output(200, androidConfigured(env) ? {version: 3, androidReceipts: 1} : {version: 3});
+      const android = await androidReceiptRoute(request, env, url);
+      if (android) return android;
       if (url.pathname !== "/v2/activate" || url.search) return output(404, {code: "unknown_route"});
       if (request.method !== "POST") return output(405, {code: "invalid"}, {"Allow": "POST"});
       const allDebrid = env.ALLDEBRID_TRIAL_KEY;

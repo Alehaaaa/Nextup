@@ -6,6 +6,11 @@ on:
       - "workers/nextup-owner-invite/**"
       - "scripts/trial/**"
   workflow_dispatch:
+    inputs:
+      worker_only:
+        description: Deploy the shared trial Worker without building a Mac artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +22,7 @@ concurrency:
 jobs:
   build:
     name: Build Mac trial
-    if: github.ref == 'refs/heads/mac/trial'
+    if: github.ref == 'refs/heads/mac/trial' && github.event_name == 'workflow_dispatch' && !inputs.worker_only
     runs-on: macos-26-intel
     timeout-minutes: 90
     steps:
@@ -74,6 +79,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify Android receipts and legacy Mac response with synthetic inputs
+        run: node --test scripts/trial/android-receipts.test.mjs
       - name: Provision encrypted Worker secrets and deploy
         working-directory: workers/nextup-owner-invite
         env:

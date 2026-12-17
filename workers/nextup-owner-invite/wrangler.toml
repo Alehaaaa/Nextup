@@ -6,3 +6,19 @@ preview_urls = false
 
 [observability]
 enabled = false
+
+[[durable_objects.bindings]]
+name = "ANDROID_TRIAL_RECEIPTS"
+class_name = "AndroidTrialReceipts"
+
+[[migrations]]
+tag = "android-trial-receipts-v1"
+new_sqlite_classes = ["AndroidTrialReceipts"]
+
+[[ratelimits]]
+name = "ANDROID_TRIAL_RATE"
+namespace_id = "1762903816"
+
+  [ratelimits.simple]
+  limit = 30
+  period = 60
