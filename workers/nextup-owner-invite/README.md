@@ -1,9 +1,9 @@
-# Nextup Mac trial
-This private owner pilot uses a regular free Cloudflare Worker. No Zero Trust, card, custom domain, or provider traffic proxy.
+# Nextup Mac and Android trial
+This private owner pilot uses a regular free Cloudflare Worker. No Zero Trust, card, custom domain, or media streaming proxy.
 
-GitHub Actions environment: `nextup-trial`; branch: `mac/panot-pilot`.
+GitHub Actions environment: `nextup-trial`; branch: `mac/trial`.
 - Environment variable: `CLOUDFLARE_ACCOUNT_ID`.
-- Encrypted environment secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts Edit), `ALLDEBRID_TRIAL_KEY`, `OMDB_TRIAL_KEY`.
+- Encrypted environment secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts Edit), `ALLDEBRID_TRIAL_KEY`, `OMDB_TRIAL_KEY`, `TMDB_READ_ACCESS_TOKEN`.
 - Set encrypted `NEXTUP_TRIAL_INVITE_CODE` directly on the Worker (5–64 uppercase letters). The shared private pilot PIN is server configuration, never an app constant. Deployments preserve this binding.
 
 The native build receives only the Worker URL. There is a single visible code entry and no manual pairing. The code is a private bearer invite, not single-use; rotate it after the pilot. After 30 days, the app removes the local trial Keychain copies; this does not revoke the keys at either provider. Rotate the private test credentials before any wider rollout.
@@ -40,10 +40,18 @@ these Worker/workflow files and its appcast isn't changed.
    `ANDROID_TRIAL_GATEWAY_ORIGIN` to this same HTTPS Worker origin for Android
    release builds (no path, secret, or query). Never implement Android against
    the legacy Mac /v2/activate route.
-4. Existing Mac requests remain unchanged. Android /v1/activate returns only an
-   opaque receipt and a UTC expiration, /v1/status checks it, and /v1/ratings
-   proxies only validated IMDb IDs to OMDb and returns whitelisted ratings.
-   The Android worker has no stream resolver or account-library proxy.
+4. Existing Mac requests remain unchanged. Android /v1/activate returns
+   an opaque receipt, a UTC expiration, and metadata capability booleans.
+   /v1/status verifies the receipt and refreshes the same capability booleans,
+   so an existing Android installation does not need to activate again when
+   metadata support is deployed. /v1/ratings whitelists OMDb ratings.
+   /v1/tmdb/3/... allows only known read-only metadata routes (trending,
+   search, title details, seasons, external IDs, credits, person details,
+   recommendations, similar titles, and clip/video lists), only with an
+   unexpired Android receipt. Both metadata services reuse the existing
+   Worker-only encrypted provider bindings. No upstream token, account
+   endpoint, or stream resolver is exposed. The Worker limits TMDB by receipt
+   hash and does not forward upstream cookies, errors, or headers.
 
 Both Android and legacy Mac activations share rate limits: at most five
 attempts per network IP and twenty across the Worker per fixed UTC minute,

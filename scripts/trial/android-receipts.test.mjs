@@ -66,7 +66,7 @@ test("Shared short code keeps Mac response unchanged; Android gives only receipt
   assert.equal((await activate(env, invite)).code, 401);
   const android = await activate(env, macInvite);
   assert.equal(android.code, 200);
-  assert.deepEqual(Object.keys(android.json).sort(), ["expiresAt", "token"]);
+  assert.deepEqual(Object.keys(android.json).sort(), ["expiresAt", "services", "token"]);
   assert.deepEqual((await request(env, "/healthz")).json, {version: 3, androidReceipts: 1, sharedTrialCode: true});
 });
 
@@ -95,7 +95,7 @@ test("Migration retains old valid receipts and the original server deadline with
   db.prepare("INSERT INTO entitlements VALUES (?, ?)").run(oldGen, oldExpiry);
   db.prepare("INSERT INTO receipts VALUES (?, ?)").run(hash(legacyToken), oldGen);
   assert.equal((await activate(env, invite)).code, 401);
-  assert.deepEqual((await status(env, legacyToken)).json, {expiresAt: oldExpiry});
+  assert.deepEqual((await status(env, legacyToken)).json, {expiresAt: oldExpiry, services: {tmdb: true, omdb: true}});
   const fresh = await activate(env);
   assert.equal(fresh.json.expiresAt, oldExpiry);
   mock.timers.setTime((oldExpiry + 1) * 1000);
@@ -116,7 +116,7 @@ test("Receipt is opaque, hashed in storage, shared expiry across restarts/device
   const a = await activate(env);
   assert.equal(a.code, 200);
   assert.match(a.json.token, /^[0-9a-f]{64}$/);
-  assert.deepEqual(Object.keys(a.json).sort(), ["expiresAt", "token"]);
+  assert.deepEqual(Object.keys(a.json).sort(), ["expiresAt", "services", "token"]);
   assert.equal(a.json.expiresAt, start + month);
   assert.match(a.headers.get("Cache-Control"), /no-store/);
   const [{token_hash, generation}] = db.prepare("SELECT * FROM receipts").all();
@@ -128,7 +128,7 @@ test("Receipt is opaque, hashed in storage, shared expiry across restarts/device
   const b = await activate(env);
   assert.notEqual(a.json.token, b.json.token);
   assert.equal(b.json.expiresAt, a.json.expiresAt);
-  assert.deepEqual((await status(env, b.json.token)).json, {expiresAt: start + month});
+  assert.deepEqual((await status(env, b.json.token)).json, {expiresAt: start + month, services: {tmdb: true, omdb: true}});
   mock.timers.setTime((start + month) * 1000);
   assert.equal((await status(env, a.json.token)).code, 410);
   assert.equal((await activate(env)).code, 410);
@@ -198,4 +198,102 @@ test("Mac and Android share strict activation limits across IPs and release afte
   assert.equal((await activate(env, macInvite, {"CF-Connecting-IP": "198.51.100.55"})).code, 429);
   mock.timers.setTime((start + 60) * 1000);
   assert.equal((await activate(env, macInvite, {"CF-Connecting-IP": "198.51.100.55"})).code, 200);
+});
+
+test("Receipt TMDB routes cover the typed catalog, titles, people and clips; only fixed upstream sees its key", async ({mock}) => {
+  const {env} = fixture(mock);
+  const routes = [
+    "/3/trending/all/week",
+    "/3/search/multi?query=Arrival&include_adult=false",
+    "/3/search/person?query=Jane+Doe",
+    "/3/find/tt2543164?external_source=imdb_id",
+    "/3/movie/329865?append_to_response=external_ids%2Ccredits",
+    "/3/movie/329865/credits",
+    "/3/movie/329865/external_ids",
+    "/3/movie/329865/recommendations?page=2",
+    "/3/movie/329865/similar",
+    "/3/tv/5/videos?language=en-US",
+    "/3/movie/329865/videos",
+    "/3/tv/5/aggregate_credits",
+    "/3/tv/5/season/0",
+    "/3/person/158",
+    "/3/person/158?append_to_response=combined_credits",
+    "/3/person/158/combined_credits",
+  ];
+  const seen = [];
+  mock.method(globalThis, "fetch", async (href, options) => {
+    const url = new URL(href);
+    assert.equal(url.origin, "https://api.themoviedb.org");
+    assert.equal(options.headers.Authorization, "Bearer synthetic.fixture.jwt");
+    assert.equal(options.redirect, "error");
+    if (url.pathname.startsWith("/3/search/")) assert.equal(url.searchParams.get("include_adult"), "false");
+    assert.equal(url.searchParams.has("api_key"), false);
+    seen.push(url.pathname);
+    return Response.json({results: [{id: 42}]}, {headers: {"Set-Cookie": "synthetic-cookie", "X-Internal": "private"}});
+  });
+  const activated = await activate(env);
+  assert.deepEqual(activated.json.services, {tmdb: true, omdb: true});
+  assert.equal(JSON.stringify(activated.json).includes("synthetic.fixture.jwt"), false);
+  assert.deepEqual((await status(env, activated.json.token)).json.services, {tmdb: true, omdb: true});
+  for (const route of routes) {
+    const result = await request(env, "/v1/tmdb" + route, {token: activated.json.token});
+    assert.equal(result.code, 200, route);
+    assert.deepEqual(result.json, {results: [{id: 42}]});
+    assert.equal(result.headers.get("Set-Cookie"), null);
+    assert.equal(result.headers.get("X-Internal"), null);
+    assert.match(result.headers.get("Cache-Control"), /no-store/);
+  }
+  assert.equal(seen.length, routes.length);
+});
+
+test("Worker TMDB requires valid receipts, rate limits by a hash, and rejects unexpected routes and queries", async ({mock}) => {
+  const {env} = fixture(mock);
+  const calls = [];
+  env.ANDROID_TRIAL_RATE = {limit: async ({key}) => {
+    calls.push(key);
+    return {success: !key.startsWith("tmdb:")};
+  }};
+  const upstream = mock.method(globalThis, "fetch", async () => { throw new Error("forbidden"); });
+  const active = await activate(env);
+  const {token} = active.json;
+  const route = "/v1/tmdb/3/trending/all/week";
+  assert.equal((await request(env, route)).code, 401);
+  assert.equal((await request(env, route, {token: "f".repeat(64)})).code, 401);
+  assert.equal((await request(env, route, {token, method: "POST"})).code, 405);
+  for (const path of [
+    "/3/account/1",
+    "/3/authentication",
+    "/3/movie/1/aggregate_credits",
+    "/3/search/person?query=one&query=two",
+    "/3/search/person?query=one&include_adult=true",
+    "/3/movie/1?append_to_response=watch/providers",
+    "/3/movie/1?api_key=no",
+    "/3/movie/1?url=https://otherhost.invalid",
+    "/3/movie/1?language=en-US&language=es-ES",
+    "/3/person/1?append_to_response=combined_credits,combined_credits",
+    "/3/find/tt2543164?external_source=facebook_id",
+    "/3/trending/all/week?page=999",
+    "/3/search/multi?query=" + "a".repeat(121),
+  ]) assert.equal((await request(env, "/v1/tmdb" + path, {token})).code, 400, path);
+  assert.equal((await request(env, route, {token})).code, 429);
+  assert.deepEqual(calls.filter((key) => key.startsWith("tmdb:")),
+    ["tmdb:" + createHash("sha256").update(token).digest("hex")]);
+  mock.timers.setTime((start + month) * 1000);
+  assert.equal((await request(env, route, {token})).code, 410);
+  assert.equal(upstream.mock.callCount(), 0);
+});
+
+test("TMDB capabilities follow configured bindings and errors or credential echoes never reach Android", async ({mock}) => {
+  const {env} = fixture(mock);
+  const {json: {token}} = await activate(env);
+  const route = "/v1/tmdb/3/movie/1";
+  const unset = {...env, TMDB_READ_ACCESS_TOKEN: undefined, OMDB_TRIAL_KEY: undefined};
+  assert.deepEqual((await status(unset, token)).json.services, {tmdb: false, omdb: false});
+  assert.equal((await request(unset, route, {token})).code, 503);
+  const upstream = mock.method(globalThis, "fetch", async () => new Response("synthetic.fixture.jwt", {status: 401}));
+  assert.deepEqual((await request(env, route, {token})).json, {code: "upstream_unavailable"});
+  upstream.mock.mockImplementation(async () => Response.json({echo: "synthetic.fixture.jwt"}));
+  assert.deepEqual((await request(env, route, {token})).json, {code: "upstream_unavailable"});
+  upstream.mock.mockImplementation(async () => Response.json({overview: "x".repeat(1024 * 1024)}));
+  assert.deepEqual((await request(env, route, {token})).json, {code: "upstream_unavailable"});
 });

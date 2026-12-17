@@ -1,3 +1,5 @@
+import { androidTmdb, isAndroidTmdbPath, tmdbConfigured } from "./android-tmdb.mjs";
+
 const SHARED_CODE = /^[A-Z]{5,64}(?![\s\S])/;
 const OLD_ANDROID_CODE = /^[A-Z]{24,64}(?![\s\S])/;
 const TOKEN = /^[0-9a-f]{64}(?![\s\S])/;
@@ -87,11 +89,21 @@ export async function activationGate(request, env) {
   return decision.status === 200 ? null : decision;
 }
 
+function omdbConfigured(env) {
+  const key = env.OMDB_TRIAL_KEY;
+  return typeof key === "string" && /^[A-Za-z0-9_-]{1,64}(?![\s\S])/.test(key);
+}
+
+function metadataServices(env) {
+  return {tmdb: tmdbConfigured(env), omdb: omdbConfigured(env)};
+}
+
 // Public handler delegates only validated invite/token hashes to private, non-routable storage.
 export async function androidReceiptRoute(request, env, url) {
-  if (!paths.has(url.pathname)) return null;
-  if (url.search) return json(404, {code: "unknown_route"});
-  const method = url.pathname === "/v1/status" ? "GET" : "POST";
+  const tmdb = isAndroidTmdbPath(url.pathname);
+  if (!tmdb && !paths.has(url.pathname)) return null;
+  if (!tmdb && url.search) return json(404, {code: "unknown_route"});
+  const method = tmdb || url.pathname === "/v1/status" ? "GET" : "POST";
   if (request.method !== method) return json(405, {code: "invalid"}, {"Allow": method});
   if (!androidConfigured(env)) return json(503, {code: "unavailable"});
   const code = env.NEXTUP_TRIAL_INVITE_CODE;
@@ -117,14 +129,19 @@ export async function androidReceiptRoute(request, env, url) {
     const issued = await invoke("issue", await hash(token));
     if (issued.status !== 200) return issued;
     const {expiresAt} = await issued.json();
-    return json(200, {token, expiresAt});
+    return json(200, {token, expiresAt, services: metadataServices(env)});
   }
   const supplied = request.headers.get("Authorization");
   const token = supplied?.startsWith("Bearer ") ? supplied.slice(7) : "";
   if (!TOKEN.test(token)) return json(401, {code: "invalid_receipt"});
   const tokenHash = await hash(token);
   const checked = await invoke("verify", tokenHash);
-  if (checked.status !== 200 || url.pathname === "/v1/status") return checked;
+  if (checked.status !== 200) return checked;
+  if (tmdb) return androidTmdb(env, url, tokenHash, json, readJson);
+  if (url.pathname === "/v1/status") {
+    const {expiresAt} = await checked.json();
+    return json(200, {expiresAt, services: metadataServices(env)});
+  }
   if (!(await env.ANDROID_TRIAL_RATE.limit({key: "ratings:" + tokenHash})).success) {
     return json(429, {code: "rate_limited"}, {"Retry-After": "60"});
   }
@@ -136,7 +153,7 @@ export async function androidReceiptRoute(request, env, url) {
 
 async function omdbRatings(env, id) {
   const key = env.OMDB_TRIAL_KEY;
-  if (typeof key !== "string" || !/^[A-Za-z0-9_-]{1,64}(?![\s\S])/.test(key))
+  if (!omdbConfigured(env))
     return json(503, {code: "unavailable"});
   const url = new URL("https://www.omdbapi.com/");
   url.searchParams.set("i", id);
