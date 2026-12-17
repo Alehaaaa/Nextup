@@ -281,7 +281,10 @@ private fun TrialInviteForm(hub: ProviderHub, tv: Boolean, changed: () -> Unit) 
                 scope.launch {
                     try { activated = expires(hub.activateInvite(entered)); changed() }
                     catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { status = e.providerMessage() }
+                    catch (e: Exception) {
+                        status = if (e is ProviderFailure && e.kind in setOf(FailureKind.Credentials, FailureKind.Rejected))
+                            "That trial code wasn’t accepted." else e.providerMessage()
+                    }
                     finally { busy = false }
                 }
             }

@@ -16,6 +16,16 @@ internal class FixtureVault : ConnectionVault {
 }
 
 class ProviderContractsTest {
+    @Test fun shortTrialCodeReachesTheSharedWorker() = runBlocking {
+        var received: String? = null
+        val gateway = ReceiptGateway(java.net.URI("https://example.test"), ProviderTransport { call ->
+            received = org.json.JSONObject(call.payload!!.decodeToString()).getString("code")
+            reply("""{"token":"synthetic_receipt_token_1234","expiresAt":2000000000}""")
+        })
+        gateway.activate("  ABCDE  ")
+        org.junit.Assert.assertEquals("ABCDE", received)
+    }
+
     @Test fun tmdbReadsMovieAndTvUsingBearerAndKeepsTitleKind() = runBlocking {
         val calls = mutableListOf<HttpCall>()
         val client = TmdbClient(ProviderTransport {

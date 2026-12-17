@@ -17,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.performKeyInput
@@ -143,6 +144,21 @@ class ScreenshotTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         clips.assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "w390dp-h620dp-port-night-xxhdpi")
+    fun phoneEndOfDiscoverClearsBottomNavigation() {
+        compose.setContent { NextupAppUi(false, catalogOverride = screenshotCatalog(), showWelcome = false) }
+        awaitCatalog()
+        compose.onNodeWithText("Discover").performClick()
+        compose.waitUntil(7_500) { compose.onAllNodesWithText("The River Road").fetchSemanticsNodes().isNotEmpty() }
+        val list = compose.onNodeWithTag("route-Discover")
+        val bar = compose.onNodeWithTag("bottomNavigation")
+        assertTrue("The scroll viewport must not extend behind the bottom bar",
+            list.getUnclippedBoundsInRoot().bottom <= bar.getUnclippedBoundsInRoot().top)
+        list.performScrollToIndex(2)
+        assertTrue("The last rail must scroll above the bar",
+            compose.onNodeWithText("Night Crossing").getUnclippedBoundsInRoot().bottom <= bar.getUnclippedBoundsInRoot().top)
     }
 
     private fun playBounds() = compose.onNodeWithContentDescription("Play").getUnclippedBoundsInRoot()

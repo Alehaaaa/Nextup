@@ -1,6 +1,7 @@
 package com.alehaaaa.nextup.android.providers
 
 import com.alehaaaa.nextup.android.core.requireActivationOrigin
+import com.alehaaaa.nextup.android.validInviteFormat
 import org.json.JSONObject
 import java.net.URI
 import java.time.Instant
@@ -15,7 +16,7 @@ internal class ReceiptGateway(origin: URI, private val transport: ProviderTransp
     private val base = requireActivationOrigin(origin)
     suspend fun activate(code: String): TrialReceipt {
         val cleaned = code.trim()
-        if (cleaned.toByteArray().size !in 8..128 || cleaned.any(Char::isISOControl))
+        if (!validInviteFormat(cleaned))
             throw ProviderFailure(FailureKind.Rejected)
         val json = transport.json(request("activate", json = JSONObject().put("code", cleaned)))
         val token = json.string("token")?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{20,256}")) }
