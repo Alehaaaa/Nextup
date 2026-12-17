@@ -257,6 +257,11 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
         PlayerScreen(target, tv, resume, factory, onExit = { playing = null })
         return
     }
+    if (welcome) {
+        BackHandler { finishWelcome() }
+        TrialWelcome(tv, providers, dismiss = { finishWelcome() }, open = { finishWelcome(it) }) { connectionChange++ }
+        return
+    }
     BackHandler(title != null || route != "Home") {
         when {
             title != null -> selected = null
@@ -488,7 +493,6 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
             }
         }
     }
-    if (welcome) TrialWelcome(tv, providers, dismiss = { finishWelcome() }, open = { finishWelcome(it) }) { connectionChange++ }
     LaunchedEffect(tv, selected?.key, route, focusKey, spotlight.isNotEmpty(), welcome) {
         if (!tv || welcome) return@LaunchedEffect
         withFrameNanos { }

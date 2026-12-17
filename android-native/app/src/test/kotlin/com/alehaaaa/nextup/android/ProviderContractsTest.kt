@@ -153,7 +153,7 @@ class ProviderContractsTest {
                 "/v1/activate" -> {
                     assertEquals("POST", it.method)
                     assertNull(it.token)
-                    assertEquals("FAKE-INVITE", JSONObject(it.payload!!.toString(Charsets.UTF_8)).getString("code"))
+                    assertEquals("FAKEINVITE", JSONObject(it.payload!!.toString(Charsets.UTF_8)).getString("code"))
                     reply("""{"token":"$fakeReceipt","expiresAt":1900000000}""")
                 }
                 "/v1/status" -> {
@@ -164,11 +164,11 @@ class ProviderContractsTest {
                 else -> error("Unexpected route")
             }
         }, URI("https://trial.example.org"))
-        val receipt = hub.activateInvite("FAKE-INVITE")
+        val receipt = hub.activateInvite("FAKEINVITE")
         assertEquals(Instant.ofEpochSecond(1_900_000_000), receipt.expiresAt)
         assertTrue(!receipt.toString().contains(fakeReceipt))
         assertEquals(setOf(ConnectionSlot.TRIAL), vault.items.keys)
-        assertFalse(vault.items.values.single().contains("FAKE-INVITE"))
+        assertFalse(vault.items.values.single().contains("FAKEINVITE"))
         val result = runCatching { hub.trialStatus() }.exceptionOrNull() as ProviderFailure
         assertEquals(FailureKind.TrialEnded, result.kind)
         assertTrue(vault.items.isEmpty())

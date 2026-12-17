@@ -3,7 +3,7 @@
 Native Kotlin and Jetpack Compose single app for phone, tablet and Android TV (`com.alehaaaa.nextup.android.trial`).
 
 - Home, Discover and Search browse real movies and series from the preinstalled Cinemeta add-on, without accounts or API keys. Details opens real seasons and episodes. The app caches top catalogs and title metadata; search requests are not retained.
-- First launch shows Welcome, optional invite entry, and setup shortcuts. No sample titles or video are shipped. Android uses the shared private trial code but receives only a server receipt from the Nextup Trial Worker. An active receipt supplies eligible OMDb ratings; debrid playback still uses a personal connection.
+- First launch shows a full-screen Android Welcome with optional invite entry and a fixed Start Watching action. No sample titles or video are shipped. Android uses the shared private trial code but receives only a server receipt from the Nextup Trial Worker. An active receipt supplies eligible OMDb ratings; debrid playback still uses a personal connection.
 - Settings follows the iOS section order. The gear sits in the top-right toolbar. Pin or unpin Clips from Home → Quick Access; Cinemeta trailers open in YouTube. Home row visibility, Hide Spoilers, ratings visibility, provider accounts, cache clearing and version checks work. The screens identify features not yet on Android instead of showing switches that do nothing.
 - Personal TMDB and OMDb connections, plus AllDebrid, Real-Debrid and TorBox ready files. The platform player accepts selected local videos and plays compatible ready files the user explicitly selects. Cinemeta itself only provides metadata. Automatic matching, libmpv, download queues, trackers and WebDAV sync are not in this build.
 

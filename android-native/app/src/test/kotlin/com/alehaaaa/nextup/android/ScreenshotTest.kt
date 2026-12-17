@@ -161,6 +161,35 @@ class ScreenshotTest {
             compose.onNodeWithText("Night Crossing").getUnclippedBoundsInRoot().bottom <= bar.getUnclippedBoundsInRoot().top)
     }
 
+    @Test @Config(qualifiers = "w390dp-h620dp-port-night-xxhdpi")
+    fun phoneWelcomeKeepsPrimaryActionAvailableAndInviteOptional() {
+        val hub = com.alehaaaa.nextup.android.providers.ProviderHub(
+            FixtureVault(),
+            com.alehaaaa.nextup.android.providers.ProviderTransport { error("No live activation should happen") },
+            java.net.URI("https://example.test"),
+        )
+        compose.setContent { NextupAppUi(false, providerOverride = hub, catalogOverride = screenshotCatalog(), showWelcome = true) }
+        compose.onNodeWithTag("trialWelcome").assertExists()
+        compose.onNodeWithTag("trialInvite").assertDoesNotExist()
+        val primary = compose.onNodeWithTag("welcomeStart")
+        primary.assertExists()
+        capture("Nextup-Android-Phone-Welcome.png")
+        compose.onNodeWithText("Redeem Invite").performScrollTo().performClick()
+        compose.onNodeWithTag("trialInvite").assertExists()
+        primary.performClick()
+        compose.onNodeWithTag("trialWelcome").assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-night-xhdpi")
+    fun televisionWelcomeCanBeSkippedWithoutAnAccount() {
+        compose.setContent { NextupAppUi(true, catalogOverride = screenshotCatalog(), showWelcome = true) }
+        compose.onNodeWithText("Welcome to Nextup").assertExists()
+        compose.onNodeWithTag("welcomeStart").assertExists()
+        capture("Nextup-Android-TV-Welcome.png")
+        compose.onNodeWithTag("welcomeStart").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("trialWelcome").assertDoesNotExist()
+    }
+
     private fun playBounds() = compose.onNodeWithContentDescription("Play").getUnclippedBoundsInRoot()
 
     private fun verifyRatingsOrder() {

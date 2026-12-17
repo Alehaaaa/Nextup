@@ -220,37 +220,74 @@ private fun Hint(value: String) {
 @Composable
 internal fun TrialWelcome(tv: Boolean, hub: ProviderHub, dismiss: () -> Unit, open: (String) -> Unit, changed: () -> Unit) {
     val startFocus = remember { FocusRequester() }
-    AlertDialog(
-        onDismissRequest = dismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Image(painterResource(R.drawable.nextup_icon), null, Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
-                Text("Welcome to Nextup", fontWeight = FontWeight.Bold)
+    val screenInsets = if (tv) Modifier.padding(horizontal = 44.dp, vertical = 23.dp)
+        else Modifier.safeDrawingPadding().imePadding().padding(horizontal = 24.dp)
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
+        BoxWithConstraints(Modifier.fillMaxSize().testTag("trialWelcome").then(screenInsets), contentAlignment = Alignment.TopCenter) {
+            val spread = maxWidth >= 740.dp && tv
+            Column(Modifier.widthIn(max = if (spread) 1040.dp else 500.dp).fillMaxHeight().fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().padding(top = if (tv) 0.dp else 8.dp), horizontalArrangement = Arrangement.End) {
+                    if (tv) Pill("Skip", true, click = dismiss) else TextButton(onClick = dismiss) { Text("Skip") }
+                }
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    if (spread) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(44.dp)) {
+                        WelcomeHeader(Modifier.weight(1f), centered = false)
+                        Column(Modifier.weight(1.15f)) { WelcomeOptions(hub, tv, open, changed) }
+                    } else {
+                        WelcomeHeader(Modifier.fillMaxWidth(), centered = true)
+                        WelcomeOptions(hub, tv, open, changed)
+                    }
+                }
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    if (tv) {
+                        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.Center) {
+                            Pill("Start Watching", true, Modifier.focusRequester(startFocus).testTag("welcomeStart"), primary = true, click = dismiss)
+                        }
+                    } else {
+                        Button(onClick = dismiss, modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 10.dp)
+                            .heightIn(min = 50.dp).testTag("welcomeStart")) { Text("Start Watching") }
+                    }
+                }
             }
-        },
-        text = {
-            Column(Modifier.testTag("trialWelcome").widthIn(max = 540.dp).heightIn(max = if (tv) 290.dp else 450.dp)
-                .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                Hint("Browse and search right away with Cinemeta. Connect the services you use to play, track and sync. You can do all of this later in Settings.")
-                TrialInviteForm(hub, tv, changed)
-                SettingRow("Sync from another device", null, tv) { open("Sync") }
-                SettingRow("Connect a debrid service", null, tv) { open("Connections") }
-                SettingRow("Manage add-ons", "Cinemeta is already installed", tv) { open("Addons") }
-                SettingRow("Track what you watch", null, tv) { open("Connections") }
-            }
-        },
-        confirmButton = { Pill("Start Watching", tv, if (tv) Modifier.focusRequester(startFocus) else Modifier, primary = true, click = dismiss) },
-        dismissButton = { Pill("Skip", tv, click = dismiss) },
-        modifier = if (tv) Modifier.widthIn(max = 610.dp) else Modifier,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = !tv),
-    )
+        }
+    }
     LaunchedEffect(tv) { if (tv) { withFrameNanos { }; runCatching { startFocus.requestFocus() } } }
 }
 
 @Composable
-private fun TrialInviteForm(hub: ProviderHub, tv: Boolean, changed: () -> Unit) {
+private fun WelcomeHeader(modifier: Modifier, centered: Boolean) {
+    Column(modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
+        Image(painterResource(R.drawable.nextup_icon), null, Modifier.size(66.dp).clip(RoundedCornerShape(18.dp)))
+        Text("Welcome to Nextup", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics { heading() },
+            textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start)
+        Text("Browse movies and shows right away. Connect your services now or set them up later in Settings.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge,
+            textAlign = if (centered) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start)
+    }
+}
+
+@Composable
+private fun WelcomeOptions(hub: ProviderHub, tv: Boolean, open: (String) -> Unit, changed: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SettingGroup("Trial Access") {
+            Column(Modifier.fillMaxWidth().padding(10.dp)) { TrialInviteForm(hub, tv, changed, collapsed = true) }
+        }
+        SettingGroup("Optional Setup") {
+            SettingRow("Connect your services", "Debrid, TMDB and OMDb", tv, icon = "Connections") { open("Connections") }
+            SettingRow("Cinemeta is ready", "Movies, series and search without an account", tv, icon = "Discover") { open("Addons") }
+        }
+    }
+}
+
+@Composable
+private fun TrialInviteForm(hub: ProviderHub, tv: Boolean, changed: () -> Unit, collapsed: Boolean = false) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var expanded by remember { mutableStateOf(!collapsed) }
     var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var activated by remember { mutableStateOf<String?>(null) }
@@ -263,30 +300,38 @@ private fun TrialInviteForm(hub: ProviderHub, tv: Boolean, changed: () -> Unit) 
             catch (e: ProviderFailure) { status = e.providerMessage() }
         }
     }
+    fun activate() {
+        if (busy) return
+        if (!validInviteFormat(code)) { status = "Enter a valid trial code."; return }
+        val entered = code
+        busy = true; status = null
+        scope.launch {
+            try { activated = expires(hub.activateInvite(entered)); code = ""; changed() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                status = if (e is ProviderFailure && e.kind in setOf(FailureKind.Credentials, FailureKind.Rejected))
+                    "That trial code wasn’t accepted." else e.providerMessage()
+            }
+            finally { busy = false }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("30-day private trial", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-        if (activated != null) {
-            Hint(activated.orEmpty())
-        } else {
-            OutlinedTextField(code, { code = it.take(64).uppercase(java.util.Locale.ROOT) }, label = { Text("Invite code") },
-                enabled = hub.supportsTrial && !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
-                modifier = Modifier.fillMaxWidth().testTag("trialInvite"))
-            if (!hub.supportsTrial) Hint("Invite activation isn’t available in this Android build. You can still browse or connect your own accounts.")
-            else Pill(if (busy) "Activating…" else "Activate Trial", tv) {
-                if (busy) return@Pill
-                if (!validInviteFormat(code)) { status = "Enter a valid invite code."; return@Pill }
-                val entered = code
-                code = ""; busy = true; status = null
-                scope.launch {
-                    try { activated = expires(hub.activateInvite(entered)); changed() }
-                    catch (e: CancellationException) { throw e }
-                    catch (e: Exception) {
-                        status = if (e is ProviderFailure && e.kind in setOf(FailureKind.Credentials, FailureKind.Rejected))
-                            "That trial code wasn’t accepted." else e.providerMessage()
-                    }
-                    finally { busy = false }
-                }
+        when {
+            activated != null -> Hint(activated.orEmpty())
+            !hub.supportsTrial -> Hint("Invite activation isn’t available in this build. You can still browse or connect your own accounts.")
+            !expanded -> {
+                Hint("Have an invite? Use your private trial code.")
+                Pill("Redeem Invite", tv) { expanded = true }
+            }
+            else -> {
+                OutlinedTextField(code, { code = it.take(64).uppercase(java.util.Locale.ROOT); status = null }, label = { Text("Trial code") },
+                    enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false,
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { activate() }),
+                    isError = status != null, modifier = Modifier.fillMaxWidth().testTag("trialInvite"))
+                Pill(if (busy) "Activating…" else "Activate Trial", tv, click = ::activate)
             }
         }
         status?.let { Hint(it) }
