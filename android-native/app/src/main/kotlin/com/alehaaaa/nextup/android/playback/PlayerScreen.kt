@@ -26,11 +26,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 @Composable
-internal fun FixturePlayer(
+internal fun PlayerScreen(
     target: PlaybackTarget,
     tv: Boolean,
     store: ResumeStore,
-    factory: FixtureEngineFactory,
+    factory: PlaybackEngineFactory,
     onExit: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -67,7 +67,7 @@ internal fun FixturePlayer(
     }
 
     val gutter = if (tv) 44.dp else 20.dp
-    Box(Modifier.fillMaxSize().background(Color(0xFF0D0C12)).testTag("fixturePlayer")) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF0D0C12)).testTag("playerScreen")) {
         if (engine.requiresSurface) AndroidView(
             factory = { viewContext ->
                 SurfaceView(viewContext).apply {
@@ -90,7 +90,6 @@ internal fun FixturePlayer(
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Pill("Back", tv, if (tv) Modifier.focusRequester(exitFocus) else Modifier) { session.close(); onExit() }
             Text(listOfNotNull(target.title, target.episodeLabel).joinToString(" · "), color = Color.White)
-            Text("Offline playback test", color = Color(0xFFD8CFEA))
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xE60D0C12))
             .navigationBarsPadding().padding(horizontal = gutter, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -98,10 +97,10 @@ internal fun FixturePlayer(
             LinearProgressIndicator(progress = { percent.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
             Text(
                 when {
-                    status.phase == PlayerPhase.Loading -> "Opening the test clip…"
-                    status.phase == PlayerPhase.Failed -> "Could not play the test clip on this device."
+                    status.phase == PlayerPhase.Loading -> "Opening video…"
+                    status.phase == PlayerPhase.Failed -> "Couldn’t play this video on this device."
                     else -> "${elapsed(status.positionMs)} / ${elapsed(status.durationMs)}"
-                }, color = Color.White, modifier = Modifier.testTag("fixturePosition"),
+                }, color = Color.White, modifier = Modifier.testTag("playbackPosition"),
             )
             if (status.phase !in listOf(PlayerPhase.Loading, PlayerPhase.Failed)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(Alignment.CenterHorizontally)) {

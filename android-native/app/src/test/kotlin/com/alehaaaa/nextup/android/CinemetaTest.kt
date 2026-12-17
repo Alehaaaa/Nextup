@@ -17,6 +17,11 @@ internal fun screenshotCatalog() = Cinemeta(ProviderTransport { call ->
 })
 
 class CinemetaTest {
+    @Test fun clipsUseValidatedVideoIdsAndDeduplicate() {
+        val data = org.json.JSONObject("""{"trailers":[{"source":"7W1m5ER3I1Y","type":"Trailer"},{"source":"javascript:bad"}],"trailerStreams":[{"ytId":"7W1m5ER3I1Y"},{"ytId":"tFMo3UJ4B4g"}]}""")
+        assertEquals(listOf("7W1m5ER3I1Y", "tFMo3UJ4B4g"), parseCinemaClips(data).map { it.id })
+    }
+
     @Test fun noKeySearchEncodesPathAndRejectsBadIdsAndArtwork() = runBlocking {
         val call = arrayOfNulls<HttpCall>(1)
         val client = Cinemeta(ProviderTransport {

@@ -1,6 +1,5 @@
 package com.alehaaaa.nextup.android.providers
 
-import android.text.format.DateFormat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -9,16 +8,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.alehaaaa.nextup.android.Pill
+import com.alehaaaa.nextup.android.SettingGroup
+import com.alehaaaa.nextup.android.SettingRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Date
 
 private suspend inline fun <T> providerAttempt(block: () -> T): Result<T> = try { Result.success(block()) }
 catch (e: CancellationException) { throw e }
@@ -37,7 +36,6 @@ internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit,
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     LaunchedEffect(hub, refresh) {
         connected = ConnectionSlot.entries.filter {
             providerAttempt { hub.connected(it) }.getOrDefault(false)
@@ -47,19 +45,19 @@ internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit,
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (busy) Text("Checking connection…", Modifier.testTag("connectionChecking"))
         note?.let { Text(it, Modifier.testTag("connectionStatus")) }
-        listOf(ConnectionSlot.ALL_DEBRID, ConnectionSlot.REAL_DEBRID, ConnectionSlot.TORBOX, ConnectionSlot.TMDB, ConnectionSlot.OMDB).forEach { slot ->
-            if (slot == ConnectionSlot.ALL_DEBRID || slot == ConnectionSlot.TMDB) Text(
-                if (slot == ConnectionSlot.ALL_DEBRID) "Debrid" else "Metadata",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-
-            val linked = slot in connected
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(slot.label, style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(if (linked) "Replace ${slot.label} key" else "Connect ${slot.label}", tv) {
-                        if (!busy) { selected = slot; secret = "" }
-                    }
-                    if (linked) Pill("Disconnect", tv, label = "Disconnect ${slot.label}") {
+        val groups = listOf(
+            "Debrid" to listOf(ConnectionSlot.ALL_DEBRID, ConnectionSlot.REAL_DEBRID, ConnectionSlot.TORBOX),
+            "Metadata" to listOf(ConnectionSlot.TMDB, ConnectionSlot.OMDB),
+        )
+        groups.forEach { (heading, slots) -> SettingGroup(heading) {
+            slots.forEach { slot ->
+                val linked = slot in connected
+                SettingRow(if (linked) "Replace ${slot.label} key" else "Connect ${slot.label}",
+                    if (linked) "Connected" else null, tv) {
+                    if (!busy) { selected = slot; secret = "" }
+                }
+                if (linked) Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("Disconnect", tv, label = "Disconnect ${slot.label}") {
                         if (busy) return@Pill
                         busy = true
                         scope.launch {
@@ -125,7 +123,7 @@ internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit,
                     }
                 }
             }
-        }
+        } }
         Text("Personal keys stay on this device. Checking a connection doesn’t upload or delete any files.",
             style = MaterialTheme.typography.bodySmall)
     }
@@ -133,12 +131,11 @@ internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit,
     selected?.let { slot ->
         AlertDialog(
             onDismissRequest = { selected = null; secret = "" },
-            title = { Text(if (slot == ConnectionSlot.TRIAL) "Trial invite" else "${slot.label} connection") },
+            title = { Text("${slot.label} connection") },
             text = {
                 OutlinedTextField(secret, { secret = it.take(2048) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("connectionCredential"),
                     label = { Text(when (slot) {
-                        ConnectionSlot.TRIAL -> "Invite code"
                         ConnectionSlot.TMDB -> "API Read Access Token"
                         else -> "API key or token"
                     }) },
@@ -146,7 +143,7 @@ internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit,
                     visualTransformation = PasswordVisualTransformation())
             },
             confirmButton = {
-                Pill(if (slot == ConnectionSlot.TRIAL) "Activate" else "Check and save", tv) {
+                Pill("Check and save", tv) {
                     if (secret.isBlank() || busy) return@Pill
                     val entered = secret
                     secret = ""
@@ -156,14 +153,9 @@ internal fun ConnectionsPanel(hub: ProviderHub, tv: Boolean, change: () -> Unit,
                     scope.launch {
                         try {
                             note = providerAttempt {
-                                if (slot == ConnectionSlot.TRIAL) {
-                                    val receipt = hub.activateInvite(entered)
-                                    "Trial activated. Expires ${DateFormat.getDateFormat(context).format(Date.from(receipt.expiresAt))}."
-                                } else {
-                                    val account = hub.connect(slot, entered)
-                                    if (account?.premium == false) "${slot.label} connected. A premium plan isn’t active."
-                                    else "${slot.label} connected."
-                                }
+                                val account = hub.connect(slot, entered)
+                                if (account?.premium == false) "${slot.label} connected. A premium plan isn’t active."
+                                else "${slot.label} connected."
                             }.getOrElse { it.providerMessage() }
                             refresh++
                             change()

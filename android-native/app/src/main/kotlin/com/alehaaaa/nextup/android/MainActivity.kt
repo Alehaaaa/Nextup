@@ -115,8 +115,8 @@ private data class Title(val media: CinemaTitle, val ratings: List<Score> = empt
     val description get() = media.description
 }
 private data class Score(val provider: String, val value: String, val icon: Int)
-private val phoneDestinations = listOf("Home", "Discover", "Search", "Downloads", "Settings")
-private val televisionDestinations = listOf("Home", "Discover", "Downloads", "Settings")
+private val phoneDestinations = listOf("Home", "Discover", "Search", "Downloads")
+private val televisionDestinations = listOf("Home", "Discover", "Downloads")
 
 private suspend fun <T> attempt(block: suspend () -> T): T? = try { block() }
 catch (e: CancellationException) { throw e }
@@ -142,6 +142,8 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
     var connectionChange by remember { mutableIntStateOf(0) }
     var liveTmdb by remember { mutableStateOf(false) }
     var browsingTmdb by rememberSaveable { mutableStateOf(false) }
+    var underlyingRoute by rememberSaveable { mutableStateOf("Home") }
+    val clipsPinned = settings.flag("pinClips", true)
     var loading by remember { mutableStateOf(true) }
     var catalogFailed by remember { mutableStateOf(false) }
     var searchItems by remember { mutableStateOf<List<CinemaTitle>>(emptyList()) }
@@ -232,26 +234,33 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
         settings.saveTitles(savedItems)
     }
     fun source(item: Title, episode: CinemaEpisode? = null) {
-        val key = episode?.let { PlaybackKey(item.id, it.season, it.number) }
-            ?: resume.latest(item.id) ?: PlaybackKey(item.id)
+        val resumeKey = resume.latest(item.id)
+        if (item.media.kind == CinemaKind.Series && episode == null && resumeKey == null) {
+            if (selected == null) open(item, "spotlight")
+            return
+        }
+        val key = episode?.let { PlaybackKey(item.id, it.season, it.number) } ?: resumeKey ?: PlaybackKey(item.id)
         pendingSource = PlaybackTarget(key, item.name, key.season?.let { "S$it E${key.episode}" })
     }
     fun go(destination: String, section: String? = null) {
+        if (destination in setOf("Settings", "Clips") && route in phoneDestinations) underlyingRoute = route
         selected = null; route = destination; subsection = section; browsingTmdb = false; focusKey = ""
     }
+    fun closePanel() { go(underlyingRoute) }
     fun finishWelcome(section: String? = null) {
         settings.welcomed = true; welcome = false
         if (section != null) go("Settings", section)
     }
     playing?.let { (target, uri) ->
-        val factory = remember(uri) { FixtureEngineFactory { context, events -> PlatformMediaEngine(context, events, uri) } }
-        FixturePlayer(target, tv, resume, factory, onExit = { playing = null })
+        val factory = remember(uri) { PlaybackEngineFactory { context, events -> PlatformMediaEngine(context, events, uri) } }
+        PlayerScreen(target, tv, resume, factory, onExit = { playing = null })
         return
     }
     BackHandler(title != null || route != "Home") {
         when {
             title != null -> selected = null
             subsection != null -> subsection = null
+            route in setOf("Settings", "Clips") -> closePanel()
             else -> go("Home")
         }
     }
@@ -275,7 +284,8 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
             landscape -> 325.dp
             else -> (pageHeight * .72f).coerceAtLeast(480.dp)
         }
-        val nav = if (title == null && !tv) 102.dp else 22.dp
+        val panel = route in setOf("Settings", "Clips")
+        val nav = if (title == null && !tv && !panel) 102.dp else 22.dp
         val side = if (tv) 44.dp else 20.dp
         if (title != null) {
             key(title.id) {
@@ -314,7 +324,14 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
         } else if (route == "Home") {
             val resumedItems = (savedItems + movies + shows).distinctBy { it.key }.map { display(it) }.filter { resume.latest(it.id) != null }
             LazyColumn(state = homeState, contentPadding = PaddingValues(bottom = nav)) {
-                if (spotlight.isNotEmpty() && settings.flag("homeSpotlight", true)) item(key = "spotlight") {
+                item(key = "spotlight") {
+                    if (spotlight.isEmpty() || !settings.flag("homeSpotlight", true)) {
+                        if (loading || catalogFailed) Box(Modifier.padding(start = side, end = side, top = 95.dp)) {
+                            if (loading) Text("Loading Cinemeta…")
+                            else Pill("Retry Cinemeta", tv) { loads++ }
+                        } else Spacer(Modifier.height(if (tv) 76.dp else 60.dp))
+                        return@item
+                    }
                     val current = page.coerceIn(0, spotlight.lastIndex)
                     if (tv) {
                         val item = spotlight[current]
@@ -338,7 +355,7 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
                         }
                     }
                 }
-                if (loading || catalogFailed) item {
+                if (catalogFailed && spotlight.isNotEmpty() && settings.flag("homeSpotlight", true)) item(key = "catalog-retry") {
                     Box(Modifier.padding(start = side, end = side, top = if (spotlight.isEmpty()) 95.dp else 0.dp)) {
                         if (loading) Text("Loading Cinemeta…")
                         else Pill("Retry Cinemeta", tv) { loads++ }
@@ -368,6 +385,9 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
                     if (subsection != null) Row(Modifier.padding(start = side), verticalAlignment = Alignment.CenterVertically) {
                         BackAction(tv) { subsection = null }
                         Section(subsection.orEmpty(), 12.dp)
+                    } else if (panel) Row(Modifier.padding(start = side), verticalAlignment = Alignment.CenterVertically) {
+                        BackAction(tv) { closePanel() }
+                        Section(route, 12.dp)
                     } else Section(route, side)
                 }
                 when (route) {
@@ -403,10 +423,13 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
                         }
                     }
                     "Downloads" -> item { Text("No downloads on this device.", Modifier.padding(side)) }
+                    "Clips" -> item {
+                        ClipsPage(cinemeta, tv, side, onTitle = { open(display(it), "") })
+                    }
                     "Settings" -> item {
                         Box(Modifier.padding(horizontal = side, vertical = 10.dp)) {
                             TrialSettings(subsection, tv, providers, cinemeta, settings, { subsection = it },
-                                { welcome = true }, { connectionChange++ }) { name, uri ->
+                                { welcome = true }, { go("Clips") }, { connectionChange++ }) { name, uri ->
                                 playing = PlaybackTarget(PlaybackKey("cloud-" + name.hashCode().toUInt()), name, null) to uri
                             }
                         }
@@ -421,16 +444,22 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
                     Image(painterResource(R.drawable.nextup_icon), null, Modifier.size(31.dp).clip(RoundedCornerShape(8.dp)))
                     Spacer(Modifier.width(6.dp))
                     televisionDestinations.forEach { destination ->
-                        val destinationFocus = if (destination == "Settings") Modifier.focusRequester(settingsFocus)
-                            .focusProperties { right = searchFocus } else Modifier
-                        Pill(destination, true, modifier = destinationFocus, chosen = destination == route, small = true) { go(destination) }
+                        Pill(destination, true, chosen = destination == route, small = true) { go(destination) }
                     }
                 }
-                Box(Modifier.align(Alignment.TopEnd).padding(end = 44.dp, top = 16.dp)) {
-                    SearchAction(chosen = route == "Search", modifier = Modifier.focusRequester(searchFocus)
-                        .focusProperties { left = settingsFocus }) { go("Search") }
+                Row(Modifier.align(Alignment.TopEnd).padding(end = 44.dp, top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (route == "Home" && clipsPinned) ToolbarAction("Clips", true) { go("Clips") }
+                    ToolbarAction("Settings", true, Modifier.focusRequester(settingsFocus).focusProperties { right = searchFocus },
+                        selected = route == "Settings") { go("Settings") }
+                    ToolbarAction("Search", true, Modifier.focusRequester(searchFocus).focusProperties { left = settingsFocus },
+                        selected = route == "Search") { go("Search") }
                 }
-            } else {
+            } else if (!panel) {
+                Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 5.dp, end = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (route == "Home" && clipsPinned) ToolbarAction("Clips", false) { go("Clips") }
+                    ToolbarAction("Settings", false) { go("Settings") }
+                }
                 NavigationBar(Modifier.align(Alignment.BottomCenter), containerColor = Ink.copy(alpha = .97f), tonalElevation = 0.dp) {
                     phoneDestinations.forEach { destination ->
                         NavigationBarItem(selected = destination == route, onClick = { go(destination) },
@@ -516,7 +545,7 @@ private fun Hero(item: Title, tv: Boolean, height: androidx.compose.ui.unit.Dp, 
                     .focusProperties { left = playTarget; right = infoTarget } else Modifier
                 val infoKeys = if (remoteSpotlight) Modifier.focusRequester(infoTarget).focusProperties { left = saveFocus }
                     .spotlightEdge(Key.DirectionRight, next) else Modifier
-                Pill("▶  Play", tv, modifier = primaryFocus.then(playKeys).width(112.dp), primary = true, label = "Play", click = play)
+                Pill("▶  Play", tv, modifier = primaryFocus.then(playKeys).width(112.dp).height(48.dp), primary = true, label = "Play", click = play)
                 Pill(if (saved) "✓" else "+", tv, modifier = saveKeys.width(48.dp), label = if (saved) "Remove from watchlist" else "Add to watchlist", click = save)
                 Pill(if (details) "⋯" else "ⓘ", tv, modifier = infoFocus.then(infoKeys).width(48.dp),
                     label = if (details) "Sources" else "${item.name} details", click = info)
@@ -590,10 +619,14 @@ private fun Modifier.spotlightEdge(outward: Key, changePage: (() -> Unit)?): Mod
     }
 
 @Composable
-private fun SearchAction(chosen: Boolean, modifier: Modifier, click: () -> Unit) {
-    TvAction(modifier.size(42.dp).semantics { contentDescription = "Search"; selected = chosen },
-        background = if (chosen) Color(0xFF463761) else Glass, foreground = Paper, click = click) {
-        CompositionLocalProvider(LocalContentColor provides androidx.tv.material3.LocalContentColor.current) { NavMark("Search") }
+private fun ToolbarAction(label: String, tv: Boolean, modifier: Modifier = Modifier, selected: Boolean = false, click: () -> Unit) {
+    val tap = modifier.size(if (tv) 42.dp else 48.dp).semantics { contentDescription = label; this.selected = selected }
+    val background = if (selected) Color(0xFF463761) else Glass
+    if (tv) TvAction(tap, background, Paper, click) {
+        CompositionLocalProvider(LocalContentColor provides androidx.tv.material3.LocalContentColor.current) { NavMark(label) }
+    } else Box(tap.clip(CircleShape).background(background).border(1.dp, Paper.copy(alpha = .14f), CircleShape)
+        .clickable(role = Role.Button, onClick = click), contentAlignment = Alignment.Center) {
+        CompositionLocalProvider(LocalContentColor provides Paper) { NavMark(label) }
     }
 }
 
@@ -660,7 +693,7 @@ private fun MediaRail(key: String, items: List<Title>, tv: Boolean, side: androi
 }
 
 @Composable
-private fun Artwork(url: String?, modifier: Modifier, alignment: Alignment = Alignment.Center) {
+internal fun Artwork(url: String?, modifier: Modifier, alignment: Alignment = Alignment.Center) {
     Box(modifier.background(Color(0xFF242331))) {
         if (url != null) AsyncImage(url, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = alignment)
     }
@@ -708,7 +741,7 @@ internal fun Pill(value: String, tv: Boolean, modifier: Modifier = Modifier, pri
 }
 
 @Composable
-private fun NavMark(destination: String) {
+internal fun NavMark(destination: String) {
     val color = LocalContentColor.current
     androidx.compose.foundation.Canvas(Modifier.size(22.dp).clearAndSetSemantics {}) {
         val unit = size.width / 24f
@@ -718,7 +751,23 @@ private fun NavMark(destination: String) {
             "Discover" -> { drawCircle(color, 8.5f * unit, style = Stroke(1.7f * unit)); line(16,8,14,14); line(14,14,8,16); line(8,16,10,10); line(10,10,16,8) }
             "Search" -> { drawCircle(color, 6.2f * unit, Offset(10 * unit, 10 * unit), style = Stroke(1.8f * unit)); line(15,15,21,21) }
             "Downloads" -> { line(12,3,12,16); line(7,11,12,16); line(12,16,17,11); line(4,20,20,20) }
-            "Settings" -> { drawCircle(color, 7f * unit, style = Stroke(1.7f * unit)); drawCircle(color, 2.5f * unit, style = Stroke(1.5f * unit)); line(12,1,12,5); line(12,19,12,23); line(1,12,5,12); line(19,12,23,12) }
+            "Settings" -> {
+                drawCircle(color, 7.3f * unit, style = Stroke(1.6f * unit))
+                drawCircle(color, 2.7f * unit, style = Stroke(1.6f * unit))
+                repeat(8) {
+                    val angle = it * Math.PI / 4
+                    fun point(r: Float) = center + Offset((kotlin.math.cos(angle) * r).toFloat() * unit, (kotlin.math.sin(angle) * r).toFloat() * unit)
+                    drawLine(color, point(7.5f), point(10.3f), 2.7f * unit, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+            }
+            "Clips", "Playback" -> {
+                drawRoundRect(color, Offset(2f * unit, 5f * unit), androidx.compose.ui.geometry.Size(20f * unit, 14f * unit),
+                    androidx.compose.ui.geometry.CornerRadius(3f * unit), style = Stroke(1.7f * unit))
+                line(10,9,15,12); line(15,12,10,15); line(10,15,10,9)
+            }
+            "Sources & Filters" -> { line(3,5,21,5); line(6,12,18,12); line(9,19,15,19) }
+            "Ratings" -> { line(12,2,15,9); line(15,9,22,9); line(22,9,17,14); line(17,14,19,21); line(19,21,12,17); line(12,17,5,21); line(5,21,7,14); line(7,14,2,9); line(2,9,9,9); line(9,9,12,2) }
+            "Connections" -> { drawCircle(color, 4.5f * unit, Offset(8 * unit, 15 * unit), style = Stroke(1.7f * unit)); drawCircle(color, 4.5f * unit, Offset(16 * unit, 9 * unit), style = Stroke(1.7f * unit)); line(8,15,16,9) }
             else -> { line(12,2,21,7); line(21,7,21,17); line(21,17,12,22); line(12,22,3,17); line(3,17,3,7); line(3,7,12,2); line(8,12,11,15); line(11,15,16,9) }
         }
     }

@@ -71,30 +71,30 @@ internal class AndroidPreferences(context: Context) {
 @Composable
 internal fun TrialSettings(section: String?, tv: Boolean, hub: ProviderHub, cinemeta: Cinemeta,
                            preferences: AndroidPreferences, open: (String) -> Unit, welcome: () -> Unit,
-                           changed: () -> Unit, play: (String, Uri) -> Unit) {
+                           clips: () -> Unit, changed: () -> Unit, play: (String, Uri) -> Unit) {
     val scope = rememberCoroutineScope()
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.widthIn(max = 680.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         when (section) {
             null -> {
                 SettingGroup("App") {
-                    SettingRow("Home", "Home Rows, Title Details", tv) { open("Home") }
-                    SettingRow("Playback", "Video and player controls", tv) { open("Playback") }
-                    SettingRow("Sources & Filters", "Playback source selection", tv) { open("Sources & Filters") }
-                    SettingRow("Downloads", null, tv) { open("Downloads") }
-                    SettingRow("Ratings", "Shown on title pages", tv) { open("Ratings") }
+                    SettingRow("Home", "Home Rows, Title Details", tv, icon = "Home") { open("Home") }
+                    SettingRow("Playback", "Video and player controls", tv, icon = "Playback") { open("Playback") }
+                    SettingRow("Sources & Filters", "Playback source selection", tv, icon = "Sources & Filters") { open("Sources & Filters") }
+                    SettingRow("Downloads", null, tv, icon = "Downloads") { open("Downloads") }
+                    SettingRow("Ratings", "Shown on title pages", tv, icon = "Ratings") { open("Ratings") }
                 }
-                SettingGroup("Services") {
-                    SettingRow("Connections", "Debrid, trackers, metadata and sync", tv) { open("Connections") }
-                    SettingRow("Trial Access", "30-day private trial", tv) { open("Trial Access") }
+                SettingGroup("Connections") {
+                    SettingRow("Connections", "Debrid, trackers, metadata and sync", tv, icon = "Connections") { open("Connections") }
                 }
                 SettingGroup("Content") {
-                    SettingRow("Addons", "Cinemeta installed", tv) { open("Addons") }
-                    SettingRow("Providers", null, tv) { open("Providers") }
+                    SettingRow("Addons", "Cinemeta installed", tv, icon = "Addons") { open("Addons") }
+                    SettingRow("Providers", null, tv, icon = "Search") { open("Providers") }
                 }
                 SettingGroup("Storage") { SettingRow("Saved Answers and Artwork", null, tv) { open("Storage") } }
                 SettingGroup("About") {
                     SettingRow("Version", BuildConfig.VERSION_NAME, tv) { open("About") }
                     UpdatesPanel(tv, compact = true)
+                    SettingRow("Trial Access", "30-day private trial", tv) { open("Trial Access") }
                     SettingRow("Welcome", "Show setup again", tv, indicator = "›", click = welcome)
                 }
             }
@@ -105,6 +105,11 @@ internal fun TrialSettings(section: String?, tv: Boolean, hub: ProviderHub, cine
                     SettingFlag("Watchlist", "homeWatchlist", true, preferences, tv)
                     SettingFlag("Popular Movies", "homeMovies", true, preferences, tv)
                     SettingFlag("Popular Series", "homeSeries", true, preferences, tv)
+                }
+                SettingGroup("Quick Access") {
+                    SettingFlag("Pin Clips", "pinClips", true, preferences, tv)
+                    Hint("Shows Clips next to Settings on Home.")
+                    SettingRow("Open Clips", "Trailers from the Cinemeta catalog", tv, icon = "Clips", click = clips)
                 }
                 SettingGroup("Title Details") {
                     SettingFlag("Hide Spoilers", "hideSpoilers", false, preferences, tv)
@@ -185,7 +190,7 @@ internal fun SettingGroup(title: String, content: @Composable ColumnScope.() -> 
 
 @Composable
 internal fun SettingRow(title: String, detail: String?, tv: Boolean, indicator: String = "›",
-                        modifier: Modifier = Modifier, role: Role = Role.Button, checked: Boolean = false, click: () -> Unit) {
+                        modifier: Modifier = Modifier, role: Role = Role.Button, checked: Boolean = false, icon: String? = null, click: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     val color = MaterialTheme.colorScheme.onSurface
@@ -196,6 +201,7 @@ internal fun SettingRow(title: String, detail: String?, tv: Boolean, indicator: 
         .border(2.dp, if (tv && focused) MaterialTheme.colorScheme.primary else ColorTransparent, shape)
         .then(behavior).padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (icon != null) CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) { NavMark(icon) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, color = color, style = MaterialTheme.typography.titleMedium)
             if (detail != null) Hint(detail)

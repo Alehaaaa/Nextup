@@ -14,11 +14,12 @@ internal const val CINEMETA = "v3-cinemeta.strem.io"
 internal const val CINEMETA_CATALOG = "cinemeta-catalogs.strem.io"
 internal val CINEMETA_HOSTS = setOf(CINEMETA, CINEMETA_CATALOG)
 internal enum class CinemaKind(val path: String, val label: String) { Movie("movie", "Movies"), Series("series", "Series") }
+internal data class CinemaClip(val id: String, val label: String)
 internal data class CinemaEpisode(val season: Int, val number: Int, val name: String, val image: String?, val upcoming: Boolean)
 internal data class CinemaTitle(
     val id: String, val kind: CinemaKind, val name: String, val year: String, val description: String,
     val poster: String?, val backdrop: String?, val genres: List<String>, val runtime: String?, val imdb: String?,
-    val certification: String?, val episodes: List<CinemaEpisode> = emptyList(),
+    val certification: String?, val episodes: List<CinemaEpisode> = emptyList(), val clips: List<CinemaClip> = emptyList(),
 ) {
     val key get() = "${kind.path}-$id"
 }
@@ -49,7 +50,7 @@ internal class Cinemeta(private val transport: ProviderTransport, private val di
                 CinemaEpisode(season, number, (video.string("title") ?: video.string("name") ?: "Episode $number").take(200),
                     image(video.string("thumbnail")), upcoming)
             }.distinctBy { episode -> episode.season to episode.number }.sortedWith(compareBy({ e -> e.season }, { e -> e.number }))
-            full.copy(episodes = episodes)
+            full.copy(episodes = episodes, clips = parseCinemaClips(row))
         }
     }
 
@@ -104,4 +105,17 @@ internal fun parseCinemaTitle(kind: CinemaKind, json: JSONObject): CinemaTitle? 
         if (genres == null) emptyList() else (0 until minOf(genres.length(), 8)).mapNotNull { (genres.opt(it) as? String)?.take(30) },
         json.string("runtime")?.take(36), json.string("imdbRating")?.takeIf { it.toDoubleOrNull()?.let { score -> score in 0.1..10.0 } == true },
         (json.string("certification") ?: json.string("rated"))?.take(12))
+}
+
+internal fun parseCinemaClips(meta: JSONObject): List<CinemaClip> {
+    val youtubeId = Regex("[A-Za-z0-9_-]{11}")
+    val trailers = meta.optJSONArray("trailers")?.objects(25).orEmpty().mapNotNull { item ->
+        val id = item.string("source")?.takeIf(youtubeId::matches) ?: return@mapNotNull null
+        CinemaClip(id, item.string("type")?.take(50) ?: "Trailer")
+    }
+    val streams = meta.optJSONArray("trailerStreams")?.objects(25).orEmpty().mapNotNull { item ->
+        val id = item.string("ytId")?.takeIf(youtubeId::matches) ?: return@mapNotNull null
+        CinemaClip(id, "Trailer")
+    }
+    return (trailers + streams).distinctBy { it.id }.take(8)
 }

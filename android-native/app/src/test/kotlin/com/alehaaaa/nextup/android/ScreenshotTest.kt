@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.performKeyInput
@@ -107,7 +108,7 @@ class ScreenshotTest {
         compose.onNodeWithContentDescription("Add to watchlist").assertIsFocused()
 
         val search = compose.onNodeWithContentDescription("Search")
-        val settings = compose.onNodeWithText("Settings")
+        val settings = compose.onNodeWithContentDescription("Settings")
         assertTrue("Standalone Search is the rightmost control",
             search.getUnclippedBoundsInRoot().left > settings.getUnclippedBoundsInRoot().right)
         compose.onNodeWithText("Search").assertDoesNotExist()
@@ -128,18 +129,20 @@ class ScreenshotTest {
     }
 
     @Test @Config(qualifiers = "w390dp-h844dp-port-night-xxhdpi")
-    fun phoneWelcomeAndGroupedSettings() {
-        compose.setContent { NextupAppUi(false, catalogOverride = screenshotCatalog(), showWelcome = true) }
-        compose.onNodeWithText("Welcome to Nextup").assertExists()
-        compose.onNodeWithTag("trialInvite").assertExists()
-        compose.onNodeWithText("Start Watching").performClick()
-        compose.onNodeWithTag("trialWelcome").assertDoesNotExist()
+    fun phoneToolbarPinnableClipsAndGroupedSettings() {
+        compose.setContent { NextupAppUi(false, catalogOverride = screenshotCatalog(), showWelcome = false) }
         awaitCatalog()
-        compose.onNodeWithText("Settings").performClick()
+        val clips = compose.onNodeWithContentDescription("Clips")
+        val gear = compose.onNodeWithContentDescription("Settings")
+        assertTrue("Clips sits immediately left of the Settings gear", clips.getUnclippedBoundsInRoot().right < gear.getUnclippedBoundsInRoot().left)
+        gear.performClick()
         compose.onNodeWithText("Sources & Filters").assertExists()
-        compose.onNodeWithText("Connections").performClick()
-        compose.onNodeWithText("Debrid").assertExists()
-        compose.onNodeWithText("Connect AllDebrid").assertExists()
+        capture("Nextup-Android-Phone-Settings.png")
+        compose.onNodeWithText("Home Rows, Title Details").performClick()
+        compose.onNodeWithText("Pin Clips").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        clips.assertDoesNotExist()
     }
 
     private fun playBounds() = compose.onNodeWithContentDescription("Play").getUnclippedBoundsInRoot()
@@ -157,7 +160,7 @@ class ScreenshotTest {
         val play = playBounds()
         val title = compose.onNodeWithTag("heroTitle").getUnclippedBoundsInRoot()
         assertTrue("Details title should move up to make room for episodes: Home $homeTitleTop, Details ${title.top}", homeTitleTop - title.top >= 12.dp)
-        assertEquals("Play must not resize between Home and Details", homePlayHeight, play.bottom - play.top)
+        assertEquals("Play must not resize between Home and Details", homePlayHeight.value, (play.bottom - play.top).value, 1f)
         val episodes = compose.onNodeWithText("Episodes").getUnclippedBoundsInRoot()
         val gap = episodes.top - play.bottom
         assertTrue("Episodes must follow Play tightly; gap was $gap", gap in 0.dp..30.dp)

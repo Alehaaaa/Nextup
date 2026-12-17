@@ -6,17 +6,17 @@ import android.media.MediaPlayer
 import android.view.Surface
 import android.net.Uri
 
-internal interface FixtureEngine : PlaybackCommands {
+internal interface PlaybackEngine : PlaybackCommands {
     val requiresSurface: Boolean
     fun output(surface: Surface?)
 }
 
-internal fun interface FixtureEngineFactory {
-    fun create(context: Context, events: EngineEvents): FixtureEngine
+internal fun interface PlaybackEngineFactory {
+    fun create(context: Context, events: EngineEvents): PlaybackEngine
 }
 
 /** Platform decoder for an explicitly selected local or provider video. */
-internal class PlatformMediaEngine(context: Context, private val events: EngineEvents, private val uri: Uri) : FixtureEngine {
+internal class PlatformMediaEngine(context: Context, private val events: EngineEvents, private val uri: Uri) : PlaybackEngine {
     private val app = context.applicationContext
     private var player: MediaPlayer? = null
     private var prepared = false

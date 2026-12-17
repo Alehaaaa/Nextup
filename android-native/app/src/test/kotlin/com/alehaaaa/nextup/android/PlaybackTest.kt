@@ -39,7 +39,7 @@ internal class MemoryResume : ResumeStore {
     }
 }
 
-internal class FakeEngine(private val events: EngineEvents, private val autoResolve: Boolean = true) : FixtureEngine {
+internal class FakeEngine(private val events: EngineEvents, private val autoResolve: Boolean = true) : PlaybackEngine {
     override val requiresSurface = false
     val seeks = mutableListOf<Long>()
     var position = 0L
@@ -134,18 +134,18 @@ class PlaybackScreenTest {
     private fun runFlow(tv: Boolean) {
         val engines = mutableListOf<FakeEngine>()
         val store = PreferenceResumeStore(compose.activity)
-        val factory = FixtureEngineFactory { _, events -> FakeEngine(events).also(engines::add) }
+        val factory = PlaybackEngineFactory { _, events -> FakeEngine(events).also(engines::add) }
         compose.setContent {
             var active by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
-            if (active) FixturePlayer(Signal, tv, store, factory, onExit = { active = false })
+            if (active) PlayerScreen(Signal, tv, store, factory, onExit = { active = false })
             else Pill("Resume playback", tv) { active = true }
         }
-        compose.onNodeWithTag("fixturePlayer").assertExists()
+        compose.onNodeWithTag("playerScreen").assertExists()
         compose.runOnIdle { engines.last().position = 12_345 }
         compose.onNodeWithText("Back").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(12_345L, store.read(Signal.key))
         assertEquals(0L, store.read(PlaybackKey("signal", 2, 6)))
-        compose.onNodeWithText("Resume playback").performClick()
+        compose.onNodeWithText("Resume playback").performSemanticsAction(SemanticsActions.OnClick)
         compose.runOnIdle {
             assertEquals(2, engines.size)
             assertTrue(engines.first().closed)
