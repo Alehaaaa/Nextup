@@ -149,7 +149,7 @@ jobs:
           fi
           gh release create "$tag" "$apk" "$apk.sha256" --repo "$repo" --target "$GITHUB_SHA" \
             --draft --prerelease --latest=false --title "Nextup Android Trial $VERSION" \
-            --notes "Redesigned phone and TV Welcome with an optional invite form and a persistent Start Watching button. Bottom navigation no longer covers the last page row. Accepts the shared private trial code through receipt-only activation. Native phone and Android TV trial with a built-in Cinemeta catalog, first-launch setup, grouped Settings, and playback of selected local videos and compatible ready files from personal debrid accounts. Includes a pinnable Clips shortcut and Android invite redemption on the shared Trial Worker when configured. Trial ratings use a receipt; cloud playback uses personal accounts. No bundled sample media or provider keys."
+            --notes "Nextup downloads and verifies Android Trial updates in Settings on phone and TV. Choose Check for updates, then Update now. Give Nextup permission to install updates if Android asks, and confirm the system installer prompt. Upgrading from a build before alpha06 still uses its existing GitHub link one last time."
           gh release edit "$tag" --repo "$repo" --draft=false --latest=false
           gh api "repos/$repo/releases/tags/$tag" > published.json
           python3 - "$VERSION" "$VERSION_CODE" "$MIN_SDK" "$CERT" "$sha" "$apk" "$tag" <<'PY'
