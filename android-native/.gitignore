@@ -1,0 +1,10 @@
+.gradle/
+.kotlin/
+local.properties
+**/build/
+captures/
+.secrets/
+*.jks
+*.keystore
+*.p12
+app/src/main/res/raw/nextup_fixture.mp4

@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Nextup</string>
+    <style name="NextupTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#13111A</item>
+        <item name="android:colorAccent">#AD99FF</item>
+        <item name="android:navigationBarColor">#13111A</item>
+        <item name="android:statusBarColor">#13111A</item>
+    </style>
+</resources>

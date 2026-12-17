@@ -1,0 +1,168 @@
+name: Nextup Android Trial
+
+on:
+  push:
+    branches: [android/trial]
+    paths:
+      - 'android-native/**'
+      - '.github/workflows/android-trial-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nextup-android-trial-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/android/trial'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: android-native/**/*.gradle
+      - name: Build and verify
+        working-directory: android-native
+        env:
+          TRIAL_ORIGIN: ${{ vars.ANDROID_TRIAL_GATEWAY_ORIGIN }}
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core; fi
+          bash fixture-tools/generate-clip.sh
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease "-PnextupTrialReceiptOrigin=$TRIAL_ORIGIN"
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-trial-unsigned
+          path: android-native/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-and-publish:
+    if: github.ref == 'refs/heads/android/trial'
+    needs: build
+    environment: nextup-android-trial-releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Require stable Android signer enrollment
+        id: signer
+        env:
+          KEY_CONFIGURED: ${{ secrets.ANDROID_TRIAL_SIGNING_KEY_B64 != '' }}
+          CERT: ${{ vars.ANDROID_TRIAL_CERT_SHA256 }}
+        run: |
+          if [[ "$KEY_CONFIGURED" == true && "$CERT" =~ ^[0-9A-Fa-f]{64}$ ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            echo 'Build passed. Release withheld: enroll the durable Android Trial signing key and certificate fingerprint.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.signer.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: steps.signer.outputs.ready == 'true' 
+        with:
+          name: android-trial-unsigned
+          path: unsigned
+      - name: Sign and pin the release certificate
+        if: steps.signer.outputs.ready == 'true'
+        id: apk
+        env:
+          SIGNING_KEY_B64: ${{ secrets.ANDROID_TRIAL_SIGNING_KEY_B64 }}
+          EXPECTED_CERT: ${{ vars.ANDROID_TRIAL_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/nextup-android.XXXXXX")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$SIGNING_KEY_B64" | base64 --decode > "$keyfile"
+          unset SIGNING_KEY_B64
+          sdkmanager 'build-tools;35.0.0'
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          input=unsigned/app-release-unsigned.apk
+          "$bt/aapt" dump badging "$input" > badging.txt
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import re
+          from pathlib import Path
+          text = Path("badging.txt").read_text()
+          m = re.search(r"^package: name='com\.alehaaaa\.nextup\.android\.trial' versionCode='([1-9][0-9]*)' versionName='([0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)[0-9]+)?)'", text, re.M)
+          sdk = re.search(r"^sdkVersion:'([0-9]+)'", text, re.M)
+          assert m and sdk and int(sdk[1]) >= 28 and "leanback-launchable-activity:" in text
+          print(f"code={m[1]}\nversion={m[2]}\nmin_sdk={sdk[1]}")
+          PY
+          "$bt/zipalign" -P 16 -f 4 "$input" aligned.apk
+          "$bt/apksigner" sign --key "$keyfile" --cert android-native/signing/android-trial-release.pem --out signed.apk aligned.apk
+          result="$("$bt/apksigner" verify --print-certs signed.apk)"
+          cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$result")"
+          [[ "${cert,,}" == "${EXPECTED_CERT,,}" ]]
+          echo "cert=${cert,,}" >> "$GITHUB_OUTPUT"
+      - name: Publish Android-only GitHub release and feed
+        if: steps.signer.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.apk.outputs.version }}
+          VERSION_CODE: ${{ steps.apk.outputs.code }}
+          MIN_SDK: ${{ steps.apk.outputs.min_sdk }}
+          CERT: ${{ steps.apk.outputs.cert }}
+        run: |
+          set -euo pipefail
+          tag="android-trial-v$VERSION"
+          apk="Nextup-Android-Trial-$VERSION.apk"
+          cp signed.apk "$apk"
+          sha="$(sha256sum "$apk" | cut -d' ' -f1)"
+          printf '%s  %s\n' "$sha" "$apk" > "$apk.sha256"
+          feed_path="android-native/updates/android-trial.json"
+          repo="$GITHUB_REPOSITORY"
+          feed_api="repos/$repo/contents/$feed_path"
+          gh api "$feed_api?ref=android%2Ftrial" > existing-file.json
+          python3 - "$VERSION_CODE" "$CERT" <<'PY'
+          import base64, json, sys
+          old = json.loads(base64.b64decode(json.load(open("existing-file.json"))["content"]))
+          assert old["schema"] == 1 and old["channel"] == "android-trial"
+          if old["release"] is not None:
+              assert int(sys.argv[1]) > old["release"]["versionCode"], "Use a higher Android versionCode."
+              assert sys.argv[2] == old["release"]["certificateSha256"], "Refusing signer rotation on the same update channel."
+          PY
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite $tag." >&2; exit 1
+          fi
+          gh release create "$tag" "$apk" "$apk.sha256" --repo "$repo" --target "$GITHUB_SHA" \
+            --draft --prerelease --latest=false --title "Nextup Android Trial $VERSION" \
+            --notes "Native phone and Android TV preview. Personal provider connections and offline fixture playback. This does not ship libmpv, remote debrid playback, or a bundled provider key. Trial activation requires a compatible configured gateway."
+          gh release edit "$tag" --repo "$repo" --draft=false --latest=false
+          gh api "repos/$repo/releases/tags/$tag" > published.json
+          python3 - "$VERSION" "$VERSION_CODE" "$MIN_SDK" "$CERT" "$sha" "$apk" "$tag" <<'PY'
+          import json, sys
+          version, code, sdk, cert, sha, apk, tag = sys.argv[1:]
+          repo = "Alehaaaa/Nextup"
+          release = json.load(open("published.json"))
+          assert release["tag_name"] == tag and not release["draft"] and release["prerelease"]
+          asset = next(a for a in release["assets"] if a["name"] == apk)
+          assert asset["state"] == "uploaded" and asset["digest"] == "sha256:" + sha
+          page = f"https://github.com/{repo}/releases/tag/{tag}"
+          url = f"https://github.com/{repo}/releases/download/{tag}/{apk}"
+          assert release["html_url"].lower() == page.lower()
+          assert asset["browser_download_url"].lower() == url.lower()
+          feed = dict(schema=1, channel="android-trial", applicationId="com.alehaaaa.nextup.android.trial",
+                      release=dict(tag=tag, versionName=version, versionCode=int(code), minSdk=int(sdk),
+                                   certificateSha256=cert, sha256=sha, releasePage=page, apkUrl=url))
+          print(json.dumps(feed, indent=2), file=open("release-feed.json", "w"))
+          PY
+          content="$(base64 -w0 release-feed.json)"
+          gh api --method PUT "$feed_api" -f branch=android/trial -f message="Update Android Trial feed for $tag" \
+            -f "sha=$(jq -r .sha existing-file.json)" -f "content=$content" > feed-published.json
+          echo "Published [$tag](https://github.com/$repo/releases/tag/$tag)." >> "$GITHUB_STEP_SUMMARY"

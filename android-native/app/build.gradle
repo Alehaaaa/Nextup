@@ -1,0 +1,63 @@
+plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android'; id 'org.jetbrains.kotlin.plugin.compose' }
+def trialReceiptOrigin = providers.gradleProperty("nextupTrialReceiptOrigin").orElse("").get()
+if (trialReceiptOrigin && !(trialReceiptOrigin ==~ /https:\/\/[a-zA-Z0-9.-]+\/?/)) {
+    throw new GradleException("Use an HTTPS origin for nextupTrialReceiptOrigin")
+}
+def releaseVersion = new Properties()
+rootProject.file("release.properties").withInputStream { releaseVersion.load(it) }
+def androidVersionName = releaseVersion.getProperty("versionName")
+def androidVersionCode = releaseVersion.getProperty("versionCode")?.toInteger()
+if (!(androidVersionName ==~ /[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)[0-9]+)?/) || androidVersionCode == null || androidVersionCode < 1) {
+    throw new GradleException("Invalid Android release version")
+}
+android {
+    namespace "com.alehaaaa.nextup.android"
+    compileSdk 35
+    buildFeatures { compose true; buildConfig true }
+    defaultConfig {
+        applicationId "com.alehaaaa.nextup.android.trial"
+        minSdk 28
+        targetSdk 34
+        buildConfigField "String", "TRIAL_RECEIPT_ORIGIN", "\"${trialReceiptOrigin}\""
+        versionCode androidVersionCode
+        versionName androidVersionName
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2025.05.01')
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.tv:tv-material:1.0.1'
+    
+    
+    
+    
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}
+android {
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            maxHeapSize = '1800m'
+            systemProperty 'user.home', rootProject.file('../toolchain/user-home').absolutePath
+            systemProperty 'nextup.captureDir', rootProject.layout.projectDirectory.dir('captures').asFile.absolutePath
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            for (property in ['https.proxyHost', 'https.proxyPort', 'http.proxyHost', 'http.proxyPort']) {
+                def setting = System.getProperty(property)
+                if (setting) systemProperty property, setting
+            }
+        }
+    }
+}
+dependencies {
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'androidx.compose.ui:ui-test-junit4:1.8.1'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest:1.8.1'
+}

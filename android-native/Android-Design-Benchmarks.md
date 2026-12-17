@@ -1,0 +1,18 @@
+# Android accessibility and UI references
+
+Source review, not hands-on TalkBack certification. These patterns are assigned to Nextup acceptance tests, rather than copying another app’s visual identity.
+
+| Reference | Observed in its documentation or release history | Apply to Nextup |
+|---|---|---|
+| [Plex on mobile](https://support.plex.tv/articles/navigating-the-mobile-apps/) and [Plex on Android TV](https://support.plex.tv/articles/settings-android-tv/) | Same broad destinations; recommendations as Home rails on mobile. TV can derive background colours from the focused artwork. | Keep Swift Home/Discover/library concepts. Use labelled bottom nav on compact phones, adaptive rail on tablets, dedicated TV navigation. Tint the background after focus settles; never move text or start a video per D-pad press. |
+| [YouTube on Android](https://support.google.com/youtube/answer/6087602?co=GENIE.Platform%3DAndroid&hl=en) | Documents TalkBack and Explore by Touch, named player controls, and a setting controlling how long player controls remain visible. | TalkBack focus should not vanish when player controls auto-hide. Give the main control and CC/audio routes real labels and show actions without depending on swipes or long-press. |
+| [Netflix accessibility](https://help.netflix.com/en/node/116022) and [audio description](https://help.netflix.com/en/node/25079) | Supports text scaling on mobile, subtitle appearance on TV, and visible audio description options when available. | System font scaling on phone; subtitle presets and audio description surfaced in player controls. Use standard caption preferences as the default with a deliberate app override. Don’t imply an AD track exists if the source doesn’t contain one. |
+| [Jellyfin Android TV release notes](https://github.com/jellyfin/jellyfin-androidtv/releases) and [seek-bar focus bug](https://github.com/jellyfin/jellyfin-androidtv/issues/5824) | Focus lost in browse/player has warranted fixes. A documented seek bar focus trap made subtitles and other controls unreachable. | Explicitly test Up/Down out of seeking, D-pad-only track selection, Back closes an overlay before playback, and Back from Details restores the original tile. Focus outline remains visible against any artwork. |
+
+## Swift-to-Android acceptance
+
+- Spotlight, person headers, poster ratios, and the relative positions of badges keep Nextup’s identity. Use Android tonal surfaces, edge-to-edge scrims, Material navigation, TV cards and absolutely no iOS shader imitation.
+- On phone, a tile is one readable target: title, media type/year, optional watchlist state, and progress/remaining time. Decorative artwork has no separate announcement. A menu action is exposed separately and discoverable in TalkBack. On TV this is also reachable via D-pad.
+- Design for 200% font on phone, ≥48 dp standard touch targets, high-contrast text and focus boundaries, reduced motion, and no announcements for each artwork/ratings refresh.
+- TV focus is independent of the current page or selected tab. Restore by stable content ID (not by index) across search, filters, Details and transient reload. If unavailable, choose a nearby card or heading. Each interactive element must have a non-gesture route.
+- Accessibility checks run both with Compose semantics inspection and human TalkBack/remote passes. Emulators can verify navigation but aren't evidence of every TV OEM's TalkBack, caption, HDMI or codec behaviour. See [Compose accessibility](https://developer.android.com/develop/ui/compose/accessibility) and [TV focus](https://developer.android.com/design/ui/tv/guides/styles/focus-system).
