@@ -35,3 +35,15 @@ internal fun trialState(verifiedStart: Instant?, verifiedExpiry: Instant?, now: 
 }
 
 internal fun validInviteFormat(raw: String): Boolean = raw.trim().matches(Regex("[A-Z]{5,64}"))
+
+
+/** The visible season wins over a saved episode in another season. */
+internal fun chooseCatalogEpisode(
+    episodes: List<com.alehaaaa.nextup.android.providers.CinemaEpisode>,
+    season: Int?,
+    saved: com.alehaaaa.nextup.android.playback.PlaybackKey?,
+): com.alehaaaa.nextup.android.providers.CinemaEpisode? {
+    val playable = episodes.filter { it.season == season && !it.upcoming }
+    val resume = saved?.takeIf { it.season == season }?.episode
+    return playable.firstOrNull { it.number == resume } ?: playable.firstOrNull()
+}

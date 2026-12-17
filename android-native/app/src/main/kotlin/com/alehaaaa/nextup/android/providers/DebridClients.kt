@@ -11,7 +11,8 @@ internal enum class DebridService(val label: String, val host: String) {
     TorBox("TorBox", "api.torbox.app"),
 }
 internal data class AccountStatus(val premium: Boolean?, val expires: Instant?)
-internal data class CloudItem(val id: String, val name: String)
+internal data class AllDebridSubmission(val item: CloudItem, val ready: Boolean)
+internal data class CloudItem(val id: String, val name: String, val infoHash: String? = null)
 internal class CloudFile(
     val service: DebridService, val itemId: String, val fileId: String, val name: String, val bytes: Long?,
     internal val providerLink: String? = null,
@@ -19,7 +20,7 @@ internal class CloudFile(
     override fun toString() = "CloudFile([redacted])"
 }
 
-/** Read-only account and ready-library calls. Resolution methods take explicit, already-owned items. */
+/** Account calls. Adding a source is separate from looking up or opening ready files. */
 internal class DebridClient(private val transport: ProviderTransport) {
     suspend fun account(service: DebridService, key: String): AccountStatus = when (service) {
         DebridService.AllDebrid -> allDebrid("/v4/user", key).obj("user").let {
@@ -33,6 +34,31 @@ internal class DebridClient(private val transport: ProviderTransport) {
             val user = it.optJSONObject("data") ?: throw ProviderFailure(FailureKind.InvalidResponse)
             AccountStatus((user.opt("plan") as? Number)?.toInt()?.let { plan -> plan > 0 }, iso(user.string("premium_expires_at")))
         }
+    }
+
+    suspend fun addSelectedAllDebrid(key: String, hash: String): AllDebridSubmission {
+        require(isSourceHash(hash))
+        val response = allDebrid("/v4/magnet/upload", key, mapOf("magnets[]" to "magnet:?xt=urn:btih:$hash"))
+        val row = response.optJSONArray("magnets")?.takeIf { it.length() == 1 }?.optJSONObject(0)
+            ?: throw ProviderFailure(FailureKind.InvalidResponse)
+        if (row.optJSONObject("error") != null) throw ProviderFailure(FailureKind.Rejected)
+        val returnedHash = row.string("hash")
+        if (!hash.equals(returnedHash, ignoreCase = true))
+            throw ProviderFailure(FailureKind.InvalidResponse)
+        val id = row.opt("id")?.toString()?.takeIf { it.matches(Regex("[1-9][0-9]{0,17}")) }
+            ?: throw ProviderFailure(FailureKind.InvalidResponse)
+        val ready = row.opt("ready") as? Boolean ?: throw ProviderFailure(FailureKind.InvalidResponse)
+        return AllDebridSubmission(CloudItem(id, "Selected source", hash), ready)
+    }
+
+    suspend fun submittedAllDebridIsReady(key: String, item: CloudItem): Boolean {
+        require(item.id.matches(Regex("[1-9][0-9]{0,17}")) && item.infoHash?.let(::isSourceHash) == true)
+        val reply = allDebrid("/v4.1/magnet/status", key, mapOf("id" to item.id))
+        val row = reply.rows("magnets").singleOrNull { it.opt("id")?.toString() == item.id }
+            ?: throw ProviderFailure(FailureKind.InvalidResponse)
+        if (row.string("hash")?.equals(item.infoHash, ignoreCase = true) == false)
+            throw ProviderFailure(FailureKind.InvalidResponse)
+        return row.optInt("statusCode", -1) == 4
     }
 
     suspend fun readyLibrary(service: DebridService, key: String): List<CloudItem> = when (service) {
@@ -172,7 +198,7 @@ internal class DebridClient(private val transport: ProviderTransport) {
             else -> return null
         }
         if (!id.matches(Regex("[A-Za-z0-9_-]{1,128}"))) return null
-        return CloudItem(id, string(name)?.take(250) ?: return null)
+        return CloudItem(id, string(name)?.take(250) ?: return null, string("hash")?.lowercase()?.takeIf(::isSourceHash))
     }
 
     private fun unix(s: Long) = s.takeIf { it in 1..253_402_300_799 }?.let(Instant::ofEpochSecond)

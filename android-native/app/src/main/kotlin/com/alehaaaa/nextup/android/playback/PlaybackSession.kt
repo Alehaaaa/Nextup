@@ -1,5 +1,7 @@
 package com.alehaaaa.nextup.android.playback
 
+import com.alehaaaa.nextup.android.providers.CinemaTitle
+
 /** IDs are stable local identities, never provider URLs. */
 internal data class PlaybackKey(val titleId: String, val season: Int? = null, val episode: Int? = null) {
     init {
@@ -9,7 +11,12 @@ internal data class PlaybackKey(val titleId: String, val season: Int? = null, va
     val storageKey: String get() = if (season == null) "$titleId:movie" else "$titleId:s$season:e$episode"
 }
 
-internal data class PlaybackTarget(val key: PlaybackKey, val title: String, val episodeLabel: String? = null)
+internal data class PlaybackTarget(
+    val key: PlaybackKey,
+    val title: String,
+    val episodeLabel: String? = null,
+    val media: CinemaTitle? = null,
+)
 
 internal interface ResumeStore {
     fun latest(titleId: String): PlaybackKey? = null
@@ -17,7 +24,18 @@ internal interface ResumeStore {
     fun write(key: PlaybackKey, positionMs: Long)
 }
 
+internal enum class TrackKind { Audio, Captions }
+internal data class PlayerTrack(val index: Int, val kind: TrackKind, val language: String?)
+
+internal data class PlayerTracks(
+    val available: List<PlayerTrack> = emptyList(),
+    val audio: Int? = null,
+    val captions: Int? = null,
+)
+
 internal interface EngineEvents {
+    fun tracksChanged(tracks: PlayerTracks) = Unit
+    fun captionChanged(text: String?) = Unit
     fun prepared(durationMs: Long)
     fun seekResolved(positionMs: Long)
     fun completed()
@@ -26,6 +44,7 @@ internal interface EngineEvents {
 
 internal interface PlaybackCommands {
     fun seekTo(positionMs: Long)
+    fun selectTrack(kind: TrackKind, index: Int?) = Unit
     fun play()
     fun pause()
     fun positionMs(): Long
@@ -38,11 +57,14 @@ internal data class PlayerStatus(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val seeking: Boolean = false,
+    val tracks: PlayerTracks = PlayerTracks(),
+    val caption: String? = null,
 )
 
 internal class PlaybackSession(
     val target: PlaybackTarget,
     private val store: ResumeStore,
+    private val onProgress: (PlaybackTarget, Long, Long) -> Unit = { _, _, _ -> },
     private val publish: (PlayerStatus) -> Unit,
 ) : EngineEvents {
     private lateinit var engine: PlaybackCommands
@@ -58,9 +80,8 @@ internal class PlaybackSession(
 
     override fun prepared(durationMs: Long) {
         if (released || status.phase != PlayerPhase.Loading) return
-        if (durationMs <= 0) { failed(); return }
         val resume = lastSavedMs.takeIf { it < durationMs } ?: 0L
-        set(status.copy(durationMs = durationMs))
+        set(status.copy(durationMs = durationMs.coerceAtLeast(0)))
         if (resume > 0) sendSeek(resume) else ready()
     }
 
@@ -78,10 +99,32 @@ internal class PlaybackSession(
             (status.phase == PlayerPhase.Paused && canAutoplay)) ready()
     }
 
+    override fun tracksChanged(tracks: PlayerTracks) {
+        if (!released) set(status.copy(tracks = tracks))
+    }
+
+    override fun captionChanged(text: String?) {
+        if (!released && !seekPending && status.phase !in listOf(PlayerPhase.Ended, PlayerPhase.Failed)) {
+            set(status.copy(caption = text?.takeUnless(String::isBlank)))
+        }
+    }
+
+    fun selectTrack(kind: TrackKind, index: Int?) {
+        if (!released && (index == null && kind == TrackKind.Captions ||
+                status.tracks.available.any { it.kind == kind && it.index == index })) {
+            engine.selectTrack(kind, index)
+        }
+    }
+
     fun seekBy(offsetMs: Long) {
-        if (released || status.durationMs <= 0 || status.phase in listOf(PlayerPhase.Loading, PlayerPhase.Failed)) return
+        if (released || !::engine.isInitialized || status.durationMs <= 0) return
         val base = queuedSeek ?: if (seekPending) status.positionMs else readPosition()
-        val destination = (base + offsetMs).coerceIn(0, status.durationMs - 1)
+        seekTo(base + offsetMs)
+    }
+
+    fun seekTo(positionMs: Long) {
+        if (released || status.durationMs <= 0 || status.phase in listOf(PlayerPhase.Loading, PlayerPhase.Failed)) return
+        val destination = positionMs.coerceIn(0, status.durationMs - 1)
         if (seekPending) {
             queuedSeek = destination
             set(status.copy(positionMs = destination))
@@ -96,7 +139,7 @@ internal class PlaybackSession(
                 canAutoplay = true
                 if (!seekPending) ready()
             }
-            PlayerPhase.Ended -> { canAutoplay = true; sendSeek(0) }
+            PlayerPhase.Ended -> if (status.durationMs > 0) { canAutoplay = true; sendSeek(0) }
             else -> Unit
         }
     }
@@ -122,15 +165,17 @@ internal class PlaybackSession(
 
     override fun completed() {
         if (released || status.phase != PlayerPhase.Playing || seekPending) return
-        persist(0)
-        set(status.copy(phase = PlayerPhase.Ended, positionMs = status.durationMs))
+        persist(0, emit = false)
+        val duration = status.durationMs
+        set(status.copy(phase = PlayerPhase.Ended, positionMs = duration, caption = null))
+        if (duration > 0) onProgress(target, duration, duration)
     }
 
     override fun failed() {
         if (released) return
         seekPending = false
         queuedSeek = null
-        set(status.copy(phase = PlayerPhase.Failed, seeking = false))
+        set(status.copy(phase = PlayerPhase.Failed, seeking = false, caption = null))
     }
 
     fun close() {
@@ -143,7 +188,7 @@ internal class PlaybackSession(
 
     private fun sendSeek(positionMs: Long) {
         seekPending = true
-        set(status.copy(positionMs = positionMs, seeking = true))
+        set(status.copy(positionMs = positionMs, seeking = true, caption = null))
         engine.seekTo(positionMs)
     }
 
@@ -153,10 +198,11 @@ internal class PlaybackSession(
     }
 
     private fun readPosition() = engine.positionMs().coerceIn(0, status.durationMs)
-    private fun persist(position: Long) {
-        if (position == lastSavedMs) return
+    private fun persist(position: Long, emit: Boolean = true) {
+        if (status.durationMs == 0L || position == lastSavedMs) return
         store.write(target.key, position)
         lastSavedMs = position
+        if (emit) onProgress(target, position, status.durationMs)
     }
 
     private fun set(value: PlayerStatus) {

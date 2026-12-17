@@ -154,7 +154,7 @@ jobs:
           fi
           gh release create "$tag" "$apk" "$apk.sha256" --repo "$repo" --target "$GITHUB_SHA" \
             --draft --prerelease --latest=false --title "Nextup Android Trial $VERSION" \
-            --notes "Android Trial: swipeable Clips with YouTube playback when embedding is permitted, tappable cast and crew, People pages and More Like This, plus the same live provider catalog as Swift. A valid Android trial enables TMDB and OMDb metadata automatically without distributing provider keys. Provider installation saves validated definitions; provider-to-stream playback is not included. From alpha06, use Settings > Check for updates > Update now."
+            --notes "Android Trial: Play looks up the selected movie or episode through an enabled Torrentio definition. Supported links and exact ready files work with personal debrid accounts; an explicit AllDebrid action can queue a chosen source. The player adds timeline scrubbing, track controls, and saved language preferences. Nextup Sync connects to an existing Swift WebDAV profile for Watchlist, playback state, and supported Home preferences. Other providers and shared trial debrid playback aren’t included."
           gh release edit "$tag" --repo "$repo" --draft=false --latest=false
           gh api "repos/$repo/releases/tags/$tag" > published.json
           python3 - "$VERSION" "$VERSION_CODE" "$MIN_SDK" "$CERT" "$sha" "$apk" "$tag" <<'PY'

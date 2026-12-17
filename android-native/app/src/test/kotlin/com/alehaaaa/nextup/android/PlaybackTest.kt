@@ -46,6 +46,9 @@ internal class FakeEngine(private val events: EngineEvents, private val autoReso
     var started = 0
     var paused = 0
     var closed = false
+    val choices = mutableListOf<Pair<TrackKind, Int?>>()
+    fun publishTracks(tracks: PlayerTracks) = events.tracksChanged(tracks)
+    override fun selectTrack(kind: TrackKind, index: Int?) { choices += kind to index }
     override fun output(surface: android.view.Surface?) { events.prepared(45_000) }
     override fun seekTo(positionMs: Long) {
         seeks += positionMs
@@ -99,6 +102,75 @@ class PlaybackSessionTest {
         assertEquals(20_013L, store.read(Signal.key))
     }
 
+    @Test fun absoluteTimelineUsesConfirmedPositionAndCoalescesRapidScrubs() {
+        val store = MemoryResume()
+        val session = PlaybackSession(Signal, store) {}
+        val engine = FakeEngine(session, autoResolve = false)
+        session.bind(engine)
+        engine.output(null)
+        session.seekTo(18_000)
+        session.seekTo(38_500)
+        session.seekTo(99_000)
+        assertEquals(listOf(18_000L), engine.seeks)
+        engine.resolve(18_002)
+        assertEquals(listOf(18_000L, 44_999L), engine.seeks)
+        assertEquals(0L, store.read(Signal.key))
+        engine.resolve(44_900)
+        assertEquals(44_900L, store.read(Signal.key))
+    }
+
+    @Test fun completionReportsDurationOnceWithoutSavingItAsResume() {
+        val store = MemoryResume()
+        val updates = mutableListOf<Pair<Long, Long>>()
+        val session = PlaybackSession(Signal, store, onProgress = { _, position, duration -> updates += position to duration }) {}
+        val engine = FakeEngine(session)
+        session.bind(engine)
+        engine.output(null)
+        session.seekTo(18_000)
+        session.completed()
+        session.completed()
+        session.close()
+        assertEquals(listOf(18_000L to 45_000L, 45_000L to 45_000L), updates)
+        assertEquals(0L, store.read(Signal.key))
+    }
+
+    @Test fun unknownDurationCanPlayWithoutReplacingExistingResumePosition() {
+        val store = MemoryResume().apply { write(Signal.key, 12_345) }
+        val session = PlaybackSession(Signal, store) {}
+        val engine = FakeEngine(session)
+        session.bind(engine)
+        session.prepared(-1)
+        assertEquals(PlayerPhase.Playing, session.status.phase)
+        session.seekTo(12_000)
+        assertTrue(engine.seeks.isEmpty())
+        session.close()
+        assertEquals(12_345L, store.read(Signal.key))
+    }
+
+    @Test fun onlyOffAndAvailableTracksCanBeSelected() {
+        val session = PlaybackSession(Signal, MemoryResume()) {}
+        val engine = FakeEngine(session)
+        session.bind(engine)
+        val audio = PlayerTrack(7, TrackKind.Audio, "en")
+        val caption = PlayerTrack(9, TrackKind.Captions, "ca")
+        engine.publishTracks(PlayerTracks(listOf(audio, caption), audio.index, caption.index))
+        session.selectTrack(TrackKind.Audio, 9)
+        session.selectTrack(TrackKind.Audio, null)
+        session.selectTrack(TrackKind.Audio, 7)
+        session.selectTrack(TrackKind.Captions, null)
+        assertEquals(listOf(TrackKind.Audio to 7, TrackKind.Captions to null), engine.choices)
+    }
+
+    @Test fun trackPreferenceIsLanguageNotIndexAndDoesNotOverrideUnmatchedFiles() {
+        val tracks = PlayerTracks(listOf(PlayerTrack(2, TrackKind.Audio, "en-gb"),
+            PlayerTrack(9, TrackKind.Audio, "en-us"), PlayerTrack(12, TrackKind.Captions, "ca")), audio = 2)
+        assertEquals(9, preferredTrack(tracks, TrackKind.Audio, "en-us")?.index)
+        assertEquals(2, preferredTrack(tracks, TrackKind.Audio, "en")?.index)
+        assertNull(preferredTrack(tracks, TrackKind.Captions, "en"))
+        assertEquals("pt-br", normalizedTrackLanguage(" PT_BR "))
+        assertNull(normalizedTrackLanguage("und"))
+    }
+
     @Test fun lifecyclePauseAndCompletionHaveDifferentResumeEffects() {
         val store = MemoryResume()
         val session = PlaybackSession(Signal, store) {}
@@ -130,6 +202,37 @@ class PlaybackScreenTest {
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-night-xhdpi")
     fun televisionPlayerPersistsAndRestoresPosition() = runFlow(true)
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-night-xhdpi")
+    fun tvTimelineHandlesSeekAndAllowsDownToReachPlayerControls() {
+        lateinit var engine: FakeEngine
+        val factory = PlaybackEngineFactory { _, events -> FakeEngine(events).also { engine = it } }
+        val store = MemoryResume()
+        compose.setContent { PlayerScreen(Signal, true, store, factory, onExit = {}) }
+        val timeline = compose.onNodeWithTag("playerTimeline")
+        timeline.performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        compose.runOnIdle { assertEquals(listOf(22_500L), engine.seeks) }
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        timeline.performSemanticsAction(SemanticsActions.RequestFocus)
+        timeline.assertIsFocused()
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.runOnIdle { assertEquals(32_500L, engine.seeks.last()) }
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("Pause").assertIsFocused()
+    }
+
+    @Test fun trackPreferencesPersistWithoutFileLocalIndexes() {
+        val store = TrackLanguagePreferences(compose.activity)
+        store.write(TrackKind.Audio, PlayerTrack(7, TrackKind.Audio, "en"))
+        store.write(TrackKind.Captions, null)
+        val reopened = TrackLanguagePreferences(compose.activity)
+        assertEquals("en", reopened.read(TrackKind.Audio))
+        assertEquals(TrackLanguagePreferences.Off, reopened.read(TrackKind.Captions))
+        reopened.write(TrackKind.Audio, PlayerTrack(2, TrackKind.Audio, null))
+        assertNull(store.read(TrackKind.Audio))
+    }
 
     private fun runFlow(tv: Boolean) {
         val engines = mutableListOf<FakeEngine>()

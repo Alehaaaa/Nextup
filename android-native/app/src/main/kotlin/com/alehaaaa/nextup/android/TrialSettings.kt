@@ -36,18 +36,25 @@ import com.alehaaaa.nextup.android.updates.UpdatesPanel
 import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import com.alehaaaa.nextup.android.sync.AndroidNextupSync
+import com.alehaaaa.nextup.android.sync.NativeSyncSettings
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal class AndroidPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("nextup_android_library", Context.MODE_PRIVATE)
     private val flags = mutableStateMapOf<String, Boolean>()
+    var onFlagEdited: ((String, Boolean) -> Unit)? = null
     var welcomed: Boolean
         get() = prefs.getBoolean("welcomed", false)
         set(value) { prefs.edit().putBoolean("welcomed", value).apply() }
 
     fun flag(key: String, default: Boolean): Boolean = flags[key] ?: prefs.getBoolean(key, default)
-    fun set(key: String, value: Boolean) { flags[key] = value; prefs.edit().putBoolean(key, value).apply() }
+    fun set(key: String, value: Boolean) {
+        setFromSync(key, value)
+        onFlagEdited?.invoke(key, value)
+    }
+    fun setFromSync(key: String, value: Boolean) { flags[key] = value; prefs.edit().putBoolean(key, value).apply() }
 
     fun savedTitles(): List<CinemaTitle> = runCatching {
         JSONArray(prefs.getString("watchlist", "[]") ?: "[]").objects(500).mapNotNull { json ->
@@ -70,7 +77,7 @@ internal class AndroidPreferences(context: Context) {
 
 @Composable
 internal fun TrialSettings(section: String?, tv: Boolean, hub: ProviderHub, cinemeta: Cinemeta,
-                           preferences: AndroidPreferences, open: (String) -> Unit, welcome: () -> Unit,
+                           preferences: AndroidPreferences, sync: AndroidNextupSync, open: (String) -> Unit, welcome: () -> Unit,
                            clips: () -> Unit, changed: () -> Unit, play: (String, Uri) -> Unit) {
     val scope = rememberCoroutineScope()
     Column(Modifier.widthIn(max = 680.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -149,7 +156,7 @@ internal fun TrialSettings(section: String?, tv: Boolean, hub: ProviderHub, cine
                 Hint("An unofficial fork of Debrify, not affiliated with the Debrify project.")
             }
             "Playback" -> SettingGroup("Playback") {
-                Hint("Android currently plays local videos and compatible ready files from connected debrid accounts. Swift’s autoplay, skip intro, and audio and subtitle preferences aren’t available here yet.")
+                Hint("Use Audio & subtitles during playback to pick tracks when the video supports them. Nextup remembers your language choices. Automatic next episode and skip intro aren’t available on Android yet.")
             }
             "Sources & Filters" -> SettingGroup("Sources & Filters") {
                 Hint("Automatic source matching and Swift’s quality, codec, file size and keyword filters aren’t available on Android yet.")
@@ -158,9 +165,7 @@ internal fun TrialSettings(section: String?, tv: Boolean, hub: ProviderHub, cine
             "Downloads" -> SettingGroup("Downloads") {
                 Hint("Download queues and automatic downloads aren’t available on Android yet. You can play an existing video from your device.")
             }
-            "Sync" -> SettingGroup("Nextup Sync") {
-                Hint("WebDAV sync isn’t available on Android yet. Your Watchlist and playback positions stay on this device.")
-            }
+            "Sync" -> NativeSyncSettings(sync, tv)
         }
     }
 }

@@ -131,6 +131,15 @@ internal class InstalledProviders(private val context: Context) {
         }
     }
 
+    suspend fun readEnabled(id: String): String? = withContext(Dispatchers.IO) {
+        require(safeProviderId(id))
+        synchronized(lock) {
+            val file = File(directory, "$id.yaml")
+            file.takeIf { settings.getBoolean(id, true) && it.isFile && it.length() in 1..MAX_BYTES.toLong() }
+                ?.readText()
+        }
+    }
+
     suspend fun save(entry: ProviderListing, yaml: String) = withContext(Dispatchers.IO) {
         val payload = yaml.toByteArray()
         if (payload.size !in 1..MAX_BYTES) throw ProviderFailure(FailureKind.InvalidResponse)

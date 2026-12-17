@@ -68,7 +68,7 @@ internal fun ProvidersCatalogPanel(tv: Boolean) {
                 }
             }
         }
-        Text("Definitions are saved on this device. These providers don’t supply playback sources on Android yet.")
+        Text("Torrentio sources appear under Play when installed and enabled. Other provider definitions can be managed here, but don’t supply playback sources yet.")
     }
     SettingGroup("Available") {
         Text("Live catalog shared with Swift.")

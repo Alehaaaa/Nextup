@@ -119,6 +119,12 @@ internal class ProviderHub(
         }
     }
 
+    suspend fun sendSelectedToPersonalAllDebrid(infoHash: String): AllDebridSubmission =
+        debrid.addSelectedAllDebrid(key(ConnectionSlot.ALL_DEBRID) ?: throw ProviderFailure(FailureKind.Credentials), infoHash)
+
+    suspend fun submittedPersonalAllDebridIsReady(item: CloudItem): Boolean =
+        debrid.submittedAllDebridIsReady(key(ConnectionSlot.ALL_DEBRID) ?: throw ProviderFailure(FailureKind.Credentials), item)
+
     suspend fun ready(slot: ConnectionSlot): List<CloudItem> {
         val service = slot.debrid() ?: throw ProviderFailure(FailureKind.Rejected)
         return debrid.readyLibrary(service, key(slot) ?: throw ProviderFailure(FailureKind.Credentials))

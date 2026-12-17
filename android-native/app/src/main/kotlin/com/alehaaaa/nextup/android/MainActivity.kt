@@ -1,5 +1,10 @@
 package com.alehaaaa.nextup.android
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.alehaaaa.nextup.android.sync.AndroidNextupSync
+import com.alehaaaa.nextup.android.sync.LocalNextupSync
 import android.app.UiModeManager
 import android.content.res.Configuration
 import android.os.Bundle
@@ -96,12 +101,38 @@ internal fun NextupAppUi(tv: Boolean, providerOverride: ProviderHub? = null, cat
     val cinemeta = remember(context, catalogOverride) { catalogOverride ?: Cinemeta.production(context) }
     val settings = remember(context) { AndroidPreferences(context) }
     val resume = remember(context) { PreferenceResumeStore(context) }
+    val resumeStore: ResumeStore = resume
+    val sync = remember(context, settings, resume) {
+        AndroidNextupSync(context, object : LocalNextupSync {
+            override fun watchlist() = settings.savedTitles()
+            override fun setWatchlist(items: List<CinemaTitle>) = settings.saveTitles(items)
+            override fun setFlag(flag: String, value: Boolean) = settings.setFromSync(flag, value)
+            override val resume: ResumeStore = resumeStore
+        })
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(sync, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> sync.foreground(true)
+                Lifecycle.Event.ON_PAUSE -> sync.foreground(false)
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        sync.foreground(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        onDispose { lifecycle.removeObserver(observer); sync.foreground(false) }
+    }
+    DisposableEffect(sync, settings) {
+        settings.onFlagEdited = sync::recordFlag
+        onDispose { settings.onFlagEdited = null; sync.close() }
+    }
     MaterialTheme(colorScheme = darkColorScheme(primary = Tint, background = Ink, onBackground = Paper, surface = Ink,
         onSurface = Paper, onSurfaceVariant = Muted, surfaceContainer = Color(0xFF202029))) {
         Surface(color = Ink, contentColor = Paper) {
             if (tv) TelevisionTheme(colorScheme = televisionColors(primary = Tint)) {
-                NextupLibrary(true, providers, cinemeta, settings, resume, showWelcome)
-            } else NextupLibrary(false, providers, cinemeta, settings, resume, showWelcome)
+                NextupLibrary(true, providers, cinemeta, settings, resume, sync, showWelcome)
+            } else NextupLibrary(false, providers, cinemeta, settings, resume, sync, showWelcome)
         }
     }
 }
@@ -126,7 +157,7 @@ catch (_: Exception) { null }
 
 @Composable
 private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemeta,
-                          settings: AndroidPreferences, resume: ResumeStore, showWelcome: Boolean?) {
+                          settings: AndroidPreferences, resume: ResumeStore, sync: AndroidNextupSync, showWelcome: Boolean?) {
     var route by rememberSaveable { mutableStateOf("Home") }
     var subsection by rememberSaveable { mutableStateOf<String?>(null) }
     var welcome by rememberSaveable { mutableStateOf(showWelcome ?: !settings.welcomed) }
@@ -145,6 +176,8 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
     var page by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     var savedItems by remember { mutableStateOf(settings.savedTitles()) }
+    val syncView by sync.status.collectAsState()
+    LaunchedEffect(syncView.localRevision) { savedItems = settings.savedTitles() }
     var movies by remember { mutableStateOf<List<CinemaTitle>>(emptyList()) }
     var shows by remember { mutableStateOf<List<CinemaTitle>>(emptyList()) }
     var loads by remember { mutableIntStateOf(0) }
@@ -259,6 +292,7 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
     fun toggle(item: Title) {
         savedItems = if (item.id in saved) savedItems.filterNot { it.key == item.id } else savedItems + item.media
         settings.saveTitles(savedItems)
+        sync.recordWatchlist(item.media, savedItems.any { it.key == item.id })
     }
     fun source(item: Title, episode: CinemaEpisode? = null) {
         val resumeKey = resume.latest(item.id)
@@ -267,7 +301,7 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
             return
         }
         val key = episode?.let { PlaybackKey(item.id, it.season, it.number) } ?: resumeKey ?: PlaybackKey(item.id)
-        pendingSource = PlaybackTarget(key, item.name, key.season?.let { "S$it E${key.episode}" })
+        pendingSource = PlaybackTarget(key, item.name, key.season?.let { "S$it E${key.episode}" }, media = item.media)
     }
     fun go(destination: String, section: String? = null) {
         if (destination in setOf("Settings", "Clips") && route in phoneDestinations) underlyingRoute = route
@@ -281,7 +315,7 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
     }
     playing?.let { (target, uri) ->
         val factory = remember(uri) { PlaybackEngineFactory { context, events -> PlatformMediaEngine(context, events, uri) } }
-        PlayerScreen(target, tv, resume, factory, onExit = { playing = null })
+        PlayerScreen(target, tv, resume, factory, onProgress = sync::recordProgress, onExit = { playing = null })
         return
     }
     if (welcome) {
@@ -297,15 +331,17 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
             else -> go("Home")
         }
     }
-    pendingSource?.let {
-        AlertDialog(onDismissRequest = { pendingSource = null; sourceError = false }, title = { Text("Sources") },
-            text = { Text(if (sourceError) "This device has no video file picker." else
-                "Cinemeta provides catalog information, not streams. Choose a video file you own, or browse ready files in Connections.") },
-            confirmButton = { Pill("Choose video file", tv) {
-                try { picking = it; pickFile.launch(arrayOf("video/*")) }
+    pendingSource?.let { target ->
+        SourceSelectionDialog(
+            target, tv, providers, sourceError,
+            onDismiss = { pendingSource = null; sourceError = false },
+            onFile = {
+                try { picking = target; pickFile.launch(arrayOf("video/*")) }
                 catch (_: android.content.ActivityNotFoundException) { picking = null; sourceError = true }
-            } },
-            dismissButton = { Pill("Connections", tv) { pendingSource = null; sourceError = false; go("Settings", "Connections") } })
+            },
+            onConnections = { pendingSource = null; sourceError = false; go("Settings", "Connections") },
+            onPlay = { uri -> pendingSource = null; sourceError = false; playing = target to uri },
+        )
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink)) {
         val pageHeight = maxHeight
@@ -353,14 +389,18 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
                         val seasons = title.media.episodes.map { it.season }.distinct()
                         var selectedSeason by rememberSaveable { mutableStateOf(resume.latest(title.id)?.season ?: -1) }
                         val season = selectedSeason.takeIf { it in seasons } ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()
-                        val defaultEpisode = resume.latest(title.id)?.let { last ->
-                            title.media.episodes.firstOrNull { it.season == last.season && it.number == last.episode }
-                        } ?: title.media.episodes.firstOrNull { it.season == season && !it.upcoming }
+                        val defaultEpisode = chooseCatalogEpisode(title.media.episodes, season, resume.latest(title.id))
+                        val detailsContext = LocalContext.current
+                        fun playDetails() {
+                            if (title.media.kind == CinemaKind.Series && seasons.isNotEmpty() && defaultEpisode == null) {
+                                android.widget.Toast.makeText(detailsContext, "No released episodes in this season.", android.widget.Toast.LENGTH_SHORT).show()
+                            } else source(title, defaultEpisode)
+                        }
                         LazyColumn(Modifier.testTag("titleDetailsPage"), contentPadding = PaddingValues(bottom = nav)) {
                             item {
                                 Hero(title, tv, detailsHeight, panoramic = tv || landscape, details = true, page = 0, saved = title.id in saved,
-                                    play = { source(title, defaultEpisode) }, save = { toggle(title) },
-                                    info = { source(title, defaultEpisode) }, back = ::closeDetails,
+                                    play = ::playDetails, save = { toggle(title) },
+                                    info = ::playDetails, back = ::closeDetails,
                                     primaryFocus = if (tv) Modifier.focusRequester(detailFocus) else Modifier)
                             }
                             if (title.media.kind == CinemaKind.Series) {
@@ -391,7 +431,7 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
                         }
                     }
                 } else if (route == "Home") {
-                    val resumedItems = (savedItems + movies + shows).distinctBy { it.key }.map { display(it) }.filter { resume.latest(it.id) != null }
+                    val resumedItems = (syncView.progressTitles + savedItems + movies + shows).distinctBy { it.key }.map { display(it) }.filter { resume.latest(it.id) != null }
                     LazyColumn(state = homeState, contentPadding = PaddingValues(bottom = nav)) {
                         item(key = "spotlight") {
                             if (spotlight.isEmpty() || !settings.flag("homeSpotlight", true)) {
@@ -497,7 +537,7 @@ private fun NextupLibrary(tv: Boolean, providers: ProviderHub, cinemeta: Cinemet
                             "Downloads" -> item { Text("No downloads on this device.", Modifier.padding(side)) }
                             "Settings" -> item {
                                 Box(Modifier.padding(horizontal = side, vertical = 10.dp)) {
-                                    TrialSettings(subsection, tv, providers, cinemeta, settings, { subsection = it },
+                                    TrialSettings(subsection, tv, providers, cinemeta, settings, sync, { subsection = it },
                                         { welcome = true }, { go("Clips") }, { connectionChange++ }) { name, uri ->
                                         playing = PlaybackTarget(PlaybackKey("cloud-" + name.hashCode().toUInt()), name, null) to uri
                                     }
