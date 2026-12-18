@@ -22,6 +22,15 @@
       "screenshots": {},
       "versions": [
         {
+          "version": "0.2.6",
+          "buildVersion": "202612181817",
+          "date": "2026-12-18T18:22:53Z",
+          "localizedDescription": "What’s New:\n- Home now pulls fresh Spotlight titles and requests Nextup Sync when connected.\n- Spotlight keeps its place as titles and artwork load. Cached art can display first, with sharper artwork replacing it when ready.\n- Cleaned up the shading on the purple play mark, including the AltStore and SideStore icons.\n\nBuild 202612181817 from swift@2b045a2\nhttps://github.com/Alehaaaa/Nextup/commit/2b045a2fe425193179b4ffd5f896b0d643f8d2f1",
+          "downloadURL": "https://github.com/Alehaaaa/Nextup/releases/download/native-build-144-2b045a2/nextup-native-ios-144-2b045a2.ipa",
+          "size": 19001316,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.5",
           "buildVersion": "202612162327",
           "date": "2026-12-16T22:25:46Z",
@@ -100,15 +109,6 @@
           "localizedDescription": "What's new:\n• Keep Trakt setup open and show verified history sync status (fa0ea9e3)\n\nBuild 202612161035 from swift@fa0ea9e\nhttps://github.com/Alehaaaa/nextup/compare/f1f0275...fa0ea9e",
           "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-136-fa0ea9e/nextup-native-ios-136-fa0ea9e.ipa",
           "size": 18837889,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.135",
-          "buildVersion": "202612161028",
-          "date": "2026-12-16T10:32:41Z",
-          "localizedDescription": "What's new:\n• Fix Trakt reconnect and deduplicate Home token refreshes (f1f02758)\n• Retire Flutter release workflows from the native default (18d87883)\n• Make the Nextup README native-first and link the Flutter archive (5ac1c868)\n\nBuild 202612161028 from swift@f1f0275\nhttps://github.com/Alehaaaa/nextup/compare/8b4bbf3...f1f0275",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-135-f1f0275/nextup-native-ios-135-f1f0275.ipa",
-          "size": 18823276,
           "minOSVersion": "26.0"
         }
       ],
