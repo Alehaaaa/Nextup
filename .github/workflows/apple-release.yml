@@ -61,17 +61,16 @@ jobs:
         brew install xcodegen
         xcodegen generate
 
-    # Run 140 starts the 0.2 release series. The build identifier stays timestamp-based.
+    # The manual 0.2.4 and 0.2.5 releases were not counted as runs.
+    # Resume at 0.2.6 on run 144; the build identifier stays timestamp-based.
     - name: Set public release version
       run: |
         set -euo pipefail
-        test "$GITHUB_RUN_NUMBER" -ge 140
-        echo "NEXTUP_VERSION=0.2.$((GITHUB_RUN_NUMBER - 140))" >> "$GITHUB_ENV"
+        test "$GITHUB_RUN_NUMBER" -ge 144
+        echo "NEXTUP_VERSION=0.2.$((GITHUB_RUN_NUMBER - 138))" >> "$GITHUB_ENV"
 
     - name: Build iOS (unsigned)
       working-directory: apple
-      env:
-        TMDB_READ_ACCESS_TOKEN: ${{ secrets.TMDB_READ_ACCESS_TOKEN }}
       run: |
         set -euo pipefail
         xcodebuild -project Nextup.xcodeproj -scheme Nextup-iOS -configuration Release \
@@ -79,9 +78,10 @@ jobs:
           CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" \
           CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" \
           MARKETING_VERSION="$NEXTUP_VERSION" \
-          TMDB_READ_ACCESS_TOKEN="${TMDB_READ_ACCESS_TOKEN}" \
+          TMDB_READ_ACCESS_TOKEN="" \
           build | tee build-ios.log
         test -d build/Build/Products/Release-iphoneos/Nextup.app
+        test -z "$(plutil -extract NXTMDBToken raw build/Build/Products/Release-iphoneos/Nextup.app/Info.plist 2>/dev/null || true)"
         test "$(plutil -extract CFBundleShortVersionString raw build/Build/Products/Release-iphoneos/Nextup.app/Info.plist)" = "$NEXTUP_VERSION"
 
     # Unsigned Mach-Os have no room for a signature and SideStore/ldid abort.

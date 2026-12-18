@@ -42,9 +42,11 @@ public struct HTTPClient: Sendable {
         _ url: URL,
         headers: [String: String] = [:],
         body: Body = .none,
-        timeout: TimeInterval = 20
+        timeout: TimeInterval = 20,
+        reload: Bool = false
     ) async throws -> (Data, HTTPURLResponse) {
-        var request = URLRequest(url: url, timeoutInterval: timeout)
+        var request = URLRequest(url: url, cachePolicy: reload ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,
+                                 timeoutInterval: timeout)
         request.httpMethod = method
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         switch body {
@@ -88,9 +90,10 @@ public struct HTTPClient: Sendable {
     ) async throws -> T {
         let data: Data
         if let maxAge, method == "GET" {
+            // Zero age checks the network without discarding the offline fallback.
             // Only successful answers are cached; errors throw out of the fetch.
             data = try await ResponseCache.shared.data(ResponseCache.key(url.absoluteString), maxAge: maxAge) { [self] in
-                let (data, response) = try await self.data(method, url, headers: headers, body: body, timeout: timeout)
+                let (data, response) = try await self.data(method, url, headers: headers, body: body, timeout: timeout, reload: maxAge == 0)
                 guard (200..<300).contains(response.statusCode) else {
                     throw HTTPError.status(response.statusCode, String(decoding: data, as: UTF8.self))
                 }

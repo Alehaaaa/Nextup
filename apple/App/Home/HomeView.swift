@@ -5,12 +5,17 @@ import NextupKit
 /// Continue Watching, Top 10, watchlist and favourites, tracker rows, then addon catalogs.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @Environment(SyncController.self) private var sync
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var heroes: [MediaItem] = []
     @State private var didResolveSpotlight = false
     @State private var heroInfo: [String: HeroInfo] = [:]
     @State private var heroInfoRevision: Int?
     @State private var refresh = 0
+    @State private var refreshingHome = false
+    @State private var spotlightRequest = 0
+    @State private var spotlightCursor = SpotlightCursor()
+    @State private var rememberedLogos: [String: URL]?
     #if os(macOS)
     @State private var editing = false
     #endif
@@ -28,6 +33,7 @@ struct HomeView: View {
 
     var body: some View {
         let rows = model.homeRows
+        let logos = rememberedLogos ?? model.savedSpotlightLogos()
         let saved = !didResolveSpotlight && model.hasTMDB ? model.savedPublicSpotlight() : []
         let visibleHeroes = heroes.isEmpty && !didResolveSpotlight ? saved : heroes
         let showHero = !visibleHeroes.isEmpty && model.preferences.showHero
@@ -35,16 +41,21 @@ struct HomeView: View {
             && (model.hasTMDB || !model.browsableCatalogs.isEmpty)
         ScrollView {
             HomeStack {
-                if showHero {
-                    HeroCarousel(items: visibleHeroes, info: heroInfo, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
-                                 opening: openingHero, stage: stage, open: openDetails, shown: prepareDetails)
-                        // The art runs on under the first row, which draws on top of it.
-                        .padding(.bottom, 16 - HeroPage.overlap)
-                        .transition(.opacity)
-                } else if waitingForHero {
-                    SpotlightLoading(height: HeroPage.height(forViewport: viewport.height))
-                        .padding(.bottom, 16 - HeroPage.overlap)
-                        .transition(.opacity)
+                if showHero || waitingForHero {
+                    let height = HeroPage.height(forViewport: viewport.height)
+                    ZStack {
+                        if showHero {
+                            HeroCarousel(items: visibleHeroes, info: heroInfo, logos: logos,
+                                         height: height, width: viewport.width, opening: openingHero,
+                                         stage: stage, cursor: $spotlightCursor,
+                                         open: openDetails, shown: prepareDetails)
+                        } else {
+                            SpotlightLoading(height: height)
+                        }
+                    }
+                    // One stable slot; don't crossfade two layouts in the vertical stack.
+                    .frame(height: height + HeroPage.overlap)
+                    .padding(.bottom, 16 - HeroPage.overlap)
                 }
                 ForEach(rows) { row in
                     HomeRowView(row: row, refresh: refresh)
@@ -63,8 +74,10 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
             }
             .padding(.bottom, 40)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: waitingForHero)
         }
+        #if os(iOS)
+        .scrollBounceBehavior(.always, axes: .vertical)
+        #endif
         .scrollEdgeEffectStyle(.soft, for: .top)
         .ignoresSafeArea(edges: showHero || waitingForHero ? .top : [])
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { viewport = $0 }
@@ -92,12 +105,9 @@ struct HomeView: View {
             }
             SettingsToolbarItem()
         }
-        .refreshable {
-            await model.refreshWatchedHistory(force: true)
-            refresh += 1
-            await loadHero()
-        }
+        .refreshable { await refreshHome() }
         .task(id: "\(model.accountsRevision)-\(model.addons.count)") {
+            if rememberedLogos == nil { rememberedLogos = model.savedSpotlightLogos() }
             if heroInfoRevision != model.accountsRevision {
                 heroInfo = [:]
                 stage.ready = [:]
@@ -113,6 +123,25 @@ struct HomeView: View {
             await lists
             await traktLists
         }
+    }
+
+    private func refreshHome() async {
+        guard !refreshingHome, !openingHero else { return }
+        refreshingHome = true
+        spotlightRequest += 1  // Retire any passive load before starting a manual refresh.
+        defer { refreshingHome = false }
+
+        // Reuse the normal sync queue. Offline edits stay local and remain eligible for retry.
+        if sync.isConnected { await sync.requestProfileSync() }
+        guard !Task.isCancelled else { return }
+        async let lists: Void = model.refreshMDBListLists()
+        async let traktLists: Void = model.refreshTraktLists()
+        await model.refreshWatchedHistory(force: true)
+        guard !Task.isCancelled else { return }
+        await loadHero(fresh: true)
+        await lists
+        await traktLists
+        if !Task.isCancelled { refresh += 1 }
     }
 
     private func openDetails(_ item: MediaItem, geometry: HeroGeometry) {
@@ -153,6 +182,9 @@ struct HomeView: View {
            let detail = try? await tmdb.detail(kind: item.kind, tmdbID: id) {
             guard !Task.isCancelled, revision == model.accountsRevision else { return }
             heroInfo[item.id] = HeroInfo(detail: detail)
+            if let logo = detail.logoURL {
+                rememberedLogos = model.rememberSpotlightLogo(logo, for: item)
+            }
         }
         guard !Task.isCancelled, revision == model.accountsRevision else { return }
 
@@ -184,43 +216,64 @@ struct HomeView: View {
 
     /// Featured titles: this week's trending with artwork when TMDB is set up (leaving out today's
     /// Top 10, so the carousel and that row show different titles), else the first addon catalog.
-    private func loadHero() async {
+    private func loadHero(fresh: Bool = false) async {
+        guard fresh || !refreshingHome else { return }
+        spotlightRequest += 1
+        let request = spotlightRequest
         let tmdb = model.tmdb
         let revision = model.accountsRevision
+        func isCurrent() -> Bool {
+            !Task.isCancelled && model.accountsRevision == revision && request == spotlightRequest
+        }
         var chosen: [MediaItem] = []
-        var mayReplaceSnapshot = false
+        var complete = false
         if tmdb.isConfigured {
-            async let first = try? tmdb.trendingThisWeek()
-            async let today = try? tmdb.trendingToday()
-            let topTen = Set(((await today) ?? []).prefix(10).map(\.id))
-            var seen = topTen
-            var complete = true
+            async let first = try? tmdb.trendingThisWeek(fresh: fresh)
+            async let today = try? tmdb.trendingToday(fresh: fresh)
+            let daily = await today
+            var seen = Set((daily ?? []).prefix(10).map(\.id))
+            complete = daily != nil
             for page in 1...3 {
-                guard !Task.isCancelled, model.accountsRevision == revision else { return }
-                let items = page == 1 ? await first : try? await tmdb.trendingThisWeek(page: page)
+                guard isCurrent() else { return }
+                let items = page == 1 ? await first : try? await tmdb.trendingThisWeek(page: page, fresh: fresh)
                 guard let items else { complete = false; continue }
                 let candidates = items.filter { $0.backdropURL != nil && seen.insert($0.id).inserted }
                 chosen += await eligibleSpotlight(from: candidates, limit: 10 - chosen.count)
-                // Publish each page without waiting for optional extra pages.
-                guard !Task.isCancelled, model.accountsRevision == revision else { return }
-                if !chosen.isEmpty {
-                    heroes = chosen
-                    didResolveSpotlight = true
-                }
                 if chosen.count == 10 { break }
             }
-            mayReplaceSnapshot = complete || chosen.count == 10
         } else if let first = model.browsableCatalogs.first {
-            let items = ((try? await model.addonClient.catalog(from: first.addon, catalog: first.catalog,
-                                                              genre: first.catalog.requiredGenre)) ?? []).map(\.mediaItem)
-            chosen = await eligibleSpotlight(from: items.filter { $0.backdropURL != nil }, limit: 10)
+            if let metas = try? await model.addonClient.catalog(from: first.addon, catalog: first.catalog,
+                                                              genre: first.catalog.requiredGenre, fresh: fresh) {
+                complete = true
+                chosen = await eligibleSpotlight(from: metas.map(\.mediaItem).filter { $0.backdropURL != nil }, limit: 10)
+            }
+        } else {
+            complete = true
         }
-        guard !Task.isCancelled, model.accountsRevision == revision else { return }
-        if !chosen.isEmpty || mayReplaceSnapshot || !tmdb.isConfigured {
-            heroes = chosen
+        guard isCurrent() else { return }
+        let cached = heroes.isEmpty && !didResolveSpotlight && tmdb.isConfigured
+            ? model.savedPublicSpotlight() : heroes
+        if !chosen.isEmpty {
+            var next = chosen
+            let current = cached.isEmpty ? nil : cached[SpotlightCursor.index(spotlightCursor.offset, count: cached.count)]
+            // Don't swap the first frame out from under a warm launch just because the
+            // chart changed. A manual pull can replace a title that is no longer listed.
+            if !fresh, tmdb.isConfigured, let current, current.tmdbID != nil,
+               current.backdropURL?.host == "image.tmdb.org",
+               (current.kind != .movie || !model.isMovieWatched(current)),
+               !next.contains(where: { $0.id == current.id }) {
+                next = [current] + Array(next.prefix(9))
+            }
+            // Publish one set, not changing page counts. Rebase around its visible title.
+            let cursor = SpotlightCursor(offset: spotlightCursor.offset, titleID: current?.id ?? spotlightCursor.titleID)
+            heroes = cursor.align(next)
             didResolveSpotlight = true
+            if complete && tmdb.isConfigured { model.savePublicSpotlight(chosen) }
+        } else if cached.isEmpty || (!tmdb.isConfigured && model.browsableCatalogs.isEmpty) || (fresh && complete) {
+            heroes = []
+            didResolveSpotlight = true
+            if fresh && complete && tmdb.isConfigured { model.savePublicSpotlight([]) }
         }
-        if mayReplaceSnapshot { model.savePublicSpotlight(chosen) }
     }
 
     /// Keep rank order, but don't wait on one watched show's episode lookup before starting the next.
@@ -320,10 +373,12 @@ struct HeroHandoff {
 private struct HeroCarousel: View {
     let items: [MediaItem]
     let info: [String: HeroInfo]
+    let logos: [String: URL]
     let height: CGFloat
     let width: CGFloat
     let opening: Bool
     let stage: HeroStage
+    @Binding var cursor: SpotlightCursor
     let open: (MediaItem, HeroGeometry) -> Void
     let shown: (MediaItem) async -> Void
     @Environment(AppModel.self) private var model
@@ -338,14 +393,18 @@ private struct HeroCarousel: View {
     #endif
 
     /// Changes with the title or account, not the metadata the task publishes.
+    private var currentCursor: SpotlightCursor {
+        SpotlightCursor(offset: page - Self.start, titleID: items.isEmpty ? nil : items[position(page)].id)
+    }
+
     private var shownKey: String {
-        guard !items.isEmpty else { return "" }
-        return "\(items[position(page)].id)|\(model.accountsRevision)"
+        "\(currentCursor.titleID ?? "")|\(model.accountsRevision)"
     }
 
     var body: some View {
         pager
             .frame(height: height + HeroPage.overlap)
+            .onChange(of: currentCursor, initial: true) { _, value in cursor = value }
             .task(id: shownKey) {
                 try? await Task.sleep(for: .milliseconds(120))
                 if !Task.isCancelled, !items.isEmpty { await shown(items[position(page)]) }
@@ -388,13 +447,14 @@ private struct HeroCarousel: View {
 
     private func position(_ page: Int) -> Int {
         guard !items.isEmpty else { return 0 }
-        return ((page % items.count) + items.count) % items.count
+        return SpotlightCursor.index(page - Self.start, count: items.count)
     }
 
     private func heroPage(_ number: Int) -> some View {
         let item = items[position(number)]
-        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), ratings: stage.ready[item.id]?.ratings ?? [], height: height, width: width,
+        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), cachedLogo: logos[item.id], ratings: stage.ready[item.id]?.ratings ?? [], height: height, width: width,
                         stage: stage) { open(item, $0) }
+            .id(item.id)
     }
 
     @ViewBuilder
@@ -402,11 +462,11 @@ private struct HeroCarousel: View {
         #if os(macOS)
         SnapPager(axis: .horizontal, index: $page, swipeHeight: height,
                   isActive: model.nowPlaying == nil && model.preparingPlayback == nil && !opening, reach: 2,
-                  content: [AnyHashable(items), AnyHashable(info), AnyHashable(height), AnyHashable(width)]) { heroPage($0) }
+                  content: [AnyHashable(items), AnyHashable(info), AnyHashable(logos), AnyHashable(height), AnyHashable(width)]) { heroPage($0) }
         #else
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 0) {
-                ForEach(0..<Self.start * 2, id: \.self) { number in
+                ForEach(0...Self.start * 2, id: \.self) { number in
                     heroPage(number).containerRelativeFrame(.horizontal)
                 }
             }
@@ -414,6 +474,9 @@ private struct HeroCarousel: View {
         }
         // Exactly one page a swipe, however hard.
         .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+        // Match the scroll binding on first layout: one center page, with the
+        // same number of virtual pages either side, instead of briefly showing page zero.
+        .defaultScrollAnchor(.center, for: .initialOffset)
         .scrollPosition(id: $scrolled)
         .onChange(of: scrolled) { _, now in if let now { page = now } }
         // Edge to edge in landscape too: pages are sized to the full width, not the width
@@ -428,6 +491,7 @@ struct HeroPage: View {
     @Environment(\.play) private var play
     let item: MediaItem
     let info: HeroInfo
+    var cachedLogo: URL? = nil
     let ratings: [Rating]
     let height: CGFloat
     let width: CGFloat
@@ -470,7 +534,7 @@ struct HeroPage: View {
         let scale = HeroScale.factor(for: CGSize(width: width, height: height / 0.8))
         let centered = centered
         ZStack(alignment: .bottomLeading) {
-            HeroArt(url: item.backdropURL)
+            HeroArt(url: item.backdropURL, progressive: true)
                 .frame(maxWidth: .infinity)
                 .frame(height: height + Self.overlap)
                 .clipped()
@@ -496,7 +560,7 @@ struct HeroPage: View {
             }
             .accessibilityHidden(true)
             VStack(alignment: centered ? .center : .leading, spacing: 10 * scale) {
-                HeroLogo(url: info.logoURL, title: item.title, centered: centered)
+                HeroLogo(url: info.logoURL ?? cachedLogo, title: item.title, centered: centered, stableSlot: true)
                     #if os(iOS)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.logo = $0 }
                     #endif
@@ -506,8 +570,8 @@ struct HeroPage: View {
                     #endif
                 if !ratings.isEmpty {
                     RatingsRow(ratings: ratings)
-                } else if stage.returning {
-                    Color.clear.frame(width: 1, height: 19 * scale)
+                } else {
+                    Color.clear.frame(width: 1, height: 18 * scale).accessibilityHidden(true)
                 }
                 if !item.overview.isEmpty {
                     Text(item.overview)
