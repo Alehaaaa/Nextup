@@ -143,6 +143,11 @@ final class AppModel {
     /// What each Home row last loaded, so rows keep their titles while they reload.
     @ObservationIgnored var episodeStillCache = EpisodeStillCache()
     @ObservationIgnored var homeRowCache: [String: HomeRowState] = [:]
+    #if os(macOS)
+    var tasteShelfRevision = 0
+    var widgetSpotlight: (account: Int, titles: [MediaItem])?
+    var widgetTraktResume: (account: Int, entries: [TraktPausedEntry])?
+    #endif
     @ObservationIgnored lazy var publicHomeRowSnapshots =
         defaults.load([String: PublicHomeRowSnapshot].self, key: PublicHomeRowSnapshot.storageKey) ?? [:]
     /// Shows whose auto-downloads are being topped up right now.
@@ -158,13 +163,21 @@ final class AppModel {
     /// A stream the system player could not open; Root shows a system alert offering other players.
     var playbackFailure: PlaybackFailure?
 
-    static func personalKeychain() -> KeychainSecretStore {
+    #if os(macOS)
+    static func personalKeychain() -> MacConnectionKeychain {
         #if NEXTUP_MAC_TRIAL
-        KeychainSecretStore(service: trialKeychainPrefix + ".personal.v1")
+        MacConnectionKeychain(service: trialKeychainPrefix + ".personal.v1")
         #else
-        KeychainSecretStore()
+        MacConnectionKeychain()
         #endif
     }
+    func keychainAccessChanged() {
+        historyCheckedAt = nil
+        accountsRevision += 1
+    }
+    #else
+    static func personalKeychain() -> KeychainSecretStore { KeychainSecretStore() }
+    #endif
 
     init(secrets: SecretStoring? = nil, defaults: DefaultsStore = DefaultsStore()) {
         let secrets = secrets ?? Self.personalKeychain()

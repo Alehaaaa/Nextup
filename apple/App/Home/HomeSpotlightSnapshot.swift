@@ -7,6 +7,25 @@ struct PublicHomeRowSnapshot: Codable {
     var items: [MediaItem]
 }
 
+/// A virtual pager can retain the title under the user's finger even when the
+/// backing list changes count, order or ranking.
+struct SpotlightCursor: Equatable {
+    var offset = 0
+    var titleID: String?
+
+    static func index(_ offset: Int, count: Int) -> Int {
+        let remainder = offset % count
+        return remainder >= 0 ? remainder : remainder + count
+    }
+
+    func align(_ items: [MediaItem]) -> [MediaItem] {
+        guard let titleID, let selected = items.firstIndex(where: { $0.id == titleID }) else { return items }
+        let start = Self.index(selected - Self.index(offset, count: items.count), count: items.count)
+        guard start != 0 else { return items }
+        return Array(items[start...] + items[..<start])
+    }
+}
+
 extension AppModel {
     private struct PublicSpotlightSnapshot: Codable {
         var date: Date
@@ -31,6 +50,40 @@ extension AppModel {
                              posterURL: Self.publicTMDBArt(item.posterURL), backdropURL: art, rating: item.rating)
         }
         defaults.save(PublicSpotlightSnapshot(date: Date(), items: clean), key: Self.publicSpotlightCache)
+    }
+
+    private struct PublicSpotlightLogo: Codable {
+        let url: URL
+        let date: Date
+    }
+
+    private var spotlightLogosKey: String {
+        "nextup.home.publicSpotlightLogos.v1." + (Locale.preferredLanguages.first ?? "en")
+    }
+
+    private func recentSpotlightLogos() -> [String: PublicSpotlightLogo] {
+        let logos = defaults.load([String: PublicSpotlightLogo].self, key: spotlightLogosKey) ?? [:]
+        let now = Date()
+        return logos.filter { _, value in
+            let age = now.timeIntervalSince(value.date)
+            return age >= 0 && age < 7 * 86_400 && Self.publicTMDBArt(value.url) != nil
+        }
+    }
+
+    func savedSpotlightLogos() -> [String: URL] {
+        recentSpotlightLogos().mapValues(\.url)
+    }
+
+    /// Keep only a few public artwork URLs, never account data or add-on links.
+    func rememberSpotlightLogo(_ url: URL, for item: MediaItem) -> [String: URL] {
+        var logos = recentSpotlightLogos()
+        if item.tmdbID != nil, let url = Self.publicTMDBArt(url) {
+            logos[item.id] = PublicSpotlightLogo(url: url, date: Date())
+            let recent = logos.sorted { $0.value.date > $1.value.date }.prefix(16)
+            logos = Dictionary(uniqueKeysWithValues: recent.map { ($0.key, $0.value) })
+            defaults.save(logos, key: spotlightLogosKey)
+        }
+        return logos.mapValues(\.url)
     }
 
     /// Static charts/catalogs can paint from their last good page. Do not persist

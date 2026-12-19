@@ -408,8 +408,15 @@ struct TitleDetailView: View {
             guard !Task.isCancelled, revision == model.accountsRevision else { return }
             Log.error("Metadata failed \(trace): \(Log.diagnosticCode(error))", "details")
             self.error = error.localizedDescription
+            let failure = error as NSError
+            if !Task.isCancelled {
+                Log.error("Title metadata failed (\(failure.domain) \(failure.code))", "detail")
+            }
         }
         guard !Task.isCancelled, revision == model.accountsRevision else { return }
+        if detail != nil || !addonEpisodes.isEmpty {
+            Log.info("Title metadata ready (\(item.kind.rawValue); \(detail?.seasons.count ?? 0) seasons; \(addonEpisodes.count) addon episodes)", "detail")
+        }
         headerLookupFinished = true
         if item.imdbID == nil { ratingsLoading = false }
         let took = clock.duration(to: .now)

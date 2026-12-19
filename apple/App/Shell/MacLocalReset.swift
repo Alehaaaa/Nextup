@@ -2,6 +2,7 @@
 import AppKit
 import Foundation
 import NextupKit
+import WidgetKit
 
 /// Clean on the next launch, before constructing stores or loading defaults.
 @MainActor
@@ -36,6 +37,8 @@ enum MacLocalReset {
         try AppModel.personalKeychain().removeAll()
         for url in targets where fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }
         URLCache.shared.removeAllCachedResponses()
+        NextupWidgetSnapshot.clear()
+        WidgetCenter.shared.reloadAllTimelines()
         defaults.removePersistentDomain(forName: domain)
         defaults.synchronize()
     }

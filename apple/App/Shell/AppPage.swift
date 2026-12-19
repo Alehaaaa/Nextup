@@ -11,6 +11,9 @@ enum AppPage: Hashable {
     case cloudItem(DebridService, CloudItem)
     case downloadManager
     case playlists
+    #if os(macOS)
+    case tasteMatch
+    #endif
 }
 
 struct AppPageView: View {
@@ -27,6 +30,9 @@ struct AppPageView: View {
             if let cloud = DebridFactory.cloud(service, secrets: model.secrets) { CloudItemView(cloud: cloud, item: item) }
         case .downloadManager: DownloadManagerView()
         case .playlists: IPTVPlaylistsView()
+        #if os(macOS)
+        case .tasteMatch: TasteMatchView()
+        #endif
         }
     }
 }

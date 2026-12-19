@@ -165,8 +165,8 @@ final class CardPosterResolver {
         let identity: String
         let accounts: Int
 
-        init?(_ item: MediaItem, accounts: Int, landscape: Bool = false) {
-            guard item.posterURL == nil, !landscape || item.backdropURL == nil else { return nil }
+        init?(_ item: MediaItem, accounts: Int, prefersBackdrop: Bool = false) {
+            guard (prefersBackdrop ? item.backdropURL : item.posterURL) == nil else { return nil }
             if let id = item.tmdbID { identity = "tmdb:\(id)" }
             else if let id = item.imdbID { identity = "imdb:\(id)" }
             else { return nil }
@@ -200,18 +200,15 @@ final class CardPosterResolver {
                 let ttl: TimeInterval
                 do {
                     result = try await client.cardArtwork(for: item)
-                    let hasArtwork = result?.posterURL != nil || result?.backdropURL != nil
-                    ttl = hasArtwork ? 3600 : 300
-                    if !hasArtwork {
-                        Log.info("No artwork supplied for \(safeID)", "artwork")
-                    } else if start.duration(to: .now) > .seconds(1) {
-                        Log.info("Artwork metadata for \(safeID) took \(start.duration(to: .now))", "artwork")
+                    ttl = result?.posterURL != nil || result?.backdropURL != nil ? 3600 : 300
+                    if start.duration(to: .now) > .seconds(1) {
+                        Log.info("Card artwork metadata took \(start.duration(to: .now))", "artwork")
                     }
                 } catch {
                     result = nil
                     ttl = 15
                     let failure = error as NSError
-                    Log.info("Artwork metadata failed for \(safeID) (\(failure.domain) \(failure.code))", "artwork")
+                    Log.info("Card artwork metadata failed (\(failure.domain) \(failure.code))", "artwork")
                 }
                 if cache.count >= 320, let oldest = cache.min(by: { $0.value.until < $1.value.until }) {
                     cache.removeValue(forKey: oldest.key)
@@ -311,21 +308,21 @@ struct WideCard: View {
 
     var body: some View {
         let width = self.width ?? Theme.railWideWidth
-        let artworkKey = model.flatMap { model in
-            model.hasTMDB && episodeArtwork == nil
-                ? CardPosterResolver.Key(item, accounts: model.accountsRevision, landscape: true) : nil
+        let key = model.flatMap { model in
+            episodeArtwork == nil && model.hasTMDB
+                ? CardPosterResolver.Key(item, accounts: model.accountsRevision, prefersBackdrop: true) : nil
         }
-        let resolved = artworkKey != nil && resolvedKey == artworkKey ? resolvedArtwork : nil
-        let backdrop = item.backdropURL ?? resolved?.backdropURL
+        let resolved = key != nil && resolvedKey == key ? resolvedArtwork : nil
         let poster = item.posterURL ?? resolved?.posterURL
-        let displayCaption = if let resolved, caption == Format.yearAndRating(item) {
-            Format.yearAndRating(item.filled(from: resolved))
-        } else { caption }
+        let backdrop = item.backdropURL ?? resolved?.backdropURL
+        let artURL = backdrop ?? poster
+        let display = resolved.map { item.filled(from: $0) } ?? item
+        let displayCaption = caption == Format.yearAndRating(item) ? Format.yearAndRating(display) : caption
         let watchlisted = model?.isOnWatchlist(item) ?? false
         let progress = self.progress ?? model?.movieCardProgress(for: item)
         let started = (progress ?? 0) > 0
         // Episode-specific cards keep their release, resume or next-episode caption.
-        let watch = CardWatchState(item: item, model: model, titleLevel: !started && episodeArtwork == nil)
+        let watch = CardWatchState(item: display, model: model, titleLevel: !started && episodeArtwork == nil)
         // The TV app's card: the art alone, with a thin white bar along its foot once started,
         // and the title and time left underneath.
         return VStack(alignment: .leading, spacing: 6) {
@@ -333,7 +330,7 @@ struct WideCard: View {
                 if let episodeArtwork {
                     EpisodeArtworkView(item: item, request: episodeArtwork, choice: episodeArtworkChoice, revision: artworkRevision)
                 } else {
-                    ArtworkImage(url: backdrop ?? poster, fallbackURL: backdrop == nil ? nil : poster)
+                    ArtworkImage(url: artURL, fallbackURL: backdrop == nil ? nil : poster, keepsFallbackSharp: true)
                 }
             }
                 .frame(width: width, height: width / Theme.wideAspect)
@@ -361,12 +358,16 @@ struct WideCard: View {
             .task(id: model?.detailHeaderKey(item), priority: .utility) {
                 await model?.warmDetailHeader(item)
             }
-        .task(id: artworkKey) {
-            guard let artworkKey, let model else { return }
-            let artwork = await model.posterArtwork.resolve(artworkKey, item: item, client: model.tmdb)
-            guard !Task.isCancelled else { return }
+        .task(id: key) {
+            guard let key, let model else { return }
+            let artwork = await model.posterArtwork.resolve(key, item: item, client: model.tmdb)
+            guard !Task.isCancelled, key.accounts == model.accountsRevision else { return }
             resolvedArtwork = artwork
-            resolvedKey = artworkKey
+            resolvedKey = key
+            if item.posterURL == nil {
+                let ready = artwork?.backdropURL != nil || artwork?.posterURL != nil
+                Log.info(ready ? "Wide card: missing artwork recovered" : "Wide card: no artwork returned", "artwork")
+            }
         }
     }
 }

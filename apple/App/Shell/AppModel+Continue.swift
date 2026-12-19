@@ -31,6 +31,35 @@ func makeResumeEpisodeRoute(_ item: MediaItem, season: Int?, episode: Int?, titl
 }
 
 extension AppModel {
+    /// This device's progress and Trakt's (paused anywhere, or the next episode of a show watched
+    /// elsewhere) by date, one card per title: whichever saw the title last wins.
+    func mergedContinueWatching(kind: MediaKind? = nil, paused: [TraktPausedEntry]) -> [MergedResume] {
+        var merged: [(card: MergedResume, date: Date)] = continueCards().filter { kind == nil || $0.item.kind == kind }.map { card in
+            (MergedResume(item: card.item, progress: card.progress, caption: card.caption, localItem: card.item,
+                          episodeArtwork: card.episodeArtwork, episodeRoute: card.episodeRoute), card.date)
+        }
+        guard kind == nil, !paused.isEmpty else { return merged.map(\.card) }
+        let hidden = hiddenResumeTitles()
+        for entry in paused where !hidden.contains(where: { $0.isSameTitle(as: entry.item) }) {
+            let date = entry.date ?? .distantPast
+            if let index = merged.firstIndex(where: { $0.card.item.isSameTitle(as: entry.item) }) {
+                guard date > merged[index].date else { continue }
+                // Keep the Remove action, but use the winning entry’s episode and fill missing show art.
+                merged[index].card.item = merged[index].card.item.filled(from: entry.item)
+                merged[index].card.episodeArtwork = entry.episodeArtwork?.retainingStill(
+                    from: merged[index].card.episodeArtwork)
+                merged[index].card.episodeRoute = entry.resumeRoute
+                merged[index].card.progress = entry.progress
+                merged[index].card.caption = entry.caption
+                merged[index].date = date
+            } else {
+                merged.append((MergedResume(item: entry.item, progress: entry.progress, caption: entry.caption, localItem: nil,
+                                            episodeArtwork: entry.episodeArtwork, episodeRoute: entry.resumeRoute), date))
+            }
+        }
+        return merged.sorted { $0.date > $1.date }.map(\.card)
+    }
+
     func hiddenResumeTitles() -> [MediaItem] {
         _ = resumeVisibilityRevision
         return progress.visibility().filter(\.hidden).map(\.item)

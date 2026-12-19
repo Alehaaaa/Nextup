@@ -36,14 +36,18 @@ struct TMDBArtworkRendition {
         self.identity = identity
     }
 
-    /// Only known TMDB backdrops get a cheaper first pass; arbitrary URLs are left untouched.
+    /// Downsize only public TMDB backdrops; don't rewrite arbitrary addon URLs.
+    static func lightweightBackdrop(_ url: URL) -> URL? {
+        guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+              url.query == nil, url.fragment == nil, Self(url) != nil,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        components.path = "/t/p/w300/" + url.lastPathComponent
+        guard let preview = components.url, canUpgrade(preview, to: url) else { return nil }
+        return preview
+    }
+
     static func spotlightPreview(_ url: URL?) -> URL? {
-        guard let url, let rendition = Self(url),
-              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        if case .width(let width) = rendition.size, width <= 300 { return nil }
-        if case .height = rendition.size { return nil }
-        parts.path = "/t/p/w300/" + url.lastPathComponent
-        return parts.url
+        url.flatMap(lightweightBackdrop)
     }
 
     /// Keep a matched navigation image when detail supplies different artwork or a smaller size.
@@ -182,6 +186,7 @@ struct HeroImage<Placeholder: View>: View {
     var contentMode: ContentMode = .fill
     var showsCachedPreview = false
     var previewURL: URL? = nil
+    var progressiveURL: URL? = nil
     var keepsFallbackSharp = false
     var blursLowResolutionPreview = false
     var frozen: HeroImageSnapshot? = nil
@@ -203,6 +208,7 @@ struct HeroImage<Placeholder: View>: View {
     }
 
     @State private var displayed: Frame?
+    @State private var lightweight: Frame?
     @State private var handoff: Handoff?
     @State private var failedURL: URL?
 
@@ -215,7 +221,8 @@ struct HeroImage<Placeholder: View>: View {
             return url.flatMap { target in
                 if let displayed, displayed.url == target { return displayed.image }
                 // Let the task stage even a warm upgrade if a lower-resolution frame is visible.
-                if let displayed, HeroImageStore.shared.representsSameArtwork(displayed.url, as: target) {
+                if lightweight?.url == target ||
+                    displayed.map({ HeroImageStore.shared.representsSameArtwork($0.url, as: target) }) == true {
                     return nil
                 }
                 return bestReadyImage(for: target)
@@ -226,7 +233,7 @@ struct HeroImage<Placeholder: View>: View {
         ZStack {
             // Reserve the placeholder's size when there is no image, and when its fade begins.
             if active == nil || showsCachedPreview {
-                placeholder(url == nil || failedURL == url)
+                placeholder(url == nil || failedURL == url).transition(.opacity)
             }
             if let underlying {
                 if underlying.isFallback {
@@ -238,6 +245,14 @@ struct HeroImage<Placeholder: View>: View {
             if let active {
                 picture(active).transition(.opacity)
             }
+        }
+        .task(id: ProgressiveKey(target: url, preview: progressiveURL, frozen: frozen != nil)) {
+            guard frozen == nil, let url, let progressiveURL else { return }
+            let store = HeroImageStore.shared
+            guard store.image(url) == nil, sameArtworkPreview(for: url) == nil,
+                  let preview = await store.load(progressiveURL), !Task.isCancelled,
+                  store.image(url) == nil else { return }
+            lightweight = Frame(url: url, image: preview)
         }
         .task(id: LoadKey(url: url, frozen: frozen != nil)) {
             guard !Task.isCancelled else { return }
@@ -251,7 +266,6 @@ struct HeroImage<Placeholder: View>: View {
             failedURL = nil
             guard let url else { displayed = nil; return }
             let store = HeroImageStore.shared
-            let previous = preview(for: url)
             let ready: CGImage
             if let cached = bestReadyImage(for: url) {
                 ready = cached
@@ -268,10 +282,13 @@ struct HeroImage<Placeholder: View>: View {
                 ready = bestReadyImage(for: url) ?? loaded
             }
             let frame = Frame(url: url, image: ready)
-            if reduceMotion {
+            if reduceMotion || (store.image(url) != nil && preview(for: url) == nil &&
+                                active != nil) {
+                // A decoded frame already drawn on the first pass does not need another fade.
                 displayed = frame
             } else {
-                let transition = previous.map { Handoff(url: url, preview: $0) }
+                // The small rendition may have finished while the full image was loading.
+                let transition = preview(for: url).map { Handoff(url: url, preview: $0) }
                 handoff = transition
                 withAnimation(.easeInOut(duration: 0.24), completionCriteria: .logicallyComplete) {
                     displayed = frame
@@ -282,6 +299,12 @@ struct HeroImage<Placeholder: View>: View {
                 }
             }
         }
+    }
+
+    private struct ProgressiveKey: Hashable {
+        let target: URL?
+        let preview: URL?
+        let frozen: Bool
     }
 
     private struct LoadKey: Hashable {
@@ -305,8 +328,9 @@ struct HeroImage<Placeholder: View>: View {
             store.representsSameArtwork($0.url, as: target) ? $0.image : nil
         }
         let variant = showsCachedPreview ? store.preview(target) : nil
-        guard let previous, let variant else { return previous ?? variant }
-        return store.pixelCount(previous) >= store.pixelCount(variant) ? previous : variant
+        let small = lightweight.flatMap { $0.url == target ? $0.image : nil }
+        return [previous, variant, small].compactMap { $0 }
+            .max { store.pixelCount($0) < store.pixelCount($1) }
     }
 
     private func preview(for target: URL) -> Preview? {
@@ -329,11 +353,16 @@ struct HeroArt: View {
     let url: URL?
     var frozen: HeroImageSnapshot? = nil
     var spotlightPreviewURL: URL? = nil
+    var progressive = false
 
     var body: some View {
+        let preview = spotlightPreviewURL ?? (progressive ? TMDBArtworkRendition.spotlightPreview(url) : nil)
         Rectangle().fill(.clear)
-            .overlay { HeroImage(url: url, showsCachedPreview: true, previewURL: spotlightPreviewURL,
-                                 blursLowResolutionPreview: spotlightPreviewURL != nil, frozen: frozen) { _ in ArtworkPlaceholder() } }
+            .overlay {
+                HeroImage(url: url, showsCachedPreview: true, previewURL: preview,
+                          progressiveURL: preview, blursLowResolutionPreview: preview != nil,
+                          frozen: frozen) { _ in ArtworkPlaceholder() }
+            }
             .clipped()
     }
 }

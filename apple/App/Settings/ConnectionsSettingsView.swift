@@ -6,6 +6,9 @@ struct ConnectionsSettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(SyncController.self) private var sync
     var scope: SettingsConnectionScope = .all
+    #if os(macOS)
+    @State private var checkingKeychain = false
+    #endif
 
     var body: some View {
         @Bindable var model = model
@@ -20,10 +23,34 @@ struct ConnectionsSettingsView: View {
                 }
             #endif
             }
+            #if os(macOS)
+            if scope == .all, let vault = model.secrets as? MacConnectionKeychain,
+               vault.status.confirmedVaultUnavailable || vault.status.webDAVUnavailable || vault.status.confirmedUnsyncedConnections {
+                Section("Keychain Access") {
+                    Button(sync.isConnected && !vault.status.locked ? "Restore from Sync" : "Unlock & Reconnect") {
+                        checkingKeychain = true
+                        Task {
+                            if sync.isConnected && !vault.status.locked { await sync.syncNow(restoreConnections: true) }
+                            else { await sync.unlockSavedConnections() }
+                            checkingKeychain = false
+                        }
+                    }
+                    .disabled(checkingKeychain)
+                    if vault.status.locked {
+                        Text("Unlock your saved connections here when you’re ready.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Some saved connections couldn’t be restored. Nextup hasn’t changed the originals.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            #endif
             if scope != .tracking {
                 Section {
                     ForEach(DebridService.allCases) { service in
-                        ServiceLink(title: service.displayName, connected: !model.secret(service.secretKey).isEmpty) {
+                        ServiceLink(title: service.displayName, connected: !model.secret(service.secretKey).isEmpty,
+                                    statusOverride: missingStatus(service.secretKey, connected: !model.secret(service.secretKey).isEmpty)) {
                             DebridAccountRow(service: service)
                         }
                     }
@@ -42,9 +69,12 @@ struct ConnectionsSettingsView: View {
             }
             if scope != .debrid {
                 Section {
-                    ServiceLink(title: "Trakt", connected: model.trakt.isSignedIn) { TraktSection() }
-                    ServiceLink(title: "Simkl", connected: model.simkl.isSignedIn) { SimklSection() }
-                    ServiceLink(title: "MDBList", connected: model.mdblist.isConfigured) { MDBListSection() }
+                    ServiceLink(title: "Trakt", connected: model.trakt.isSignedIn,
+                                statusOverride: traktStatus) { TraktSection() }
+                    ServiceLink(title: "Simkl", connected: model.simkl.isSignedIn,
+                                statusOverride: missingStatus(SecretKey.simklToken, connected: model.simkl.isSignedIn)) { SimklSection() }
+                    ServiceLink(title: "MDBList", connected: model.mdblist.isConfigured,
+                                statusOverride: missingStatus(SecretKey.mdblistKey, connected: model.mdblist.isConfigured)) { MDBListSection() }
                 } header: {
                     Text("Trackers")
                 } footer: {
@@ -54,8 +84,10 @@ struct ConnectionsSettingsView: View {
             }
             if scope == .all {
                 Section {
-                    ServiceLink(title: "TMDB", connected: model.hasTMDB) { MetadataSection() }
-                    ServiceLink(title: "OMDb", connected: model.omdb.isConfigured) { OMDbSection() }
+                    ServiceLink(title: "TMDB", connected: model.hasTMDB,
+                                statusOverride: missingStatus(SecretKey.tmdbToken, connected: model.hasTMDB)) { MetadataSection() }
+                    ServiceLink(title: "OMDb", connected: model.omdb.isConfigured,
+                                statusOverride: missingStatus(SecretKey.omdbKey, connected: model.omdb.isConfigured)) { OMDbSection() }
                     NavigationLink("Amazon X-Ray") { AmazonXRaySettingsView() }
                 } header: {
                     Text("Metadata")
@@ -67,7 +99,14 @@ struct ConnectionsSettingsView: View {
                     NavigationLink {
                         SyncSettingsView()
                     } label: {
-                        LabeledContent("Sync", value: sync.isConnected ? sync.account.preset.displayName : "Off")
+                        LabeledContent("Sync") {
+                            if sync.isConnected {
+                                Text(sync.account.preset.displayName)
+                            } else {
+                                Text(sync.account.username.isEmpty ? "Off" :
+                                    (missingStatus(SecretKey.webDAVPassword, connected: false) ?? "Off"))
+                            }
+                        }
                     }
                 } footer: {
                     Text("Keeps addons, accounts and what you watch the same on all your Apple devices.")
@@ -76,6 +115,29 @@ struct ConnectionsSettingsView: View {
         }
         .nextupSettingsForm()
         .navigationTitle(scope.title)
+    }
+
+    private func missingStatus(_ key: String, connected: Bool) -> LocalizedStringKey? {
+        #if os(macOS)
+        if !connected {
+            if sync.isReconnectingSavedConnections || sync.isRestoringSavedConnections { return "Restoring…" }
+            if (model.secrets as? MacConnectionKeychain)?.needsAccess(for: key) == true {
+                return "Unlock to check"
+            }
+        }
+        #endif
+        return nil
+    }
+
+    private var traktStatus: LocalizedStringKey? {
+        if model.trakt.requiresReauthorization { return "Reconnect required" }
+        guard model.trakt.isSignedIn else { return missingStatus(SecretKey.traktSession, connected: false) }
+        switch model.traktHistoryStatus {
+        case .notChecked, .syncing: return "Connected"
+        case .failed: return "History sync failed"
+        case .reconnect: return "Reconnect required"
+        case .synced: return "Connected"
+        }
     }
 }
 
@@ -106,13 +168,16 @@ extension View {
 private struct ServiceLink<Page: View>: View {
     let title: String
     let connected: Bool
+    var statusOverride: LocalizedStringKey? = nil
     @ViewBuilder let page: () -> Page
 
     var body: some View {
         NavigationLink {
             Form { page() }.nextupSettingsForm().navigationTitle(title)
         } label: {
-            LabeledContent(title, value: connected ? "Connected" : "Not set")
+            LabeledContent(title) {
+                Text(statusOverride ?? (connected ? "Connected" : "Not set"))
+            }
         }
     }
 }

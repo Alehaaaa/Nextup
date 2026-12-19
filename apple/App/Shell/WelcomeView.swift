@@ -256,3 +256,62 @@ struct WelcomeView: View {
         .buttonStyle(.plain)
     }
 }
+
+#if os(macOS)
+/// The app asks for permission, not new service credentials. macOS only gets
+/// involved after a click. Keeping this screen open makes the pCloud step visible.
+struct MacSavedConnectionsWelcome: View {
+    @Environment(SyncController.self) private var sync
+    @State private var attempted = false
+    var onFinish: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 17) {
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable().interpolation(.high)
+                .frame(width: 56, height: 56).accessibilityHidden(true)
+            Text("Unlock saved credentials").font(.title2.bold())
+            VStack(spacing: 8) {
+                Text("After an update, macOS may ask you to unlock your saved credentials in Keychain.")
+                Text("If macOS offers Always Allow, it keeps this copy of Nextup connected after you quit.")
+                    .font(.callout)
+            }
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center).frame(maxWidth: 350)
+            if sync.isReconnectingSavedConnections {
+                ProgressView().controlSize(.small)
+                Text(sync.savedConnectionStatus?.locked == true ? "Waiting for Keychain…" : "Reconnecting and restoring saved keys…")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.updatesFrequently)
+            } else if attempted {
+                Text(sync.lastError ?? (sync.isConnected
+                    ? (sync.lastRestoredConnectionCount > 0 ? "\(sync.account.preset.displayName) connected. Saved keys restored." : "\(sync.account.preset.displayName) is connected. No further unlock is needed.")
+                    : "Nextup still can’t read the saved sync password. Your existing connections haven’t been erased."))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).frame(maxWidth: 350)
+            }
+            if !attempted || sync.savedConnectionStatus?.locked == true || sync.savedWebDAVPasswordUnavailable {
+                Button(attempted ? "Try Again" : "Unlock Keychain") {
+                    Task {
+                        attempted = true
+                        await sync.unlockSavedConnections()
+                        if sync.isConnected && sync.lastError == nil { onFinish?() }
+                    }
+                }
+                .buttonStyle(.glassProminent).controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .disabled(sync.isReconnectingSavedConnections)
+            }
+            if let onFinish {
+                Button(attempted ? "Continue" : "Not Now", action: onFinish)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .disabled(sync.isReconnectingSavedConnections)
+            }
+        }
+        .padding(28)
+        .frame(minWidth: 410, minHeight: 310)
+        .interactiveDismissDisabled(sync.isReconnectingSavedConnections)
+    }
+}
+#endif

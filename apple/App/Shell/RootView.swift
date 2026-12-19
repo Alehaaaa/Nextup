@@ -37,6 +37,12 @@ struct RootView: View {
     #if os(macOS)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searchDepths: [AppSection: Int] = [:]
+    private enum MacWelcome: String, Identifiable {
+        case setup, savedConnections
+        var id: Self { self }
+    }
+
+    @State private var macWelcome: MacWelcome?
     #endif
     /// The pages open in each tab.
     @State private var paths: [AppSection: NavigationPath] = [:]
@@ -124,12 +130,20 @@ struct RootView: View {
         .onChange(of: model.profileSyncRequest) {
             Task { await sync.requestProfileSync() }
         }
-        .sheet(isPresented: Binding(get: { !hasSeenWelcome }, set: { if !$0 { hasSeenWelcome = true } })) {
-            WelcomeView(onFinish: { hasSeenWelcome = true })
-                .environment(model)
-                .environment(sync)
-        }
         #if os(macOS)
+        .onAppear(perform: offerMacWelcome)
+        .sheet(item: $macWelcome, onDismiss: { hasSeenWelcome = true }) { welcome in
+            if welcome == .savedConnections {
+                MacSavedConnectionsWelcome(onFinish: finishWelcome)
+                    .environment(sync)
+            } else {
+                WelcomeView(onFinish: finishWelcome)
+                    .environment(model)
+                    .environment(sync)
+            }
+        }
+        .background(MacWidgetRefreshView())
+        .onOpenURL(perform: openWidgetURL)
         .focusedSceneValue(\.sectionSelection, Binding(
             get: { selection },
             set: { chosen in
@@ -138,6 +152,11 @@ struct RootView: View {
             }
         ))
         #else
+        .sheet(isPresented: Binding(get: { !hasSeenWelcome }, set: { if !$0 { hasSeenWelcome = true } })) {
+            WelcomeView(onFinish: { hasSeenWelcome = true })
+                .environment(model)
+                .environment(sync)
+        }
         .alert("Can't play this stream",
                isPresented: Binding(get: { model.playbackFailure != nil }, set: { if !$0 { model.playbackFailure = nil } }),
                presenting: model.playbackFailure) { failure in
@@ -174,6 +193,47 @@ struct RootView: View {
     }
 
     #if os(macOS)
+    private func offerMacWelcome() {
+        guard macWelcome == nil else { return }
+        if sync.needsSavedConnectionPrompt, !sync.hasOfferedConnectionRecovery {
+            // Only interrupt when there is a saved connection that requires attention.
+            // Not Now dismisses this launch; it does not pretend the vault was unlocked.
+            sync.hasOfferedConnectionRecovery = true
+            hasSeenWelcome = true
+            macWelcome = .savedConnections
+        } else if !hasSeenWelcome {
+            macWelcome = .setup
+        }
+    }
+
+    private func finishWelcome() {
+        hasSeenWelcome = true
+        macWelcome = nil
+    }
+
+    private func openWidgetURL(_ url: URL) {
+        guard let destination = NextupWidgetDestination(url) else { return }
+        let shelf = destination.shelf
+        var route = NavigationPath()
+        if let cardID = destination.cardID,
+           let card = destination.card ?? NextupWidgetSnapshot.load().rows[shelf]?.first(where: { $0.id == cardID }),
+           let kind = MediaKind(rawValue: card.mediaKind) {
+            let item = model.widgetMedia(for: shelf, id: cardID) ??
+                MediaItem(kind: kind, tmdbID: card.tmdbID, imdbID: card.imdbID, title: card.title, year: card.year)
+            if shelf == .upNext || shelf == .resume,
+               let episode = makeResumeEpisodeRoute(item, season: card.season, episode: card.episode, title: nil) {
+                route.append(episode)
+            } else {
+                route.append(item)
+            }
+        } else if shelf == .watchlist || shelf == .doubleFeature {
+            route.append(BrowseSource.watchlist)
+        }
+        paths[.home] = route
+        searchDepths[.home] = nil
+        selection = .home
+    }
+
     private func openMacSearch(in section: AppSection) {
         var current = paths[section] ?? NavigationPath()
         if let depth = searchDepths[section], current.count >= depth {

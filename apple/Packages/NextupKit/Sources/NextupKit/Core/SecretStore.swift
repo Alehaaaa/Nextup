@@ -152,6 +152,25 @@ public protocol TrialCredentialControl: SecretStoring {
 }
 
 #if os(macOS)
+/// Legacy Keychain interaction is process-wide. The Trial store and the
+/// connection vault must use the same lock when they temporarily suppress it.
+enum MacKeychainInteraction {
+    private static let lock = NSLock()
+
+    static func quietly(_ operation: () -> OSStatus) -> OSStatus {
+        lock.withLock {
+            var allowed: DarwinBoolean = true
+            guard SecKeychainGetUserInteractionAllowed(&allowed) == errSecSuccess else {
+                return errSecInteractionNotAllowed
+            }
+            let status = SecKeychainSetUserInteractionAllowed(false)
+            guard status == errSecSuccess else { return status }
+            defer { _ = SecKeychainSetUserInteractionAllowed(allowed.boolValue) }
+            return operation()
+        }
+    }
+}
+
 /// The private Mac trial uses one login-Keychain item. Rebuilding an ad-hoc-signed
 /// app can invalidate its old Keychain ACL; do not prompt from a lookup or render.
 public final class MacTrialKeychainStore: TrialCredentialControl, @unchecked Sendable {
@@ -160,7 +179,6 @@ public final class MacTrialKeychainStore: TrialCredentialControl, @unchecked Sen
     private let service: String
     private let legacy: String
     private let lock = NSLock()
-    private static let quietLock = NSLock()
     private var values: [String: String]?
     private var blocked: Item?
     private var unlocking = false
@@ -319,16 +337,8 @@ public final class MacTrialKeychainStore: TrialCredentialControl, @unchecked Sen
         return true
     }
 
-    // Legacy login-Keychain items can ignore the per-query UI flag. Suppress UI
-    // around each short, serialized operation and restore the app's original setting.
     private static func quiet(_ operation: () -> OSStatus) -> OSStatus {
-        quietLock.withLock {
-            var allowed: DarwinBoolean = true
-            guard SecKeychainGetUserInteractionAllowed(&allowed) == errSecSuccess,
-                  SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { return errSecInteractionNotAllowed }
-            defer { _ = SecKeychainSetUserInteractionAllowed(allowed.boolValue) }
-            return operation()
-        }
+        MacKeychainInteraction.quietly(operation)
     }
 }
 #endif

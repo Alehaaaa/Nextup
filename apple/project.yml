@@ -89,6 +89,9 @@ targets:
   Nextup-macOS:
     templates: [NextupApp]
     platform: macOS
+    sources:
+      - path: App
+      - path: WidgetShared
     info:
       path: Generated/Info-macOS.plist
       properties:
@@ -116,7 +119,13 @@ targets:
   Nextup-macOS-Trial:
     templates: [NextupApp]
     platform: macOS
+    sources:
+      - path: App
+      - path: WidgetShared
     dependencies:
+      - target: Nextup-MacWidgets
+        embed: true
+        codeSign: true
       - package: Sparkle
         product: Sparkle
     info:
@@ -132,6 +141,9 @@ targets:
         SUEnableAutomaticChecks: true
         SUScheduledCheckInterval: 14400
         SUAllowsAutomaticUpdates: false
+        CFBundleURLTypes:
+          - CFBundleURLName: com.alehaaaa.nextup.native.trial.preview
+            CFBundleURLSchemes: [nextup-trial]
         NXTrialInviteOrigin: "$(NEXTUP_TRIAL_INVITE_ORIGIN)"
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -141,6 +153,8 @@ targets:
     entitlements:
       path: Generated/Nextup-macOS-Trial.entitlements
       properties:
+        com.apple.security.temporary-exception.shared-preference.read-write:
+          - com.alehaaaa.nextup.native.trial.widgets.shared
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
         com.apple.security.temporary-exception.mach-lookup.global-name:
@@ -153,6 +167,32 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.alehaaaa.nextup.native.trial.preview
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NEXTUP_MAC_TRIAL"
         COMBINE_HIDPI_IMAGES: YES
+
+  Nextup-MacWidgets:
+    type: app-extension
+    platform: macOS
+    sources: [MacWidgets, WidgetShared]
+    info:
+      path: Generated/Info-MacWidgets.plist
+      properties:
+        CFBundleDisplayName: Nextup
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Generated/Nextup-MacWidgets.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.temporary-exception.shared-preference.read-write:
+          - com.alehaaaa.nextup.native.trial.widgets.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alehaaaa.nextup.native.trial.preview.widgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NEXTUP_MAC_TRIAL"
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
 
 schemes:
   Nextup-iOS:

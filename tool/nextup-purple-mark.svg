@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="510" height="648" viewBox="277 189 510 648">
+  <title>Nextup play ribbon</title>
+  <defs>
+    <linearGradient id="tail" x1="386" y1="804" x2="720" y2="420" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e2d7f9"/>
+      <stop offset="1" stop-color="#cebbef"/>
+    </linearGradient>
+    <linearGradient id="back" x1="344" y1="310" x2="344" y2="650" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#bca5e9"/>
+      <stop offset=".76" stop-color="#ddcff6"/>
+      <stop offset="1" stop-color="#e1d5f8"/>
+    </linearGradient>
+    <linearGradient id="shoulder" x1="358" y1="209" x2="680" y2="472" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e2d6f9"/>
+      <stop offset=".53" stop-color="#d2c0f1"/>
+      <stop offset="1" stop-color="#bfa6e8"/>
+    </linearGradient>
+    <path id="silhouette" d="M277 320 C277 245 335 189 406 189 C435 189 465 201 491 221 L719 393 C763 424 788 468 787 520 C787 564 765 601 731 624 L451 823 C418 847 376 839 351 809 C324 777 335 734 366 710 L643 515 L411 328 V603 C411 642 382 671 344 671 C307 671 277 641 277 604 Z"/>
+    <clipPath id="mark"><use href="#silhouette" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#silhouette"/></clipPath>
+  </defs>
+  <g clip-path="url(#mark)">
+    <path fill="url(#tail)" d="M276 188 H788 V838 H276 Z"/>
+    <path fill="url(#back)" d="M276 328 C276 293 309 266 345 266 C391 266 412 293 412 328 V672 H276 Z"/>
+    <path fill="url(#shoulder)" d="M275 189 H487 L667 351 C701 375 714 408 695 452 C685 479 664 502 643 515 L409 326 C382 301 343 299 319 315 C293 328 277 353 275 382 Z"/>
+  </g>
+</svg>

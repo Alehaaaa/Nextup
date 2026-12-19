@@ -17,6 +17,8 @@ struct SyncSettingsView: View {
                 Form { connected }.formStyle(.grouped)
                     .frame(maxWidth: 560)
                     .frame(maxWidth: .infinity)
+            } else if sync.savedConnectionStatus?.confirmedVaultUnavailable == true || sync.savedWebDAVPasswordUnavailable || sync.isReconnectingSavedConnections {
+                MacSavedConnectionsWelcome()
             } else {
                 macSignIn
             }
@@ -137,7 +139,7 @@ struct SyncSettingsView: View {
                     if sync.isSyncing { ProgressView().controlSize(.small) }
                     else { Text(sync.lastSync.map { $0.formatted(.relative(presentation: .named)) } ?? "Never") }
                 }
-                Button("Sync Now") { Task { await sync.syncNow() } }.disabled(sync.isSyncing)
+                Button("Sync Now") { Task { await sync.syncNow(restoreConnections: true) } }.disabled(sync.isSyncing)
             } footer: {
                 Text(sync.lastError ?? "Addons, accounts, favorites, watchlist and Continue Watching sync between your Apple devices when the app opens and closes.")
             }

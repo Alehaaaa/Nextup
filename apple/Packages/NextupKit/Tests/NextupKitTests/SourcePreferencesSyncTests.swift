@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -101,6 +102,29 @@ final class SourcePreferencesSyncTests: XCTestCase {
             XCTAssertEqual(SourceWebDAVFixture.writes(folder), 0)
         }
     }
+    func testConnectionRestoreIsReadOnlyAndIgnoresUnrelatedSecrets() async throws {
+        let folder = "restore-" + UUID().uuidString
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SourceWebDAVFixture.self]
+        let client = WebDAVClient(endpoint: URL(string: "https://webdav.invalid/")!,
+                                 username: "test", password: "dummy", session: URLSession(configuration: config))
+        let synthetic = SyncState(settingsChangedAt: .distantPast, addons: [], favorites: [], watchlist: [],
+                                  secrets: [SecretKey.tmdbToken: "dummy-metadata", SecretKey.realDebridToken: "dummy-provider",
+                                            SecretKey.webDAVPassword: "not-an-importable-provider"], progress: [])
+        let fixtureKey = SymmetricKey(data: Data(repeating: 0x18, count: 32))
+        SourceWebDAVFixture.seed(folder, data: try NativeSync.seal(synthetic, key: fixtureKey))
+        let keys = try await NativeSync.readSavedConnections(client: client, folder: folder)
+        XCTAssertEqual(keys, [SecretKey.tmdbToken: "dummy-metadata", SecretKey.realDebridToken: "dummy-provider"])
+        XCTAssertEqual(SourceWebDAVFixture.writes(folder), 0)
+
+        SourceWebDAVFixture.seed(folder, data: Data("damaged backup".utf8))
+        do {
+            _ = try await NativeSync.readSavedConnections(client: client, folder: folder)
+            XCTFail("Must not treat a damaged backup as a new profile")
+        } catch NativeSync.Failure.damaged {}
+        XCTAssertEqual(SourceWebDAVFixture.writes(folder), 0)
+    }
+
 }
 
 private final class SourceWebDAVFixture: URLProtocol, @unchecked Sendable {
@@ -126,7 +150,7 @@ private final class SourceWebDAVFixture: URLProtocol, @unchecked Sendable {
             status = 200
             let key = Data(repeating: 0x18, count: 32).base64EncodedString()
             payload = Data("{\"key\":\"\(key)\"}".utf8)
-        case ("GET", "source-preferences.enc"), ("GET", "rating-preferences.enc"):
+        case ("GET", "source-preferences.enc"), ("GET", "rating-preferences.enc"), ("GET", "state.enc"):
             if let data = Self.data(record) { status = 200; payload = data }
         case ("PUT", "source-preferences.enc"), ("PUT", "rating-preferences.enc"):
             if let data = request.httpBody ?? request.httpBodyStream.flatMap(Self.readBody) {
@@ -136,6 +160,9 @@ private final class SourceWebDAVFixture: URLProtocol, @unchecked Sendable {
                 }
                 status = 201
             } else { status = 400 }
+        case ("PUT", _), ("MKCOL", _):
+            Self.lock.withLock { Self.writeCounts[folder, default: 0] += 1 }
+            status = 400
         default: break
         }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!

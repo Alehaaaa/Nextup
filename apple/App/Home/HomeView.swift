@@ -5,6 +5,7 @@ import NextupKit
 /// Continue Watching, Top 10, watchlist and favourites, tracker rows, then addon catalogs.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @Environment(SyncController.self) private var sync
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var heroes: [MediaItem] = []
     @State private var didResolveSpotlight = false
@@ -12,8 +13,16 @@ struct HomeView: View {
     @State private var heroInfoRevision: Int?
     @State private var preloadedSpotlight: Set<String> = []
     @State private var refresh = 0
+    @State private var refreshingHome = false
+    @State private var spotlightRequest = 0
+    @State private var spotlightCursor = SpotlightCursor()
+    @State private var rememberedLogos: [String: URL]?
     #if os(macOS)
     @State private var editing = false
+    @State private var tasteItems: [MediaItem] = []
+    @State private var canShowNewTasteShelf = true
+    @State private var pendingTasteItems: [MediaItem]?
+    @State private var lastTasteManualRefresh = 0
     #endif
     /// The visible height, so the spotlight fills most of the window and grows with it.
     @State private var viewport = CGSize.zero
@@ -22,6 +31,7 @@ struct HomeView: View {
 
     var body: some View {
         let rows = model.homeRows
+        let logos = rememberedLogos ?? model.savedSpotlightLogos()
         let saved = !didResolveSpotlight && model.hasTMDB ? model.savedPublicSpotlight() : []
         let visibleHeroes = heroes.isEmpty && !didResolveSpotlight ? saved : heroes
         let showHero = !visibleHeroes.isEmpty && model.preferences.showHero
@@ -41,20 +51,41 @@ struct HomeView: View {
             } else {
                 ScrollView {
                     HomeStack {
-                        if showHero {
-                            HeroCarousel(items: visibleHeroes, info: heroInfo, warmed: preloadedSpotlight, stage: stage, height: HeroPage.height(forViewport: viewport.height), width: viewport.width,
-                                         open: openDetails, shown: prepareDetails)
-                                // The art runs on under the first row, which draws on top of it.
-                                .padding(.bottom, 16 - HeroPage.overlap)
-                                .transition(.opacity)
-                        } else if waitingForHero {
-                            SpotlightLoading(height: HeroPage.height(forViewport: viewport.height))
-                                .padding(.bottom, 16 - HeroPage.overlap)
-                                .transition(.opacity)
+                        if showHero || waitingForHero {
+                            let height = HeroPage.height(forViewport: viewport.height)
+                            ZStack {
+                                if showHero {
+                                    HeroCarousel(items: visibleHeroes, info: heroInfo, warmed: preloadedSpotlight, logos: logos,
+                                                 height: height, width: viewport.width, stage: stage,
+                                                 cursor: $spotlightCursor,
+                                                 open: openDetails, shown: prepareDetails)
+                                } else {
+                                    SpotlightLoading(height: height)
+                                }
+                            }
+                            .frame(height: height + HeroPage.overlap)
+                            .padding(.bottom, 16 - HeroPage.overlap)
                         }
+                        #if os(macOS)
+                        let tasteIndex = rows.lastIndex { row in
+                            if case .continueWatching = row.kind { return true }
+                            return false
+                        }
+                        let recommendations = TasteHomeShelf.visible(tasteItems, model: model, spotlight: visibleHeroes)
+                        if tasteIndex == nil, recommendations.count >= TasteShelfPicker.minimum {
+                            TasteHomeRow(items: recommendations)
+                        }
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                            HomeRowView(row: row, refresh: refresh)
+                            if tasteIndex == index, recommendations.count >= TasteShelfPicker.minimum {
+                                TasteHomeRow(items: recommendations)
+                            }
+                        }
+                        #else
                         ForEach(rows) { row in
                             HomeRowView(row: row, refresh: refresh)
                         }
+                        #endif
                         if needsSetup {
                             GetStartedCard()
                                 .frame(maxWidth: .infinity)
@@ -62,14 +93,28 @@ struct HomeView: View {
                                 .padding(.top, showHero ? 0 : 24)
                         }
                         editButton
-                        .buttonStyle(.glass)
-                        .frame(maxWidth: .infinity)
+                            .buttonStyle(.glass)
+                            .frame(maxWidth: .infinity)
                     }
                     .padding(.bottom, 40)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: waitingForHero)
                 }
+                #if os(macOS)
+                .onScrollGeometryChange(for: Bool.self) { g in
+                    g.contentOffset.y + g.contentInsets.top < 32
+                } action: { _, atTop in
+                    canShowNewTasteShelf = atTop
+                    if atTop, let pendingTasteItems {
+                        tasteItems = pendingTasteItems
+                        self.pendingTasteItems = nil
+                    }
+                }
+                #endif
             }
         }
+        #if os(iOS)
+        .scrollBounceBehavior(.always, axes: .vertical)
+        #endif
         .scrollEdgeEffectStyle(.soft, for: .top)
         .ignoresSafeArea(edges: showHero || waitingForHero ? .top : [])
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { viewport = $0 }
@@ -90,18 +135,35 @@ struct HomeView: View {
             }
             #if os(macOS)
             if centeredSetup { ToolbarItem(placement: .primaryAction) { editButton } }
+            ToolbarItem(placement: .primaryAction) {
+                Button("Refresh Home", systemImage: "arrow.clockwise") {
+                    Task { await refreshHome() }
+                }
+                .disabled(refreshingHome)
+                .help("Refresh Spotlight and sync your profile")
+            }
             #endif
             SettingsToolbarItem()
         }
         .task(id: "\(model.accountsRevision)|\(showHero)|\(visibleHeroes.map(\.id).joined(separator: ","))") {
             if showHero { await preloadSpotlight(visibleHeroes) }
         }
-        .refreshable {
-            await model.refreshWatchedHistory(force: true)
-            refresh += 1
-            await loadHero()
+        #if os(macOS)
+        .onAppear {
+            let journal = TasteJournal.read(model.defaults)
+            if journal.profile.scoredRounds >= 3 {
+                tasteItems = model.defaults.load(TasteHomeShelf.Snapshot.self, key: TasteHomeShelf.cacheKey)?.items ?? []
+            } else {
+                tasteItems = []
+            }
         }
+        .task(id: [model.accountsRevision, model.tasteShelfRevision, refresh]) {
+            await updateTasteShelf()
+        }
+        #endif
+        .refreshable { await refreshHome() }
         .task(id: "\(model.accountsRevision)-\(model.addons.count)") {
+            if rememberedLogos == nil { rememberedLogos = model.savedSpotlightLogos() }
             if heroInfoRevision != model.accountsRevision {
                 heroInfo = [:]
                 stage.ready = [:]
@@ -119,6 +181,46 @@ struct HomeView: View {
             await traktLists
         }
     }
+
+    private func refreshHome() async {
+        guard !refreshingHome else { return }
+        refreshingHome = true
+        spotlightRequest += 1  // Retire any passive load before starting a manual refresh.
+        defer { refreshingHome = false }
+
+        // Reuse the normal sync queue. Offline edits stay local and remain eligible for retry.
+        if sync.isConnected { await sync.requestProfileSync() }
+        guard !Task.isCancelled else { return }
+        async let lists: Void = model.refreshMDBListLists()
+        async let traktLists: Void = model.refreshTraktLists()
+        await model.refreshWatchedHistory(force: true)
+        guard !Task.isCancelled else { return }
+        await loadHero(fresh: true)
+        await lists
+        await traktLists
+        if !Task.isCancelled {
+            refresh += 1
+        }
+    }
+
+    #if os(macOS)
+    private func updateTasteShelf() async {
+        let force = refresh != lastTasteManualRefresh
+        guard let items = await TasteHomeShelf.load(model, spotlight: heroes, force: force),
+              !Task.isCancelled else { return }
+        lastTasteManualRefresh = refresh
+        // Changing cards in an existing row doesn't move anything below it.
+        // Defer only a row insertion/removal that would move the page under the user.
+        let wasVisible = tasteItems.count >= TasteShelfPicker.minimum
+        let isVisible = items.count >= TasteShelfPicker.minimum
+        if canShowNewTasteShelf || wasVisible == isVisible {
+            if tasteItems != items { tasteItems = items }
+            pendingTasteItems = nil
+        } else {
+            pendingTasteItems = items
+        }
+    }
+    #endif
 
     private func openDetails(_ item: MediaItem, geometry: HeroGeometry, visibleRatings: HeroRatingsPresentation) {
         let handoff = heroInfo[item.id]?.detail.map { detail in
@@ -186,6 +288,9 @@ struct HomeView: View {
            let detail = try? await tmdb.detail(kind: item.kind, tmdbID: id) {
             guard !Task.isCancelled, revision == model.accountsRevision else { return }
             heroInfo[item.id] = HeroInfo(detail: detail)
+            if let logo = detail.logoURL {
+                rememberedLogos = model.rememberSpotlightLogo(logo, for: item)
+            }
         }
         guard !Task.isCancelled, revision == model.accountsRevision else { return }
         let detail = heroInfo[item.id]?.detail
@@ -225,50 +330,70 @@ struct HomeView: View {
 
     /// Featured titles: this week's trending with artwork when TMDB is set up (leaving out today's
     /// Top 10, so the carousel and that row show different titles), else the first addon catalog.
-    private func loadHero() async {
+    private func loadHero(fresh: Bool = false) async {
+        guard fresh || !refreshingHome else { return }
+        spotlightRequest += 1
+        let request = spotlightRequest
         let tmdb = model.tmdb
         let revision = model.accountsRevision
-        let started = ContinuousClock.now
-        Log.info("Spotlight loading (TMDB \(tmdb.isConfigured ? "configured" : "not configured"))", "home")
-        defer {
-            if !Task.isCancelled, revision == model.accountsRevision {
-                Log.info("Spotlight visible: \(heroes.count) titles after \(started.duration(to: .now))", "home")
-            }
+        func isCurrent() -> Bool {
+            !Task.isCancelled && model.accountsRevision == revision && request == spotlightRequest
         }
         var chosen: [MediaItem] = []
-        var mayReplaceSnapshot = false
+        var complete = false
         if tmdb.isConfigured {
-            async let first = Self.loadSpotlightCatalog(tmdb, page: 1)
-            async let today = try? tmdb.trendingToday()
-            let topTen = Set(((await today) ?? []).prefix(10).map(\.id))
-            var seen = topTen
-            var complete = true
+            async let first = try? tmdb.trendingThisWeek(fresh: fresh)
+            async let today = try? tmdb.trendingToday(fresh: fresh)
+            let daily = await today
+            var seen = Set((daily ?? []).prefix(10).map(\.id))
+            complete = daily != nil
             for page in 1...3 {
-                guard !Task.isCancelled, model.accountsRevision == revision else { return }
-                let items = page == 1 ? await first : await Self.loadSpotlightCatalog(tmdb, page: page)
+                guard isCurrent() else { return }
+                let items = page == 1 ? await first : try? await tmdb.trendingThisWeek(page: page, fresh: fresh)
                 guard let items else { complete = false; continue }
                 let candidates = items.filter { $0.backdropURL != nil && seen.insert($0.id).inserted }
                 chosen += await eligibleSpotlight(from: candidates, limit: 10 - chosen.count)
-                // Publish each page without waiting for optional extra pages.
-                guard !Task.isCancelled, model.accountsRevision == revision else { return }
-                if !chosen.isEmpty {
-                    heroes = chosen
-                    didResolveSpotlight = true
-                }
                 if chosen.count == 10 { break }
             }
-            mayReplaceSnapshot = complete || chosen.count == 10
         } else if let first = model.browsableCatalogs.first {
-            let items = ((try? await model.addonClient.catalog(from: first.addon, catalog: first.catalog,
-                                                              genre: first.catalog.requiredGenre)) ?? []).map(\.mediaItem)
-            chosen = await eligibleSpotlight(from: items.filter { $0.backdropURL != nil }, limit: 10)
+            if let metas = try? await model.addonClient.catalog(from: first.addon, catalog: first.catalog,
+                                                              genre: first.catalog.requiredGenre, fresh: fresh) {
+                complete = true
+                chosen = await eligibleSpotlight(from: metas.map(\.mediaItem).filter { $0.backdropURL != nil }, limit: 10)
+            }
+        } else {
+            complete = true
         }
-        guard !Task.isCancelled, model.accountsRevision == revision else { return }
-        if !chosen.isEmpty || mayReplaceSnapshot || !tmdb.isConfigured {
-            heroes = chosen
+        guard isCurrent() else { return }
+        let cached = heroes.isEmpty && !didResolveSpotlight && tmdb.isConfigured
+            ? model.savedPublicSpotlight() : heroes
+        if !chosen.isEmpty {
+            var next = chosen
+            let current = cached.isEmpty ? nil : cached[SpotlightCursor.index(spotlightCursor.offset, count: cached.count)]
+            // Don't swap the first frame out from under a warm launch just because the
+            // chart changed. A manual pull can replace a title that is no longer listed.
+            if !fresh, tmdb.isConfigured, let current, current.tmdbID != nil,
+               current.backdropURL?.host == "image.tmdb.org",
+               (current.kind != .movie || !model.isMovieWatched(current)),
+               !next.contains(where: { $0.id == current.id }) {
+                next = [current] + Array(next.prefix(9))
+            }
+            // Publish one set, not changing page counts. Rebase around its visible title.
+            let cursor = SpotlightCursor(offset: spotlightCursor.offset, titleID: current?.id ?? spotlightCursor.titleID)
+            heroes = cursor.align(next)
+            #if os(macOS)
+            model.widgetSpotlight = (revision, heroes)
+            #endif
             didResolveSpotlight = true
+            if complete && tmdb.isConfigured { model.savePublicSpotlight(chosen) }
+        } else if cached.isEmpty || (!tmdb.isConfigured && model.browsableCatalogs.isEmpty) || (fresh && complete) {
+            heroes = []
+            #if os(macOS)
+            model.widgetSpotlight = (revision, [])
+            #endif
+            didResolveSpotlight = true
+            if fresh && complete && tmdb.isConfigured { model.savePublicSpotlight([]) }
         }
-        if mayReplaceSnapshot { model.savePublicSpotlight(chosen) }
     }
 
     private static func loadSpotlightCatalog(_ client: TMDBClient, page: Int) async -> [MediaItem]? {
@@ -387,9 +512,11 @@ private struct HeroCarousel: View {
     let items: [MediaItem]
     let info: [String: HeroInfo]
     let warmed: Set<String>
-    let stage: HeroStage
+    let logos: [String: URL]
     let height: CGFloat
     let width: CGFloat
+    let stage: HeroStage
+    @Binding var cursor: SpotlightCursor
     let open: (MediaItem, HeroGeometry, HeroRatingsPresentation) -> Void
     let shown: (MediaItem) async -> Void
     @Environment(AppModel.self) private var model
@@ -403,6 +530,11 @@ private struct HeroCarousel: View {
     @State private var scrolled: Int? = Self.start
     #endif
 
+    /// Changes with the title or account, not the metadata the task publishes.
+    private var currentCursor: SpotlightCursor {
+        SpotlightCursor(offset: page - Self.start, titleID: items.isEmpty ? nil : items[position(page)].id)
+    }
+
     /// Changes with the title in view or provider setup, not with the metadata the task publishes.
     private var shownKey: String {
         guard !items.isEmpty else { return "" }
@@ -413,6 +545,7 @@ private struct HeroCarousel: View {
     var body: some View {
         pager
             .frame(height: height + HeroPage.overlap)
+            .onChange(of: currentCursor, initial: true) { _, value in cursor = value }
             .task(id: shownKey) {
                 try? await Task.sleep(for: .milliseconds(120))
                 if !Task.isCancelled, !items.isEmpty { await shown(items[position(page)]) }
@@ -454,7 +587,7 @@ private struct HeroCarousel: View {
 
     private func position(_ page: Int) -> Int {
         guard !items.isEmpty else { return 0 }
-        return ((page % items.count) + items.count) % items.count
+        return SpotlightCursor.index(page - Self.start, count: items.count)
     }
 
     private func scoreKey(_ item: MediaItem) -> String {
@@ -464,7 +597,7 @@ private struct HeroCarousel: View {
 
     private func heroPage(_ number: Int) -> some View {
         let item = items[position(number)]
-        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), ratings: stage.scores[scoreKey(item)] ?? [], warmed: warmed.contains(item.id), height: height, width: width) { open(item, $0, $1) }
+        return HeroPage(item: item, info: info[item.id] ?? HeroInfo(), cachedLogo: logos[item.id], ratings: stage.scores[scoreKey(item)] ?? [], warmed: warmed.contains(item.id), height: height, width: width) { open(item, $0, $1) }
     }
 
     @ViewBuilder
@@ -472,11 +605,11 @@ private struct HeroCarousel: View {
         #if os(macOS)
         SnapPager(axis: .horizontal, index: $page, swipeHeight: height,
                   isActive: model.nowPlaying == nil && model.preparingPlayback == nil, reach: 2,
-                  content: [AnyHashable(items), AnyHashable(info), AnyHashable(warmed), AnyHashable(model.preferences.syncedRatings), AnyHashable(items.map { stage.scores[scoreKey($0)] }), AnyHashable(height), AnyHashable(width)]) { heroPage($0) }
+                  content: [AnyHashable(items), AnyHashable(info), AnyHashable(logos), AnyHashable(warmed), AnyHashable(model.preferences.syncedRatings), AnyHashable(items.map { stage.scores[scoreKey($0)] }), AnyHashable(height), AnyHashable(width)]) { heroPage($0) }
         #else
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 0) {
-                ForEach(0..<Self.start * 2, id: \.self) { number in
+                ForEach(0...Self.start * 2, id: \.self) { number in
                     heroPage(number).containerRelativeFrame(.horizontal)
                 }
             }
@@ -484,6 +617,9 @@ private struct HeroCarousel: View {
         }
         // Exactly one page a swipe, however hard.
         .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+        // Match the scroll binding on first layout: one center page, with the
+        // same number of virtual pages either side, instead of briefly showing page zero.
+        .defaultScrollAnchor(.center, for: .initialOffset)
         .scrollPosition(id: $scrolled)
         .onChange(of: scrolled) { _, now in if let now { page = now } }
         // Edge to edge in landscape too: pages are sized to the full width, not the width
@@ -498,6 +634,7 @@ struct HeroPage: View {
     @Environment(\.play) private var play
     let item: MediaItem
     let info: HeroInfo
+    var cachedLogo: URL? = nil
     let ratings: [Rating]
     let warmed: Bool
     let height: CGFloat
@@ -556,13 +693,7 @@ struct HeroPage: View {
                 #endif
             // Darken the left, where the title card sits, then fade into the page below (on top,
             // so the bottom edge matches the page exactly).
-            LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .leading, endPoint: .center)
-            LinearGradient(stops: [
-                .init(color: .clear, location: 0.3),
-                .init(color: Theme.background.opacity(0.5), location: 0.62),
-                .init(color: Theme.background.opacity(0.88), location: 0.85),
-                .init(color: Theme.background, location: 1),
-            ], startPoint: .top, endPoint: .bottom)
+            HeroArtworkContrast()
             // A click on the art opens the title too, down to where the first row lies over it.
             VStack(spacing: 0) {
                 Color.clear.contentShape(.rect).onTapGesture(perform: openDetails)
@@ -571,7 +702,7 @@ struct HeroPage: View {
             }
             .accessibilityHidden(true)
             VStack(alignment: centered ? .center : .leading, spacing: 10 * scale) {
-                HeroLogo(url: info.logoURL, title: item.title, centered: centered,
+                HeroLogo(url: info.logoURL ?? cachedLogo, title: item.title, centered: centered,
                          showsLoadingPlaceholder: !warmed && ((info.detail == nil && model.hasTMDB) || info.logoURL != nil))
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.logo = $0 }
                 HeroFacts(item: item, detail: info.detail)
@@ -579,11 +710,13 @@ struct HeroPage: View {
                 if visibleRatings.hasContent {
                     HeroRatingsLine(presentation: visibleRatings)
                         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { geometry.ratings = $0 }
+                } else {
+                    Color.clear.frame(width: 1, height: 18 * scale).accessibilityHidden(true)
                 }
                 if !item.overview.isEmpty {
                     Text(item.overview)
                         .heroFont(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white.opacity(0.86))
                         .lineLimit(3)
                         .multilineTextAlignment(centered ? .center : .leading)
                         .fixedSize(horizontal: false, vertical: true)

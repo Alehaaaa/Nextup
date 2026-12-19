@@ -85,7 +85,7 @@ public struct AddonClient: Sendable {
         return StreamLookup(streams: ordered, failedAddons: failures.sorted(), askedAddons: eligible.count)
     }
 
-    public func catalog(from addon: InstalledAddon, catalog: AddonManifest.Catalog, search: String? = nil, genre: String? = nil, skip: Int = 0) async throws -> [StremioMeta] {
+    public func catalog(from addon: InstalledAddon, catalog: AddonManifest.Catalog, search: String? = nil, genre: String? = nil, skip: Int = 0, fresh: Bool = false) async throws -> [StremioMeta] {
         struct Response: Decodable { let metas: [StremioMeta]? }
         var extras: [String] = []
         if let search, !search.isEmpty { extras.append("search=\(Self.pathEscape(search))") }
@@ -94,7 +94,7 @@ public struct AddonClient: Sendable {
         let suffix = extras.isEmpty ? "" : "/" + extras.joined(separator: "&")
         let url = try URL.build("\(addon.baseURL)/catalog/\(catalog.type)/\(Self.pathEscape(catalog.id))\(suffix).json")
         // Search answers are personal and short-lived; catalogs are cached for half an hour.
-        let age: TimeInterval? = (search?.isEmpty ?? true) ? 30 * 60 : nil
+        let age: TimeInterval? = (search?.isEmpty ?? true) ? (fresh ? 0 : 30 * 60) : nil
         return (try await http.json(Response.self, "GET", url, cacheFor: age).metas ?? []).map { meta in
             var meta = meta
             meta.name = meta.name.cleanedText

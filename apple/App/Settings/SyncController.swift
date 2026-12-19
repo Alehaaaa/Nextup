@@ -11,6 +11,7 @@ final class SyncController {
     var account: WebDAVAccount { didSet { model.defaults.save(account, key: Self.accountKey) } }
     private(set) var isSyncing = false
     private var profileSyncQueued = false
+    private var restoreConnectionsQueued = false
     private(set) var lastSync: Date? { didSet { model.defaults.defaults.set(lastSync?.timeIntervalSince1970, forKey: Self.lastSyncKey) } }
     private(set) var lastError: String?
     /// Mirrors whether the Keychain holds a password, so views update when it changes.
@@ -27,6 +28,49 @@ final class SyncController {
         hasPassword = !model.secret(SecretKey.webDAVPassword).isEmpty
     }
 
+    #if os(macOS)
+    var hasOfferedConnectionRecovery = false
+    private(set) var isRestoringSavedConnections = false
+    private(set) var isReconnectingSavedConnections = false
+    private(set) var lastRestoredConnectionCount = 0
+
+    var savedWebDAVPasswordUnavailable: Bool {
+        !account.username.isEmpty && savedConnectionStatus?.webDAVUnavailable == true
+    }
+
+    var savedConnectionStatus: MacConnectionKeychain.Status? {
+        _ = model.accountsRevision
+        return (model.secrets as? MacConnectionKeychain)?.status
+    }
+
+    var needsSavedConnectionPrompt: Bool {
+        guard let status = savedConnectionStatus else { return false }
+        return status.confirmedVaultUnavailable || savedWebDAVPasswordUnavailable ||
+            (status.confirmedUnsyncedConnections && !isConnected)
+    }
+
+    func unlockSavedConnections() async {
+        guard !isReconnectingSavedConnections, let vault = model.secrets as? MacConnectionKeychain else { return }
+        isReconnectingSavedConnections = true
+        defer { isReconnectingSavedConnections = false }
+        lastError = nil
+        Log.info("Reconnect requested", "sync")
+        await Task.detached(priority: .userInitiated) { vault.unlock() }.value
+        model.keychainAccessChanged()
+        reloadKeychainConnection()
+        Log.info("Keychain check finished (vault locked: \(vault.status.locked); saved sync available: \(isConnected))", "sync")
+        if isConnected { await syncNow(restoreConnections: true) }
+        // Verify the history account against the final credentials, even when Home is not open.
+        if model.trakt.isSignedIn { await model.refreshWatchedHistory() }
+    }
+
+    @ObservationIgnored private var restoredConnectionsProfile: WebDAVAccount?
+
+    func reloadKeychainConnection() {
+        hasPassword = !password.isEmpty
+    }
+    #endif
+
     var password: String { model.secret(SecretKey.webDAVPassword) }
     var isConnected: Bool { hasPassword && account.endpoint != nil && !account.username.isEmpty }
 
@@ -36,15 +80,33 @@ final class SyncController {
 
     /// Signs in, then syncs straight away.
     func connect(account: WebDAVAccount, password: String) async throws {
+        #if os(macOS)
+        guard savedConnectionStatus?.locked != true else { throw ConnectionFailure.unlockFirst }
+        #endif
         let candidate = try WebDAVClient(account: account, password: password)
         try await candidate.verify()
-        self.account = account
         model.secrets.set(password, for: SecretKey.webDAVPassword)
+        guard self.password == password else { throw ConnectionFailure.notSaved }
+        self.account = account
         hasPassword = true
-        await syncNow()
+        await syncNow(restoreConnections: true)
+    }
+
+    private enum ConnectionFailure: LocalizedError {
+        case unlockFirst, notSaved
+        var errorDescription: String? {
+            switch self {
+            case .unlockFirst: "Unlock your saved connections before signing in again."
+            case .notSaved: "The sign-in worked, but Nextup couldn’t save it in Keychain."
+            }
+        }
     }
 
     func disconnect() {
+        #if os(macOS)
+        restoredConnectionsProfile = nil
+        #endif
+        checkedFlutterProfile = nil
         model.secrets.set(nil, for: SecretKey.webDAVPassword)
         hasPassword = false
         lastSync = nil
@@ -57,18 +119,55 @@ final class SyncController {
     }
 
     /// Pull, merge, push. Quiet when sync is not set up.
-    func syncNow() async {
-        guard !isSyncing, let client = try? client() else { return }
+    func syncNow(restoreConnections: Bool = false) async {
+        #if os(macOS)
+        // Never push local changes while a reset is pending or being retried.
+        guard !UserDefaults.standard.bool(forKey: MacLocalReset.marker) else { return }
+        #endif
+        if isSyncing {
+            if restoreConnections { profileSyncQueued = true; restoreConnectionsQueued = true }
+            return
+        }
+        guard let client = try? client() else { return }
         let profile = account
         isSyncing = true
         defer {
             isSyncing = false
             if profileSyncQueued {
                 profileSyncQueued = false
-                if isConnected && account == profile { Task { await syncNow() } }
+                let restore = restoreConnectionsQueued
+                restoreConnectionsQueued = false
+                if isConnected { Task { await syncNow(restoreConnections: restore) } }
             }
         }
         do {
+            #if os(macOS)
+            if let vault = model.secrets as? MacConnectionKeychain {
+                guard !vault.status.locked else { throw ConnectionFailure.unlockFirst }
+                if restoreConnections || restoredConnectionsProfile != profile {
+                    isRestoringSavedConnections = true
+                    defer { isRestoringSavedConnections = false }
+                    let saved = try await NativeSync.readSavedConnections(client: client, folder: profile.folder)
+                    guard isConnected, account == profile, !Task.isCancelled else { return }
+                    let restored = try vault.restoreMissing(saved)
+                    lastRestoredConnectionCount = restored
+                    Log.info("Connection backup read: \(saved.count) saved; \(restored) restored", "sync")
+                    if restored > 0 { model.keychainAccessChanged() }
+                    restoredConnectionsProfile = profile
+                }
+                // Restore from the older app even when unreadable local credentials
+                // prevent publishing a safe, complete connections snapshot.
+                if !vault.status.canSyncConnections {
+                    _ = await fillFromFlutter(client: client)
+                    guard isConnected, account == profile, !Task.isCancelled else { return }
+                    lastError = vault.status.canSyncConnections ? nil :
+                        "Restored available keys. Upload is paused to protect saved connections this Mac still can’t read."
+                    if lastError == nil { lastSync = Date() }
+                    Log.info(lastError == nil ? "Connection restore complete without an upload" : "Connection restore finished; upload held to protect older credentials", "sync")
+                    return
+                }
+            }
+            #endif
             try await syncSnapshot(client, profile: profile)
             guard isConnected, account == profile else { return }
             // After the native merge, so what the other devices saved is in place first; then push
@@ -85,8 +184,11 @@ final class SyncController {
             guard isConnected, account == profile else { return }
             lastSync = Date()
             lastError = nil
+            Log.info("Profile sync finished", "sync")
         } catch {
             lastError = error.localizedDescription
+            let failure = error as NSError
+            Log.error("Profile sync failed (\(failure.domain) \(failure.code))", "sync")
         }
     }
 
@@ -160,14 +262,31 @@ final class SyncController {
     /// Fills in what this device is missing from the Flutter app's sync in the same folder, once per
     /// launch, so connecting pCloud brings debrid keys and addons over without a separate step.
     /// Nothing set here is replaced.
-    @ObservationIgnored private var checkedFlutter = false
+    @ObservationIgnored private var checkedFlutterProfile: WebDAVAccount?
 
     private func fillFromFlutter(client: WebDAVClient) async -> Bool {
-        guard !checkedFlutter else { return false }
-        checkedFlutter = true
-        guard let found = try? await FlutterSync.read(client: client, folder: account.folder) else { return false }
+        let profile = account
+        guard checkedFlutterProfile != profile else { return false }
+        let found: FlutterSync.Import
+        do {
+            found = try await FlutterSync.read(client: client, folder: profile.folder)
+        } catch FlutterSync.Failure.noSyncFolder {
+            if isConnected, account == profile { checkedFlutterProfile = profile }
+            return false
+        } catch {
+            return false
+        }
+        guard isConnected, account == profile, !Task.isCancelled else { return false }
+        checkedFlutterProfile = profile
         let added = await merge(found, onlyMissing: true)
-        if !added.isEmpty { Log.info("Sync: filled in from the Flutter app: \(added.joined(separator: ", "))", "sync") }
+        if !added.isEmpty {
+            #if os(macOS)
+            // Normal sync calls this after accepting the remote settings; imported
+            // values can now travel without replacing the remote library with a fresh seed.
+            if (model.secrets as? MacConnectionKeychain)?.status.canSyncConnections == true { model.accountsChanged() }
+            #endif
+            Log.info("Sync: filled in from the Flutter app: \(added.joined(separator: ", "))", "sync")
+        }
         return !added.isEmpty
     }
 
@@ -177,16 +296,36 @@ final class SyncController {
             guard let value else { return }
             let current = model.secret(key)
             guard current != value, !onlyMissing || current.isEmpty else { return }
+            #if os(macOS)
+            if onlyMissing, let vault = model.secrets as? MacConnectionKeychain {
+                if (try? vault.restoreMissing([key: value])) == 1 { model.keychainAccessChanged(); added.append(name) }
+                return
+            }
+            #endif
             model.setSecret(value, for: key)
-            added.append(name)
+            if model.secret(key) == value { added.append(name) }
         }
         fill(found.realDebridKey, SecretKey.realDebridToken, "Real-Debrid")
         fill(found.torboxKey, SecretKey.torboxToken, "TorBox")
         fill(found.allDebridKey, SecretKey.allDebridToken, "AllDebrid")
         if let session = found.trakt, model.trakt.session == nil {
+            #if os(macOS)
+            if onlyMissing, let vault = model.secrets as? MacConnectionKeychain,
+               let data = try? JSONEncoder().encode(session),
+               let raw = String(data: data, encoding: .utf8) {
+                if (try? vault.restoreMissing([SecretKey.traktSession: raw])) == 1 {
+                    model.keychainAccessChanged()
+                    added.append("Trakt")
+                }
+            } else {
+                model.trakt.session = session
+                if model.trakt.session != nil { model.accountsChanged(); added.append("Trakt") }
+            }
+            #else
             model.trakt.session = session
             model.accountsChanged()
             added.append("Trakt")
+            #endif
         }
         var addons = 0
         let installed = Set(model.addons.map(\.manifestURL.absoluteString))
