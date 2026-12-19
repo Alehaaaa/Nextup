@@ -11,15 +11,20 @@ struct DownloadsView: View {
     @AppStorage("nextup.downloads.status") private var status: DownloadStatusFilter = .all
 
     var body: some View {
-        let groups = DownloadGroup.make(from: model.downloads.records)
-            .filter { kindFilter.includes($0.item.kind) && status.includes($0) }
+        let allGroups = DownloadGroup.make(from: model.downloads.records)
+        let groups = allGroups.filter { kindFilter.includes($0.item.kind) && status.includes($0) }
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if groups.isEmpty {
+                    #if os(iOS)
+                    emptyDownloads(hasDownloads: !allGroups.isEmpty)
+                        .padding(.top, 40)
+                    #else
                     ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
                                            description: Text(emptyMessage))
                         .frame(maxWidth: .infinity)
                         .padding(.top, 40)
+                    #endif
                 } else {
                     LazyVGrid(columns: Theme.posterGrid, alignment: .leading, spacing: 22) {
                         ForEach(groups) { group in
@@ -27,11 +32,15 @@ struct DownloadsView: View {
                         }
                     }
                 }
+                #if os(iOS)
+                downloadStorage
+                #else
                 Text(storageLine)
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
+                #endif
             }
             .padding(.horizontal, Theme.gutter)
             .padding(.vertical)
@@ -60,27 +69,74 @@ struct DownloadsView: View {
         }
     }
 
+    #if os(iOS)
+    private func emptyDownloads(hasDownloads: Bool) -> some View {
+        ContentUnavailableView {
+            Label(hasDownloads ? "No Matching Downloads" : "No Downloads Yet",
+                  systemImage: hasDownloads ? "line.3.horizontal.decrease.circle" : "arrow.down.circle")
+        } description: {
+            Text(hasDownloads ? "Try another filter to see more downloads."
+                 : "Download a movie or episode to watch it offline. It’ll appear here.")
+                .foregroundStyle(.secondary)
+        } actions: {
+            if hasDownloads {
+                Button("Clear Filters") {
+                    kindFilter = .all
+                    status = .all
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var downloadStorage: some View {
+        VStack(spacing: 8) {
+            Text(storageLine)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text("In Files, look for the Downloads folder inside Nextup.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+    #endif
+
     private var emptyMessage: String {
         if kindFilter != .all || status != .all { return "Nothing matches these filters." }
         return "Movies and episodes you download appear here and play without a connection."
     }
 
     private func subtitle(_ count: Int) -> String {
+        #if os(iOS)
+        var parts: [String] = count == 0 ? [] : [count == 1 ? String(localized: "1 title") : String(localized: "\(count) titles")]
+        #else
         var parts = [count == 1 ? "1 title" : "\(count) titles"]
+        #endif
         if kindFilter != .all { parts.append(kindFilter.title) }
         if status != .all { parts.append(status.title) }
         return parts.joined(separator: " · ")
     }
 
     private var storageLine: String {
+        #if os(iOS)
+        let used = Format.bytes(model.downloads.usedBytes)
+        let free = Format.bytes(DownloadManager.availableBytes)
+        switch (used, free) {
+        case let (used?, free?): return String(localized: "\(used) used by downloads · \(free) free")
+        case let (used?, nil): return String(localized: "\(used) used by downloads")
+        case let (nil, free?): return String(localized: "\(free) free on this device")
+        case (nil, nil): return String(localized: "No storage used by downloads")
+        }
+        #else
         let used = Format.bytes(model.downloads.usedBytes) ?? "Nothing"
         guard let free = Format.bytes(DownloadManager.availableBytes) else { return "\(used) used" }
-        #if os(iOS)
-        let place = "\nFiles app → Nextup → Downloads stays in step with this page."
-        #else
-        let place = ""
+        return "\(used) used · \(free) available"
         #endif
-        return "\(used) used · \(free) available" + place
     }
 
     private var statusMenu: some View {
@@ -94,9 +150,15 @@ struct DownloadsView: View {
     @ViewBuilder
     private func card(_ group: DownloadGroup) -> some View {
         let sweep = group.sweep
+        #if os(iOS)
+        let poster = PosterCard(item: group.item, caption: group.caption,
+                                downloadFraction: sweep?.fraction, downloadStatus: sweep?.status,
+                                showsRemainingEpisodes: false, wrapsLabels: true)
+        #else
         let poster = PosterCard(item: group.item, caption: group.caption,
                                 downloadFraction: sweep?.fraction, downloadStatus: sweep?.status,
                                 showsRemainingEpisodes: false)
+        #endif
         Group {
             if group.item.imdbID == nil, group.item.tmdbID == nil, !group.isShow, let record = group.finished.first {
                 Button { playLocal(record) } label: { poster }
@@ -154,7 +216,12 @@ enum DownloadStatusFilter: String, CaseIterable, Identifiable {
         switch self {
         case .all: return "All"
         case .downloaded: return "Downloaded"
-        case .downloading: return "Downloading"
+        case .downloading:
+            #if os(iOS)
+            return String(localized: "Unfinished")
+            #else
+            return "Downloading"
+            #endif
         }
     }
 
@@ -192,15 +259,33 @@ struct DownloadGroup: Identifiable {
     var caption: String {
         if isShow {
             let count = finished.count
+            #if os(iOS)
+            if count == 0 {
+                if active.contains(where: { $0.state == .downloading }) { return String(localized: "Downloading episodes") }
+                if active.contains(where: { $0.state == .queued }) { return String(localized: "Episodes queued") }
+                if active.contains(where: { $0.state == .paused }) { return String(localized: "Downloads paused") }
+                return String(localized: "Download failed")
+            }
+            #endif
             return count == 1 ? String(localized: "1 episode downloaded")
                               : String(localized: "\(count) episodes downloaded")
         }
         if let record = finished.first { return Format.bytes(record.totalBytes) ?? "Downloaded" }
         guard let record = active.first else { return "" }
         switch record.state {
-        case .failed: return "Failed"
+        case .failed:
+            #if os(iOS)
+            return String(localized: "Download failed")
+            #else
+            return "Failed"
+            #endif
         case .paused: return "Paused"
-        case .queued: return "Waiting"
+        case .queued:
+            #if os(iOS)
+            return String(localized: "Queued")
+            #else
+            return "Waiting"
+            #endif
         default:
             // The percentage is on the poster; the caption says how much has arrived.
             guard let received = Format.bytes(record.receivedBytes), let total = Format.bytes(record.totalBytes) else { return "Downloading" }

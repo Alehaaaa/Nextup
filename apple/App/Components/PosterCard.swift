@@ -235,6 +235,7 @@ struct PosterCard: View {
     var downloadFraction: Double? = nil
     var downloadStatus: String? = nil
     var showsRemainingEpisodes = true
+    var wrapsLabels = false
 
     var body: some View {
         let width = self.width ?? Theme.railPosterWidth
@@ -261,11 +262,16 @@ struct PosterCard: View {
                 .modifier(CardShape())
             if showsTitle {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).font(.subheadline).lineLimit(1)
+                    Text(item.title)
+                        .font(wrapsLabels ? .subheadline.weight(.semibold) : .subheadline)
+                        .lineLimit(wrapsLabels ? 2 : 1)
+                        .fixedSize(horizontal: false, vertical: wrapsLabels)
                     if let subtitle = watch.subtitle {
-                        Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(subtitle).font(wrapsLabels ? .caption : .caption2)
+                            .foregroundStyle(.secondary).lineLimit(wrapsLabels ? 2 : 1)
                     } else if let caption = displayCaption, !caption.isEmpty {
-                        Text(caption).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(caption).font(wrapsLabels ? .caption : .caption2)
+                            .foregroundStyle(.secondary).lineLimit(wrapsLabels ? 2 : 1)
                     }
                 }
             }
