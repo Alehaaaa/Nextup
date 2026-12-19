@@ -49,10 +49,12 @@ struct LoadingCard: View {
 
 struct LoadingPosterGrid: View {
     var count = 8
+    var columns: [GridItem]? = nil
+    var posterWidth: CGFloat? = nil
 
     var body: some View {
-        LazyVGrid(columns: Theme.posterGrid, alignment: .leading, spacing: 22) {
-            ForEach(0..<count, id: \.self) { _ in LoadingCard(width: Theme.railPosterWidth) }
+        LazyVGrid(columns: columns ?? Theme.posterGrid, alignment: .leading, spacing: 22) {
+            ForEach(0..<count, id: \.self) { _ in LoadingCard(width: posterWidth ?? Theme.railPosterWidth) }
         }
         .accessibilityHidden(true)
     }

@@ -10,7 +10,7 @@ struct DiscoverView: View {
 
     var body: some View {
         let source = currentSource
-        BrowseView(source: source, title: "Discover")
+        BrowseView(source: source, title: "Discover", isDiscoverRoot: true)
             .id(source)
             .task(id: model.accountsRevision) {
                 async let trakt: Void = model.refreshTraktLists()

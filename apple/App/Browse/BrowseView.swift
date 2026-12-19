@@ -10,6 +10,9 @@ struct BrowseView: View {
     /// Discover sets its own title; every other page is named after its source.
     var title: String? = nil
 
+    private let isDiscoverRoot: Bool
+    @Environment(\.isCompactWidth) private var isCompact
+
     @State private var loading = BrowseLoadState<ReloadKey>()
     private var reloadKey: ReloadKey {
         ReloadKey(discover: discover, addonGenre: addonGenre, accounts: model.accountsRevision)
@@ -36,9 +39,10 @@ struct BrowseView: View {
     @State private var calendarDestinations: [String: EpisodeTitleRoute] = [:]
     @State private var calendarRevision: Int?
 
-    init(source: BrowseSource, title: String? = nil) {
+    init(source: BrowseSource, title: String? = nil, isDiscoverRoot: Bool = false) {
         self.source = source
         self.title = title
+        self.isDiscoverRoot = isDiscoverRoot
         _discover = State(initialValue: source.initialDiscoverFilter)
     }
 
@@ -81,6 +85,13 @@ struct BrowseView: View {
 
     private func browseScroll(viewport: CGSize) -> some View {
         let shown = displayed
+        #if os(iOS)
+        let posterLayout = isDiscoverRoot && viewport.width > 2 * Theme.gutter
+            ? DiscoverPosterGrid(availableWidth: viewport.width - 2 * Theme.gutter,
+                                 capsCardWidth: !isCompact) : nil
+        #else
+        let posterLayout: DiscoverPosterGrid? = nil
+        #endif
         return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if let ref = personRef {
@@ -117,7 +128,9 @@ struct BrowseView: View {
                     } else if personRef != nil {
                         personCreditsStatus
                     } else if isLoading || (page == 0 && hasMore && loadIssue == nil) {
-                        LoadingPosterGrid()
+                        LoadingPosterGrid(columns: posterLayout?.columns, posterWidth: posterLayout?.cardWidth)
+                            .frame(width: posterLayout?.width)
+                            .frame(maxWidth: posterLayout == nil ? nil : .infinity)
                     } else {
                         browseEmptyState
                             #if os(macOS)
@@ -128,9 +141,9 @@ struct BrowseView: View {
                             #endif
                     }
                 }
-                LazyVGrid(columns: Theme.posterGrid, alignment: .leading, spacing: 22) {
+                LazyVGrid(columns: posterLayout?.columns ?? Theme.posterGrid, alignment: .leading, spacing: 22) {
                     ForEach(shown) { item in
-                        posterLink(for: item)
+                        posterLink(for: item, width: posterLayout?.cardWidth)
                             .buttonStyle(.plain)
                             .titleContextMenu(for: item) {
                                 if source == .continueWatching || source == .traktPaused {
@@ -144,6 +157,8 @@ struct BrowseView: View {
                             }
                     }
                 }
+                .frame(width: posterLayout?.width)
+                .frame(maxWidth: posterLayout == nil ? nil : .infinity)
                 if isLoading && !items.isEmpty {
                     ProgressView().frame(maxWidth: .infinity).padding()
                 } else if !shown.isEmpty && loadIssue == .failed {
@@ -166,7 +181,11 @@ struct BrowseView: View {
         #if os(macOS)
         GeometryReader { proxy in browseScroll(viewport: proxy.size) }
         #else
-        browseScroll(viewport: .zero)
+        if isDiscoverRoot {
+            GeometryReader { proxy in browseScroll(viewport: proxy.size) }
+        } else {
+            browseScroll(viewport: .zero)
+        }
         #endif
     }
 
@@ -235,14 +254,14 @@ struct BrowseView: View {
     }
 
     @ViewBuilder
-    private func posterLink(for item: MediaItem) -> some View {
+    private func posterLink(for item: MediaItem, width: CGFloat? = nil) -> some View {
         if source == .continueWatching,
            let destination = model.continueCards().first(where: { $0.item.id == item.id })?.episodeRoute {
-            NavigationLink(value: destination) { PosterCard(item: item, caption: caption(for: item)) }
+            NavigationLink(value: destination) { PosterCard(item: item, width: width, caption: caption(for: item)) }
         } else if let destination = calendarDestinations[item.id], calendarRevision == model.accountsRevision {
-            NavigationLink(value: destination) { PosterCard(item: item, caption: caption(for: item)) }
+            NavigationLink(value: destination) { PosterCard(item: item, width: width, caption: caption(for: item)) }
         } else {
-            NavigationLink(value: item) { PosterCard(item: item, caption: caption(for: item)) }
+            NavigationLink(value: item) { PosterCard(item: item, width: width, caption: caption(for: item)) }
         }
     }
 
@@ -1035,5 +1054,25 @@ private struct PersonBiography: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+
+/// Use the same dimensions for column tracks, artwork, and loading cards. Otherwise
+/// adaptive tracks grow independently of the fixed-width posters and leave uneven edges.
+private struct DiscoverPosterGrid {
+    private static let spacing: CGFloat = 16
+    let cardWidth: CGFloat
+    let width: CGFloat
+    let columns: [GridItem]
+
+    @MainActor init(availableWidth: CGFloat, capsCardWidth: Bool) {
+        let minimum = Theme.railPosterWidth
+        let count = max(1, Int((availableWidth + Self.spacing) / (minimum + Self.spacing)))
+        let gaps = CGFloat(count - 1) * Self.spacing
+        let proposed = (availableWidth - gaps) / CGFloat(count)
+        cardWidth = capsCardWidth ? min(minimum + 40, proposed) : proposed
+        width = CGFloat(count) * cardWidth + gaps
+        columns = Array(repeating: GridItem(.fixed(cardWidth), spacing: Self.spacing, alignment: .topLeading), count: count)
     }
 }
