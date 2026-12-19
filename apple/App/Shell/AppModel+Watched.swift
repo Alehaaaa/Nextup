@@ -194,12 +194,14 @@ extension AppModel {
 
     /// Titles Trakt relates to a recently watched one, for the "Because You Watched" rows. `slot`
     /// picks a different watched title per row; the pick rotates every launch and refresh.
-    func becauseYouWatched(slot: Int, refresh: Int) async -> (seed: MediaItem, items: [MediaItem])? {
+    func becauseYouWatched(slot: Int, refresh: Int) async throws -> (seed: MediaItem, items: [MediaItem])? {
         await refreshWatchedHistory()
         let seeds = watchedHistory.recentlyWatched(limit: 12).map(\.item).filter { $0.imdbID != nil }
         guard slot < seeds.count else { return nil }
         let seed = seeds[(becauseRotation + refresh + slot) % seeds.count]
-        guard let related = try? await trakt.related(to: seed), !related.isEmpty else { return nil }
+        try Task.checkCancellation()
+        let related = try await trakt.related(to: seed)
+        guard !related.isEmpty else { return nil }
         let unseen = related.filter { !isMovieWatched($0) && watchedHistory.watchedEpisodes(of: $0).isEmpty }
         return (seed, await tmdb.withArtwork(unseen.isEmpty ? related : unseen))
     }

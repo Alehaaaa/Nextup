@@ -30,32 +30,8 @@ struct HomeRowView: View {
     private var items: [MediaItem] { current.items }
     private var paused: [TraktPausedEntry] { current.paused }
 
-    /// This device's progress and Trakt's (paused anywhere, or the next episode of a show watched
-    /// elsewhere) by date, one card per title: whichever saw the title last wins.
-    private var mergedContinueWatching: [MergedResume] {
-        var merged: [(card: MergedResume, date: Date)] = model.continueCards().map { card in
-            (MergedResume(item: card.item, progress: card.progress, caption: card.caption, localItem: card.item,
-                          episodeArtwork: card.episodeArtwork, episodeRoute: card.episodeRoute), card.date)
-        }
-        let hidden = model.hiddenResumeTitles()
-        for entry in paused where !hidden.contains(where: { $0.isSameTitle(as: entry.item) }) {
-            let date = entry.date ?? .distantPast
-            if let index = merged.firstIndex(where: { $0.card.item.isSameTitle(as: entry.item) }) {
-                guard date > merged[index].date else { continue }
-                // Keep the Remove action, but use the winning entry’s episode and fill missing show art.
-                merged[index].card.item = merged[index].card.item.filled(from: entry.item)
-                merged[index].card.episodeArtwork = entry.episodeArtwork?.retainingStill(
-                    from: merged[index].card.episodeArtwork)
-                merged[index].card.episodeRoute = entry.resumeRoute
-                merged[index].card.progress = entry.progress
-                merged[index].card.caption = entry.caption
-                merged[index].date = date
-            } else {
-                merged.append((MergedResume(item: entry.item, progress: entry.progress, caption: entry.caption, localItem: nil,
-                                            episodeArtwork: entry.episodeArtwork, episodeRoute: entry.resumeRoute), date))
-            }
-        }
-        return merged.sorted { $0.date > $1.date }.map(\.card)
+    private func mergedContinueWatching(kind: MediaKind?) -> [MergedResume] {
+        model.mergedContinueWatching(kind: kind, paused: paused)
     }
 
     var body: some View {
@@ -67,7 +43,7 @@ struct HomeRowView: View {
             }
             switch row.kind {
             case .continueWatching(.none) where !paused.isEmpty:
-                let merged = mergedContinueWatching
+                let merged = mergedContinueWatching(kind: nil)
                 if !merged.isEmpty {
                     rail(merged) { entry in
                         resumeLink(entry.item, route: entry.episodeRoute, progress: entry.progress, caption: entry.caption,
@@ -199,6 +175,11 @@ struct HomeRowView: View {
             loaded.accountsRevision = revision
             if loaded.loadedKey != nil { model.savePublicHomeRow(row, items: loaded.items) }
             model.homeRowCache[row.id] = loaded
+            #if os(macOS)
+            if case .continueWatching(.none) = row.kind, model.trakt.isSignedIn, loaded.loadedKey != nil {
+                model.widgetTraktResume = (revision, loaded.paused)
+            }
+            #endif
             state = loaded
             attemptedRevision = revision
         }
@@ -357,12 +338,17 @@ struct HomeRowView: View {
             do { state.items = try await model.traktWatchlistItems() }
             catch { failed = true; Log.error("Trakt watchlist: \(Log.describe(error))", "home") }
         case .because(let slot):
-            if let found = await model.becauseYouWatched(slot: slot, refresh: refresh) {
-                state.items = found.items
-                state.title = "Because You Watched \(found.seed.title)"
-                state.seeAll = .traktRelated(found.seed)
-            } else {
-                state.items = []
+            do {
+                if let found = try await model.becauseYouWatched(slot: slot, refresh: refresh) {
+                    state.items = found.items
+                    state.title = "Because You Watched \(found.seed.title)"
+                    state.seeAll = .traktRelated(found.seed)
+                } else {
+                    state.items = []
+                }
+            } catch {
+                failed = true
+                if !Task.isCancelled { Log.error("Because You Watched: \(Log.describe(error))", "home") }
             }
         case .followedDirectors:
             let candidates = DirectorDiscovery.candidates(model.followedDirectors, rotation: model.becauseRotation + refresh)

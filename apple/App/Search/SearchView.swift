@@ -7,6 +7,8 @@ struct SearchView: View {
     @State private var results: [MediaItem] = []
     @State private var people: [TMDBRef] = []
     @State private var isSearching = false
+    @State private var resolvedTitleRequest: String?
+    @State private var loadedLandingSections: Set<String> = []
     @State private var message: String?
     @State private var didLoadDiscovery = false
     @State private var trendingMovies: [MediaItem] = []
@@ -44,12 +46,46 @@ struct SearchView: View {
             guard query.isEmpty, scope == .titles else { return }
             await loadDiscover()
         }
-        .task(id: "\(scope.rawValue):\(query):\(scope == .titles && !model.hasTMDB ? model.addons.filter(\.enabled).map(\.manifest.id).joined(separator: ",") : "")") {
+        .task(id: searchTaskID) {
             // Debounce typing; torrent providers are slower and rate-limited, so wait a little longer.
             try? await Task.sleep(nanoseconds: scope == .torrents ? 700_000_000 : 225_000_000)
             guard !Task.isCancelled else { return }
-            if scope == .torrents { await searchTorrents(query) } else { await search(query) }
+            let request = searchTaskID
+            let input = query
+            if scope == .torrents { await searchTorrents(input) }
+            else {
+                await search(input)
+                if !Task.isCancelled, searchTaskID == request { resolvedTitleRequest = request }
+            }
         }
+    }
+
+    private var searchTaskID: String {
+        guard scope == .titles else { return "torrents:\(query)" }
+        let source = model.hasTMDB
+            ? "tmdb"
+            : model.addons.filter(\.enabled).map(\.manifest.id).joined(separator: ",")
+        return "titles:\(query):\(source):\(model.accountsRevision)"
+    }
+
+    private var hasTitleMatches: Bool {
+        !results.isEmpty || !people.isEmpty || !matchingGenres.isEmpty
+    }
+
+    private var titleSearchPending: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            resolvedTitleRequest != searchTaskID
+    }
+
+    private var peopleFirst: Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let exactTitle = results.contains { $0.title.localizedCaseInsensitiveCompare(term) == .orderedSame }
+        let exactPerson = people.contains { $0.name.localizedCaseInsensitiveCompare(term) == .orderedSame }
+        return !exactTitle && (results.isEmpty || exactPerson)
+    }
+
+    private var waitingForDiscovery: Bool {
+        query.isEmpty && model.tmdb.isConfigured && !didLoadDiscovery
     }
 
     private var showsDiscovery: Bool {
@@ -58,27 +94,42 @@ struct SearchView: View {
     }
 
     private var titleResults: some View {
+        #if os(macOS)
+        if !waitingForDiscovery && !showsDiscovery && !hasTitleMatches && !titleSearchPending {
+            emptyTitleSearch.frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            scrollableTitleResults
+        }
+        #else
+        scrollableTitleResults
+        #endif
+    }
+
+    private var emptyTitleSearch: some View {
+        ContentUnavailableView {
+            Label(query.isEmpty ? "Search" : "No results", systemImage: "magnifyingglass")
+        } description: {
+            Text(message ?? (query.isEmpty ? "Find movies, shows and people." : "Try another name."))
+        }
+    }
+
+    private var scrollableTitleResults: some View {
         ScrollView {
-            if query.isEmpty && model.tmdb.isConfigured && !didLoadDiscovery && !showsDiscovery {
-                VStack(spacing: 28) {
-                    LoadingCardRail(title: "What Should I Watch", width: Theme.railPosterWidth, showsTitle: false)
-                    LoadingCardRail(title: "Trending Movies", width: Theme.railPosterWidth)
-                }
-                .padding(.vertical, 16)
-            } else if !query.isEmpty && isSearching && results.isEmpty && people.isEmpty && matchingGenres.isEmpty {
-                LoadingPosterGrid().padding()
-            } else if showsDiscovery {
+            if waitingForDiscovery || showsDiscovery {
                 discover
-            } else if results.isEmpty && people.isEmpty && matchingGenres.isEmpty {
-                ContentUnavailableView {
-                    Label(query.isEmpty ? "Search" : "No results", systemImage: "magnifyingglass")
-                } description: {
-                    Text(message ?? (query.isEmpty ? "Find movies, shows and people." : "Try another name."))
-                }
-                .padding(.top, 80)
+            } else if titleSearchPending && !hasTitleMatches {
+                LoadingPosterGrid().padding(Theme.gutter)
+            } else if !hasTitleMatches {
+                emptyTitleSearch.padding(.top, 80)
             } else {
                 if !matchingGenres.isEmpty { genreRow }
-                if !people.isEmpty { peopleRow(title: "People", people: people) }
+                if peopleFirst, !people.isEmpty { peopleRow(title: "People", people: people) }
+                if !results.isEmpty {
+                    Text("Movies & Shows").font(.title3.weight(.bold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Theme.gutter)
+                        .padding(.top, 12)
+                }
                 LazyVGrid(columns: Theme.posterGrid, alignment: .leading, spacing: 20) {
                     ForEach(results) { item in
                         NavigationLink(value: item) {
@@ -90,12 +141,15 @@ struct SearchView: View {
                         .titleContextMenu(for: item) { TitleContextMenu(item: item) }
                     }
                 }
-                .padding()
+                .padding(.horizontal, Theme.gutter)
+                .padding(.vertical, 12)
+                if !peopleFirst, !people.isEmpty { peopleRow(title: "People", people: people) }
             }
         }
-        .overlay(alignment: .top) {
-            if isSearching && (!results.isEmpty || !people.isEmpty || !matchingGenres.isEmpty) {
-                ProgressView().padding()
+        .overlay(alignment: .topTrailing) {
+            if titleSearchPending && hasTitleMatches {
+                ProgressView().controlSize(.small).padding(.top, 12).padding(.trailing, Theme.gutter)
+                    .accessibilityLabel("Updating results")
             }
         }
     }
@@ -196,18 +250,24 @@ struct SearchView: View {
                         .buttonStyle(.plain)
                         .titleContextMenu(for: pick.item) { TitleContextMenu(item: pick.item) }
                 }
+            } else if waitingForDiscovery && !loadedLandingSections.contains("picks") {
+                LoadingCardRail(title: "What Should I Watch", width: Theme.railPosterWidth)
             }
             if !trendingMovies.isEmpty {
                 PosterRail(title: "Trending Movies", items: trendingMovies) { item in
                     NavigationLink(value: item) { PosterCard(item: item) }.buttonStyle(.plain)
                         .titleContextMenu(for: item) { TitleContextMenu(item: item) }
                 }
+            } else if waitingForDiscovery && !loadedLandingSections.contains("movies") {
+                LoadingCardRail(title: "Trending Movies", width: Theme.railPosterWidth)
             }
             if !trendingSeries.isEmpty {
                 PosterRail(title: "Trending Shows", items: trendingSeries) { item in
                     NavigationLink(value: item) { PosterCard(item: item) }.buttonStyle(.plain)
                         .titleContextMenu(for: item) { TitleContextMenu(item: item) }
                 }
+            } else if waitingForDiscovery && !loadedLandingSections.contains("shows") {
+                LoadingCardRail(title: "Trending Shows", width: Theme.railPosterWidth)
             }
             if !popularPeople.isEmpty {
                 peopleRow(title: "Popular People", people: popularPeople).padding(.top, -12)
@@ -250,9 +310,9 @@ struct SearchView: View {
                     return
                 }
                 switch section {
-                case .trendingMovies(let items): trendingMovies = items
-                case .trendingSeries(let items): trendingSeries = items
-                case .picks(let items): picks = items
+                case .trendingMovies(let items): trendingMovies = items; loadedLandingSections.insert("movies")
+                case .trendingSeries(let items): trendingSeries = items; loadedLandingSections.insert("shows")
+                case .picks(let items): picks = items; loadedLandingSections.insert("picks")
                 case .people(let items): popularPeople = items
                 case .movieGenres(let items): movieGenres = items
                 case .seriesGenres(let items): seriesGenres = items
@@ -287,13 +347,27 @@ struct SearchView: View {
 
         // Without TMDB, search through addon catalogs that support it (Cinemeta and friends).
         let client = model.addonClient
-        var found: [MediaItem] = []
-        for addon in model.addons where addon.enabled {
-            for catalog in addon.manifest.catalogs where catalog.supportsSearch {
-                if let metas = try? await client.catalog(from: addon, catalog: catalog, search: text) {
-                    found.append(contentsOf: metas.map(\.mediaItem))
+        let catalogs = model.addons.filter(\.enabled).flatMap { addon in
+            addon.manifest.catalogs.filter(\.supportsSearch).map { (addon, $0) }
+        }
+        let found = await withTaskGroup(of: (Int, [MediaItem]).self) { group in
+            func enqueue(_ index: Int) {
+                let (addon, catalog) = catalogs[index]
+                group.addTask {
+                    let metas = try? await client.catalog(from: addon, catalog: catalog, search: text)
+                    return (index, metas?.map(\.mediaItem) ?? [])
                 }
             }
+            let initial = min(4, catalogs.count)
+            for index in 0..<initial { enqueue(index) }
+            var next = initial
+            var batches: [(Int, [MediaItem])] = []
+            for await batch in group {
+                if Task.isCancelled { group.cancelAll(); break }
+                batches.append(batch)
+                if next < catalogs.count { enqueue(next); next += 1 }
+            }
+            return batches.sorted { $0.0 < $1.0 }.flatMap { $0.1 }
         }
         guard !Task.isCancelled else { return }
         var seen = Set<String>()

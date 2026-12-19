@@ -11,6 +11,10 @@ struct HomeView: View {
     @State private var didResolveSpotlight = false
     @State private var heroInfo: [String: HeroInfo] = [:]
     @State private var heroInfoRevision: Int?
+    @State private var tasteItems: [MediaItem] = []
+    @State private var canShowNewTasteShelf = true
+    @State private var pendingTasteItems: [MediaItem]?
+    @State private var lastTasteManualRefresh = 0
     @State private var refresh = 0
     @State private var refreshingHome = false
     @State private var spotlightRequest = 0
@@ -57,8 +61,19 @@ struct HomeView: View {
                     .frame(height: height + HeroPage.overlap)
                     .padding(.bottom, 16 - HeroPage.overlap)
                 }
-                ForEach(rows) { row in
+                let tasteIndex = rows.lastIndex { row in
+                    if case .continueWatching = row.kind { return true }
+                    return false
+                }
+                let recommendations = TasteHomeShelf.visible(tasteItems, model: model, spotlight: visibleHeroes)
+                if tasteIndex == nil, recommendations.count >= TasteShelfPicker.minimum {
+                    TasteHomeRow(items: recommendations)
+                }
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     HomeRowView(row: row, refresh: refresh)
+                    if tasteIndex == index, recommendations.count >= TasteShelfPicker.minimum {
+                        TasteHomeRow(items: recommendations)
+                    }
                 }
                 .opacity(openingHero ? 0 : 1)
                 .animation(.easeOut(duration: 0.16), value: openingHero)
@@ -105,7 +120,28 @@ struct HomeView: View {
             }
             SettingsToolbarItem()
         }
+        .onScrollGeometryChange(for: Bool.self) { g in
+            g.contentOffset.y + g.contentInsets.top < 32
+        } action: { _, atTop in
+            canShowNewTasteShelf = atTop
+            if atTop, let pendingTasteItems {
+                tasteItems = pendingTasteItems
+                self.pendingTasteItems = nil
+            }
+        }
         .refreshable { await refreshHome() }
+        .onAppear {
+            let journal = TasteJournal.read(model.defaults)
+            if journal.profile.scoredRounds >= 3 {
+                tasteItems = model.defaults.load(TasteHomeShelf.Snapshot.self, key: TasteHomeShelf.cacheKey)?.items ?? []
+            } else {
+                tasteItems = []
+            }
+        }
+        .task(id: [model.accountsRevision, model.tasteShelfRevision, refresh]) {
+            await updateTasteShelf()
+        }
+
         .task(id: "\(model.accountsRevision)-\(model.addons.count)") {
             if rememberedLogos == nil { rememberedLogos = model.savedSpotlightLogos() }
             if heroInfoRevision != model.accountsRevision {
@@ -122,6 +158,23 @@ struct HomeView: View {
             if model.watchedHistory.traktActivity != known { await loadHero() }
             await lists
             await traktLists
+        }
+    }
+
+    private func updateTasteShelf() async {
+        let force = refresh != lastTasteManualRefresh
+        guard let items = await TasteHomeShelf.load(model, spotlight: heroes, force: force),
+              !Task.isCancelled else { return }
+        lastTasteManualRefresh = refresh
+        // Changing cards in an existing row doesn't move anything below it.
+        // Defer only a row insertion/removal that would move the page under the user.
+        let wasVisible = tasteItems.count >= TasteShelfPicker.minimum
+        let isVisible = items.count >= TasteShelfPicker.minimum
+        if canShowNewTasteShelf || wasVisible == isVisible {
+            if tasteItems != items { tasteItems = items }
+            pendingTasteItems = nil
+        } else {
+            pendingTasteItems = items
         }
     }
 
@@ -541,15 +594,7 @@ struct HeroPage: View {
                 #if os(iOS)
                 .backgroundExtensionEffect()
                 #endif
-            // Darken the left, where the title card sits, then fade into the page below (on top,
-            // so the bottom edge matches the page exactly).
-            LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .leading, endPoint: .center)
-            LinearGradient(stops: [
-                .init(color: .clear, location: 0.3),
-                .init(color: Theme.background.opacity(0.5), location: 0.62),
-                .init(color: Theme.background.opacity(0.88), location: 0.85),
-                .init(color: Theme.background, location: 1),
-            ], startPoint: .top, endPoint: .bottom)
+            HeroArtworkContrast()
             // A click on the art opens the title too, down to where the first row lies over it.
             VStack(spacing: 0) {
                 Color.clear.contentShape(.rect).onTapGesture(perform: openDetails)

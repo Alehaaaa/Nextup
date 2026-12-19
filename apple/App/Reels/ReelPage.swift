@@ -5,6 +5,7 @@ import NextupKit
 /// One page of the feed: the clip filling the screen, with the title, scores and a link to its page.
 struct ReelPage: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let feed: ReelsFeed
     let reel: Reel
     let isCurrent: Bool
@@ -14,16 +15,18 @@ struct ReelPage: View {
     private var failed: Bool { feed.hasFailed(reel) }
     private func retry() { Task { await feed.retry(reel) } }
     @State private var player: AVPlayer?
+    @State private var frameReady = false
     @State private var paused = false
     @State private var boosted = false
     @State private var looper: NSObjectProtocol?
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            ArtworkImage(url: reel.item.backdropURL ?? reel.item.posterURL)
-                .opacity(player == nil ? 1 : 0)
             if let player {
-                PlayerLayer(player: player)
+                PlayerLayer(player: player) { ready in
+                    guard self.player === player, isCurrent else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { frameReady = ready }
+                }
                     .contentShape(Rectangle())
                     .onTapGesture { togglePause() }
                     // Press and hold for 2×, as in the main player.
@@ -38,6 +41,12 @@ struct ReelPage: View {
                         }
                     }
             }
+            if !frameReady {
+                HeroArt(url: reel.item.backdropURL ?? reel.item.posterURL, progressive: true)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             if paused {
                 Image(systemName: "play.fill").font(.system(size: 56)).foregroundStyle(.white.opacity(0.85))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -51,7 +60,7 @@ struct ReelPage: View {
                         .buttonStyle(.glass)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if asset == nil && isCurrent {
+            } else if !frameReady && isCurrent {
                 ProgressView()
                     .controlSize(.large)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -94,7 +103,8 @@ struct ReelPage: View {
                     Text([reel.item.year.map(String.init), reel.clipName].compactMap { $0 }.joined(separator: " · "))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     if !reel.item.overview.isEmpty {
-                        Text(reel.item.overview).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        Text(reel.item.overview).font(.subheadline).foregroundStyle(.white.opacity(0.84)).lineLimit(2)
+                            .frame(maxWidth: 560, alignment: .leading)
                     }
                     NavigationLink(value: reel.item) {
                         Label(reel.item.kind == .movie ? "View Movie" : "View Series", systemImage: "info.circle")
@@ -162,6 +172,7 @@ struct ReelPage: View {
         if let looper { NotificationCenter.default.removeObserver(looper) }
         looper = nil
         player = nil
+        frameReady = false
         paused = false
     }
 
@@ -174,6 +185,20 @@ struct ReelPage: View {
 /// A bare `AVPlayerLayer`: video only, no controls, filling the page.
 private struct PlayerLayer {
     let player: AVPlayer
+    let onFrameReady: @MainActor (Bool) -> Void
+
+    final class Coordinator {
+        var observation: NSKeyValueObservation?
+
+        @MainActor func observe(_ layer: AVPlayerLayer, ready: @escaping @MainActor (Bool) -> Void) {
+            observation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { layer, _ in
+                let visible = layer.isReadyForDisplay
+                Task { @MainActor in ready(visible) }
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 }
 
 #if os(iOS)
@@ -187,11 +212,15 @@ extension PlayerLayer: UIViewRepresentable {
         let view = LayerView()
         view.playerLayer.videoGravity = .resizeAspectFill
         view.playerLayer.player = player
+        context.coordinator.observe(view.playerLayer, ready: onFrameReady)
         return view
     }
 
     func updateUIView(_ view: LayerView, context: Context) {
-        if view.playerLayer.player !== player { view.playerLayer.player = player }
+        if view.playerLayer.player !== player {
+            view.playerLayer.player = player
+            context.coordinator.observe(view.playerLayer, ready: onFrameReady)
+        }
     }
 }
 #else
@@ -210,11 +239,15 @@ extension PlayerLayer: NSViewRepresentable {
     func makeNSView(context: Context) -> LayerView {
         let view = LayerView()
         view.playerLayer.player = player
+        context.coordinator.observe(view.playerLayer, ready: onFrameReady)
         return view
     }
 
     func updateNSView(_ view: LayerView, context: Context) {
-        if view.playerLayer.player !== player { view.playerLayer.player = player }
+        if view.playerLayer.player !== player {
+            view.playerLayer.player = player
+            context.coordinator.observe(view.playerLayer, ready: onFrameReady)
+        }
     }
 }
 #endif

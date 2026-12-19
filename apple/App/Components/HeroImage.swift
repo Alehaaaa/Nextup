@@ -247,7 +247,9 @@ struct HeroImage<Placeholder: View>: View {
                 ready = bestReadyImage(for: url) ?? loaded
             }
             let frame = Frame(url: url, image: ready)
-            if reduceMotion {
+            if reduceMotion || (store.image(url) != nil && preview(for: url) == nil &&
+                                active != nil) {
+                // A decoded frame already drawn on the first pass does not need another fade.
                 displayed = frame
             } else {
                 // The small rendition may have finished while the full image was loading.

@@ -19,6 +19,12 @@ struct DiscoverView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .navigation) { sourceMenu(current: source) }
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink(value: AppPage.tasteMatch) {
+                        Label("Taste Match", systemImage: "sparkles.rectangle.stack")
+                    }
+                    .help("Play Taste Match")
+                }
                 SettingsToolbarItem()
             }
     }

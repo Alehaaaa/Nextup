@@ -66,6 +66,24 @@ public enum NativeSync {
         }
     }
 
+    /// Restore credentials from an existing profile without publishing local settings,
+    /// creating any remote files, or treating a damaged backup as an empty profile.
+    public static func readSavedConnections(client: WebDAVClient, folder: String) async throws -> [String: String] {
+        let base = FlutterSync.join(folder, folderName)
+        guard let state = try await client.getIfPresent(FlutterSync.join(base, "state.enc")) else { return [:] }
+        let existingKey = try await client.getIfPresent(FlutterSync.join(base, "key.json"))
+        guard let existingKey, let key = decodeStoredKey(existingKey),
+              let decoded = try? open(state, key: key) else { throw Failure.damaged }
+        return decoded.secrets.filter { SecretKey.synced.contains($0.key) && !$0.value.isEmpty }
+    }
+
+    private static func decodeStoredKey(_ data: Data) -> SymmetricKey? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = (json["key"] as? String).flatMap({ Data(base64Encoded: $0) }), raw.count == 32
+        else { return nil }
+        return SymmetricKey(data: raw)
+    }
+
     /// Pulls, merges and pushes. Returns the merged state for the app to apply.
     public static func sync(local: SyncState, client: WebDAVClient, folder: String) async throws -> SyncState {
         let base = FlutterSync.join(folder, folderName)
@@ -155,10 +173,8 @@ public enum NativeSync {
         let path = FlutterSync.join(base, "key.json")
         for _ in 0..<5 {
             if let data = try await client.getIfPresent(path) {
-                guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let raw = (json["key"] as? String).flatMap({ Data(base64Encoded: $0) }), raw.count == 32
-                else { throw Failure.damaged }
-                return SymmetricKey(data: raw)
+                guard let key = decodeStoredKey(data) else { throw Failure.damaged }
+                return key
             }
             let key = SymmetricKey(size: .bits256)
             let raw = key.withUnsafeBytes { Data($0) }

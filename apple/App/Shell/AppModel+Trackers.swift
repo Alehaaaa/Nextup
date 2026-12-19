@@ -118,17 +118,21 @@ extension AppModel {
     /// The same lists kept apart, for the Watchlist page's Service filter and the bookmark.
     /// Each one that loads is remembered in `remoteWatchlists`; one that fails keeps what it had.
     func trackerWatchlistsByService() async -> [WatchlistService: [MediaItem]] {
-        async let trakt = try? await traktWatchlistItems()
-        async let simkl = try? await simklLibrary(.plantowatch)
-        async let mdb = try? await mdblistWatchlist()
-        let loaded: [WatchlistService: [MediaItem]?] = [.trakt: await trakt, .simkl: await simkl, .mdblist: await mdb]
+        let revision = accountsRevision
         let connected = Set(connectedWatchlistServices)
+        async let trakt = connected.contains(.trakt) ? try? traktWatchlistItems() : nil
+        async let simkl = connected.contains(.simkl) ? try? simklLibrary(.plantowatch) : nil
+        async let mdb = connected.contains(.mdblist) ? try? mdblistWatchlist() : nil
+        let loaded: [WatchlistService: [MediaItem]?] = [.trakt: await trakt, .simkl: await simkl, .mdblist: await mdb]
+        guard !Task.isCancelled, accountsRevision == revision else { return [:] }
         var lists = remoteWatchlists.filter { connected.contains($0.key) }
         for (service, items) in loaded where connected.contains(service) {
             if let items { lists[service] = items }
         }
         remoteWatchlists = lists
-        remoteWatchlistsLoaded = (Date(), accountsRevision)
+        if connected.isEmpty || loaded.values.contains(where: { $0 != nil }) {
+            remoteWatchlistsLoaded = (Date(), revision)
+        }
         return lists
     }
 

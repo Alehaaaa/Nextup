@@ -53,13 +53,7 @@ extension TitleDetailView {
                 .frame(height: headerHeight + headerOverlap)
                 .clipped()
                 .backgroundExtensionEffect()
-            LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .leading, endPoint: .center)
-            LinearGradient(stops: [
-                .init(color: .clear, location: 0.3),
-                .init(color: Theme.background.opacity(0.5), location: 0.62),
-                .init(color: Theme.background.opacity(0.88), location: 0.85),
-                .init(color: Theme.background, location: 1),
-            ], startPoint: .top, endPoint: .bottom)
+            HeroArtworkContrast()
             VStack(alignment: centered ? .center : .leading, spacing: 10 * scale) {
                 HeroLogo(url: detail?.logoURL, title: item.title, centered: centered)
                 // One over the other, so the line changes in place.
@@ -77,11 +71,14 @@ extension TitleDetailView {
                     .transition(.opacity)
                 }
                 }
-                if !ratings.isEmpty, !arriving { RatingsRow(ratings: ratings).transition(.opacity) }
+                if !arriving {
+                    if !ratings.isEmpty { RatingsRow(ratings: ratings).transition(.opacity) }
+                    else if model.hasRatingProvider { Color.clear.frame(height: 18 * scale).accessibilityHidden(true) }
+                }
                 if !item.overview.isEmpty {
                     Text(item.overview)
                         .heroFont(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white.opacity(0.86))
                         .stableCollapsedLines(3, expanded: overviewExpanded)
                         .multilineTextAlignment(centered ? .center : .leading)
                         .heroFrame(maxWidth: 560, alignment: centered ? .center : .leading)
@@ -123,13 +120,7 @@ extension TitleDetailView {
                 ZStack {
                     HeroArt(url: item.backdropURL ?? item.posterURL, frozen: spotlightTransitionComplete ? nil : spotlightHandoff?.artSnapshot)
                         .backgroundExtensionEffect()
-                    LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .leading, endPoint: .center)
-                    LinearGradient(stops: [
-                        .init(color: .clear, location: 0.3),
-                        .init(color: Theme.background.opacity(0.5), location: 0.62),
-                        .init(color: Theme.background.opacity(0.88), location: 0.85),
-                        .init(color: Theme.background, location: 1),
-                    ], startPoint: .top, endPoint: .bottom)
+                    HeroArtworkContrast()
                 }
                 HeroLogo(url: detail?.logoURL, title: cardItem.title, centered: centered,
                          frozen: spotlightTransitionComplete ? nil : spotlightHandoff?.logoSnapshot)
@@ -145,7 +136,7 @@ extension TitleDetailView {
                     if !cardItem.overview.isEmpty {
                         Text(cardItem.overview)
                             .heroFont(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.white.opacity(0.86))
                             .lineLimit(overviewExpanded ? nil : 3)
                             .multilineTextAlignment(centered ? .center : .leading)
                             .heroFrame(maxWidth: 560, alignment: centered ? .center : .leading)

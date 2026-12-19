@@ -112,6 +112,11 @@ final class AppModel {
     /// What each Home row last loaded, so rows keep their titles while they reload.
     @ObservationIgnored var episodeStillCache = EpisodeStillCache()
     @ObservationIgnored var homeRowCache: [String: HomeRowState] = [:]
+    var tasteShelfRevision = 0
+    #if os(macOS)
+    var widgetSpotlight: (account: Int, titles: [MediaItem])?
+    var widgetTraktResume: (account: Int, entries: [TraktPausedEntry])?
+    #endif
     @ObservationIgnored lazy var publicHomeRowSnapshots =
         defaults.load([String: PublicHomeRowSnapshot].self, key: PublicHomeRowSnapshot.storageKey) ?? [:]
     /// Shows whose auto-downloads are being topped up right now.

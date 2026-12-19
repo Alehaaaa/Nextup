@@ -143,7 +143,11 @@ struct InlinePlayer: View {
             if let session {
                 MPVPlayerScreen(session: session) { close() }
             } else {
-                Color.black
+                PlaybackLoadingView(item: request.item, subtitle: PlayerInfo(request: request).episodeLine,
+                                    message: "Opening the stream…", onCancel: close)
+                    #if os(macOS)
+                    .onExitCommand(perform: close)
+                    #endif
             }
         }
         .ignoresSafeArea()

@@ -171,3 +171,30 @@ struct CertificationBadge: View {
             .overlay(RoundedRectangle(cornerRadius: 3 * scale).strokeBorder(.secondary, lineWidth: 1))
     }
 }
+
+
+/// The same scrim on Home and Details keeps bright artwork from washing out navigation or text.
+struct HeroArtworkContrast: View {
+    var body: some View {
+        ZStack(alignment: .top) {
+            LinearGradient(stops: [
+                .init(color: .black.opacity(0.62), location: 0),
+                .init(color: .black.opacity(0.26), location: 0.48),
+                .init(color: .clear, location: 0.76)
+            ], startPoint: .leading, endPoint: .trailing)
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0.3),
+                .init(color: Theme.background.opacity(0.5), location: 0.62),
+                .init(color: Theme.background.opacity(0.88), location: 0.85),
+                .init(color: Theme.background, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+            #if os(macOS)
+            LinearGradient(colors: [.black.opacity(0.55), .black.opacity(0.18), .clear],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: 106)
+            #endif
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}

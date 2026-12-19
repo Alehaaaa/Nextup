@@ -10,18 +10,15 @@ struct BrowseView: View {
     /// Discover sets its own title; every other page is named after its source.
     var title: String? = nil
 
-    @State private var items: [MediaItem] = []
-    @State private var page = 0
-    /// Items the server has returned so far, for addon `skip` paging (before removing repeats).
-    @State private var served = 0
-    @State private var hasMore = true
-    @State private var isLoading = false
-    @State private var loadError: String?
-    @State private var generation = 0
-    #if os(macOS)
-    @State private var viewportSize = CGSize.zero
-    #endif
-
+    @State private var loading = BrowseLoadState<ReloadKey>()
+    private var reloadKey: ReloadKey {
+        ReloadKey(discover: discover, addonGenre: addonGenre, accounts: model.accountsRevision)
+    }
+    private var items: [MediaItem] { loading.scope == reloadKey ? loading.items : [] }
+    private var page: Int { loading.scope == reloadKey ? loading.page : 0 }
+    private var hasMore: Bool { loading.scope != reloadKey || loading.hasMore }
+    private var isLoading: Bool { loading.scope == reloadKey && loading.isLoading }
+    private var loadIssue: BrowseLoadState<ReloadKey>.Issue? { loading.scope == reloadKey ? loading.issue : nil }
     // Filters
     @State private var kindFilter: KindFilter = .all
     @State private var sort: TitleSort = .standard
@@ -82,14 +79,14 @@ struct BrowseView: View {
                                                showsRemainingEpisodes: false).dimmed }
     }
 
-    var body: some View {
+    private func browseScroll(viewport: CGSize) -> some View {
         let shown = displayed
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if let ref = personRef {
                     #if os(macOS)
                     PersonHeader(ref: ref, detail: person, isLoading: person == nil && loadingFirstPage,
-                                 hideWatched: filtersWatched, viewportWidth: viewportSize.width)
+                                 hideWatched: filtersWatched, viewportWidth: viewport.width)
                     #else
                     PersonHeader(ref: ref, detail: person, isLoading: person == nil && loadingFirstPage,
                                  hideWatched: filtersWatched)
@@ -108,7 +105,7 @@ struct BrowseView: View {
                         .frame(maxWidth: 820, alignment: .leading)
                 }
                 if shown.isEmpty {
-                    if filtersWatched && !unfilteredByWatched.isEmpty && loadError == nil && !isLoading {
+                    if filtersWatched && !unfilteredByWatched.isEmpty && loadIssue == nil && !isLoading {
                         ContentUnavailableView {
                             Label("No Unwatched Titles Here", systemImage: "eye.slash")
                         } description: {
@@ -119,12 +116,12 @@ struct BrowseView: View {
                         }
                     } else if personRef != nil {
                         personCreditsStatus
-                    } else if isLoading || (page == 0 && hasMore && loadError == nil) {
+                    } else if isLoading || (page == 0 && hasMore && loadIssue == nil) {
                         LoadingPosterGrid()
                     } else {
                         browseEmptyState
                             #if os(macOS)
-                            .frame(minHeight: collection?.overview.isEmpty == false ? 0 : max(0, viewportSize.height - 44))
+                            .frame(minHeight: collection?.overview.isEmpty == false ? 0 : max(0, viewport.height - 44))
                             #else
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
@@ -149,7 +146,11 @@ struct BrowseView: View {
                 }
                 if isLoading && !items.isEmpty {
                     ProgressView().frame(maxWidth: .infinity).padding()
-                } else if filtersWatched && hasMore && page > 0 && loadError == nil {
+                } else if !shown.isEmpty && loadIssue == .failed {
+                    Button("Couldn’t refresh. Try Again") { Task { await reload() } }
+                        .buttonStyle(.bordered)
+                        .frame(maxWidth: .infinity)
+                } else if filtersWatched && hasMore && page > 0 && loadIssue == nil {
                     // A fully filtered page has no last visible poster to trigger pagination.
                     Button("Load More") { Task { await loadMore() } }
                         .buttonStyle(.bordered)
@@ -159,28 +160,55 @@ struct BrowseView: View {
             .padding(.horizontal, Theme.gutter)
             .padding(.vertical)
         }
+    }
+
+    @ViewBuilder private var sizedBrowseScroll: some View {
         #if os(macOS)
-        .onGeometryChange(for: CGSize.self, of: { $0.size }) { viewportSize = $0 }
+        GeometryReader { proxy in browseScroll(viewport: proxy.size) }
+        #else
+        browseScroll(viewport: .zero)
         #endif
+    }
+
+    var body: some View {
+        sizedBrowseScroll
         .navigationTitle(title ?? person?.ref.name ?? source.title(in: model))
         .navigationSubtitle(filterSummary)
         .inlineTitle()
         .toolbar {
+            #if os(macOS)
+            if title == "Discover" {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Refresh Discover", systemImage: "arrow.clockwise") { Task { await reload() } }
+                        .keyboardShortcut("r", modifiers: .command)
+                        .help("Refresh Discover")
+                }
+            }
+            #endif
             if personRef == nil && showsTypeMenu { ToolbarItem(placement: .primaryAction) { typeMenu } }
             if personRef == nil || !items.isEmpty { ToolbarItem(placement: .primaryAction) { sortMenu } }
             if hasFilterMenu { ToolbarItem(placement: .primaryAction) { filterMenu } }
         }
-        .task(id: ReloadKey(discover: discover, addonGenre: addonGenre, accounts: model.accountsRevision)) { await reload() }
+        .task(id: reloadKey) { await reload() }
         .task(id: discover?.kind) { await loadGenres() }
         .refreshable { await reload() }
     }
 
     private var browseEmptyState: some View {
-        ContentUnavailableView("Nothing Here", systemImage: "square.grid.2x2",
-                               description: Text(loadError ?? emptyMessage))
-            #if os(macOS)
-            .nextupCenteredEmptyState()
-            #endif
+        Group {
+            if let issue = loadIssue {
+                ContentUnavailableView {
+                    Label(issue == .interrupted ? "Refresh Interrupted" : "Couldn’t Load Titles",
+                          systemImage: "arrow.clockwise")
+                } actions: {
+                    Button("Try Again") { Task { await reload() } }.buttonStyle(.bordered)
+                }
+            } else {
+                ContentUnavailableView("Nothing Here", systemImage: "square.grid.2x2",
+                                       description: Text(emptyMessage))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private struct ReloadKey: Hashable {
@@ -189,7 +217,7 @@ struct BrowseView: View {
         var accounts: Int
     }
 
-    private var loadingFirstPage: Bool { page == 0 && loadError == nil && (isLoading || hasMore) }
+    private var loadingFirstPage: Bool { page == 0 && loadIssue == nil && (isLoading || hasMore) }
 
     private var emptyMessage: String {
         switch source {
@@ -261,9 +289,11 @@ struct BrowseView: View {
 
     @ViewBuilder
     private var personCreditsStatus: some View {
-        if isLoading || (page == 0 && loadError == nil) {
+        if isLoading || (page == 0 && loadIssue == nil) {
             LoadingPosterGrid(count: 4)
-        } else if loadError != nil {
+        } else if loadIssue == .interrupted {
+            browseEmptyState
+        } else if loadIssue == .failed {
             ContentUnavailableView {
                 Label("Couldn’t Load This Person", systemImage: "person.crop.circle.badge.exclamationmark")
             } description: {
@@ -410,45 +440,66 @@ struct BrowseView: View {
 
     private func loadGenres() async {
         guard let kind = discover?.kind, model.tmdb.isConfigured else { return }
-        tmdbGenres = (try? await model.tmdb.genres(kind: kind)) ?? []
+        let revision = model.accountsRevision
+        let genres = try? await model.tmdb.genres(kind: kind)
+        guard !Task.isCancelled, discover?.kind == kind, revision == model.accountsRevision,
+              let genres else { return }
+        tmdbGenres = genres
     }
 
     private func reload() async {
-        generation += 1
-        // Keep an already-rendered profile and credits in place on pull to refresh.
-        if person == nil { items = [] }
-        page = 0
-        served = 0
-        hasMore = true
-        isLoading = false
-        loadError = nil
-        await loadMore()
+        let key = reloadKey
+        if loading.scope != key {
+            person = nil
+            collection = nil
+            roles = [:]
+            captions = [:]
+            calendarDestinations = [:]
+            calendarRevision = nil
+        }
+        let request = loading.refresh(for: key)
+        await load(request, key: key)
     }
 
     private func loadMore() async {
-        guard hasMore, !isLoading else { return }
-        let gen = generation
-        isLoading = true
-        do {
-            let next = page + 1
-            let result = try await fetch(page: next, generation: gen)
-            guard gen == generation else { return }
-            if next == 1 { items = [] }
-            var seen = Set(items.map(\.id))
-            let fresh = result.items.filter { seen.insert($0.id).inserted }
-            items += fresh
-            served += result.items.count
-            page = next
-            hasMore = result.hasMore && !fresh.isEmpty
-        } catch {
-            guard gen == generation else { return }
-            if !(error is CancellationError) { loadError = error.localizedDescription }
-            hasMore = false
-        }
-        isLoading = false
+        let key = reloadKey
+        guard let request = loading.next(for: key) else { return }
+        await load(request, key: key)
     }
 
-    private func fetch(page: Int, generation requestedGeneration: Int) async throws -> BrowsePage {
+    private func load(_ request: BrowseLoadState<ReloadKey>.Request, key: ReloadKey) async {
+        let isTraktRecommendations = source == .traktLibrary(.recommendations)
+        let label = isTraktRecommendations ? "Trakt recommendations" : "Discover"
+        do {
+            let result = try await fetch(request, key: key)
+            guard requestIsCurrent(request, key: key) else {
+                if loading.owns(request) { loading.fail(request, error: CancellationError()) }
+                return
+            }
+            loading.complete(request, result: result)
+            if request.page == 1 {
+                Log.info("\(label) refreshed (\(result.items.count) titles)", "browse")
+            }
+        } catch {
+            guard loading.owns(request), key == reloadKey else { return }
+            loading.fail(request, error: error, taskCancelled: Task.isCancelled)
+            let ns = error as NSError
+            if Task.isCancelled || error is CancellationError ||
+                (ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled) {
+                Log.info("\(label) request cancelled; kept \(loading.items.count) titles", "browse")
+            } else {
+                Log.error("\(label) request failed (\(ns.domain) \(ns.code)); kept \(loading.items.count) titles", "browse")
+            }
+        }
+    }
+
+    private func requestIsCurrent(_ request: BrowseLoadState<ReloadKey>.Request, key: ReloadKey) -> Bool {
+        loading.owns(request) && key == reloadKey && !Task.isCancelled
+    }
+
+    private func fetch(_ request: BrowseLoadState<ReloadKey>.Request, key: ReloadKey) async throws -> BrowsePage {
+        let page = request.page
+        let served = request.offset
         let tmdb = model.tmdb
         switch source {
         case .tmdbDiscover, .genre, .company:
@@ -463,7 +514,7 @@ struct BrowseView: View {
         case .person(let ref):
             let detail = try await tmdb.person(id: ref.id)
             // The profile and grid must both come from the current request, even on a quick refresh.
-            guard requestedGeneration == generation, !Task.isCancelled else { throw CancellationError() }
+            guard requestIsCurrent(request, key: key) else { throw CancellationError() }
             person = detail
             roles = Dictionary(detail.credits.map { ($0.item.id, $0.role) }, uniquingKeysWith: { first, _ in first })
             return BrowsePage(items: detail.credits.map(\.item), hasMore: false)
@@ -472,6 +523,7 @@ struct BrowseView: View {
             return BrowsePage(items: movies, hasMore: false)
         case .collection(let ref):
             let detail = try await tmdb.collection(id: ref.id)
+            guard requestIsCurrent(request, key: key) else { throw CancellationError() }
             collection = detail
             return BrowsePage(items: detail.parts, hasMore: false)
         case .addonCatalog:
@@ -481,6 +533,7 @@ struct BrowseView: View {
             return BrowsePage(items: metas.map(\.mediaItem), hasMore: found.catalog.supportsSkip && !metas.isEmpty)
         case .continueWatching:
             await model.loadNextEpisodes()
+            guard requestIsCurrent(request, key: key) else { throw CancellationError() }
             let cards = model.continueCards()
             captions = Dictionary(cards.map { ($0.item.id, $0.caption) }, uniquingKeysWith: { first, _ in first })
             return BrowsePage(items: cards.map(\.item), hasMore: false)
@@ -494,12 +547,13 @@ struct BrowseView: View {
             return BrowsePage(items: try await model.traktWatchlistItems(), hasMore: false)
         case .traktPaused:
             let entries = try await model.traktContinueWatching()
+            guard requestIsCurrent(request, key: key) else { throw CancellationError() }
             captions = Dictionary(entries.map { ($0.item.id, $0.caption) }, uniquingKeysWith: { first, _ in first })
             return BrowsePage(items: entries.map(\.item), hasMore: false)
         case .traktCalendar:
             let revision = model.accountsRevision
             let entries = try await model.traktCalendar()
-            guard !Task.isCancelled, requestedGeneration == generation,
+            guard requestIsCurrent(request, key: key),
                   model.accountsRevision == revision else { throw CancellationError() }
             calendarRevision = revision
             calendarDestinations = Dictionary(entries.map { ($0.item.id, $0.destination) }, uniquingKeysWith: { first, _ in first })
@@ -510,6 +564,7 @@ struct BrowseView: View {
         case .recentlyWatched:
             await model.refreshWatchedHistory()
             let entries = await model.recentlyWatchedEntries(limit: 200)
+            guard requestIsCurrent(request, key: key) else { throw CancellationError() }
             captions = Dictionary(entries.map { ($0.item.id, $0.caption) }, uniquingKeysWith: { first, _ in first })
             return BrowsePage(items: entries.map(\.item), hasMore: false)
         case .collectionSource(let collectionSource):
