@@ -10,10 +10,22 @@ struct DownloadsView: View {
     @AppStorage("nextup.downloads.type") private var kindFilter: KindFilter = .all
     @AppStorage("nextup.downloads.status") private var status: DownloadStatusFilter = .all
 
+    @Environment(\.isCompactWidth) private var isCompact
+
     var body: some View {
+        #if os(iOS)
+        GeometryReader { proxy in downloadsPage(viewportWidth: proxy.size.width) }
+        #else
+        downloadsPage()
+        #endif
+    }
+
+    private func downloadsPage(viewportWidth: CGFloat = 0) -> some View {
+        let layout = viewportWidth > 2 * Theme.gutter
+            ? FittedPosterGrid(availableWidth: viewportWidth - 2 * Theme.gutter, capsCardWidth: !isCompact) : nil
         let allGroups = DownloadGroup.make(from: model.downloads.records)
         let groups = allGroups.filter { kindFilter.includes($0.item.kind) && status.includes($0) }
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if groups.isEmpty {
                     #if os(iOS)
@@ -26,11 +38,13 @@ struct DownloadsView: View {
                         .padding(.top, 40)
                     #endif
                 } else {
-                    LazyVGrid(columns: Theme.posterGrid, alignment: .leading, spacing: 22) {
+                    LazyVGrid(columns: layout?.columns ?? Theme.posterGrid, alignment: .leading, spacing: 22) {
                         ForEach(groups) { group in
-                            card(group)
+                            card(group, width: layout?.cardWidth)
                         }
                     }
+                    .frame(width: layout?.width)
+                    .frame(maxWidth: layout == nil ? nil : .infinity)
                 }
                 #if os(iOS)
                 downloadStorage
@@ -148,14 +162,14 @@ struct DownloadsView: View {
     /// the hold menu.
     /// A file copied in by hand that matched no title has no page, so it plays straight away.
     @ViewBuilder
-    private func card(_ group: DownloadGroup) -> some View {
+    private func card(_ group: DownloadGroup, width: CGFloat?) -> some View {
         let sweep = group.sweep
         #if os(iOS)
-        let poster = PosterCard(item: group.item, caption: group.caption,
+        let poster = PosterCard(item: group.item, width: width, caption: group.caption,
                                 downloadFraction: sweep?.fraction, downloadStatus: sweep?.status,
                                 showsRemainingEpisodes: false, wrapsLabels: true)
         #else
-        let poster = PosterCard(item: group.item, caption: group.caption,
+        let poster = PosterCard(item: group.item, width: width, caption: group.caption,
                                 downloadFraction: sweep?.fraction, downloadStatus: sweep?.status,
                                 showsRemainingEpisodes: false)
         #endif

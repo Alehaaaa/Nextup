@@ -87,10 +87,10 @@ struct BrowseView: View {
         let shown = displayed
         #if os(iOS)
         let posterLayout = isDiscoverRoot && viewport.width > 2 * Theme.gutter
-            ? DiscoverPosterGrid(availableWidth: viewport.width - 2 * Theme.gutter,
+            ? FittedPosterGrid(availableWidth: viewport.width - 2 * Theme.gutter,
                                  capsCardWidth: !isCompact) : nil
         #else
-        let posterLayout: DiscoverPosterGrid? = nil
+        let posterLayout: FittedPosterGrid? = nil
         #endif
         return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
@@ -1054,25 +1054,5 @@ private struct PersonBiography: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-
-/// Use the same dimensions for column tracks, artwork, and loading cards. Otherwise
-/// adaptive tracks grow independently of the fixed-width posters and leave uneven edges.
-private struct DiscoverPosterGrid {
-    private static let spacing: CGFloat = 16
-    let cardWidth: CGFloat
-    let width: CGFloat
-    let columns: [GridItem]
-
-    @MainActor init(availableWidth: CGFloat, capsCardWidth: Bool) {
-        let minimum = Theme.railPosterWidth
-        let count = max(1, Int((availableWidth + Self.spacing) / (minimum + Self.spacing)))
-        let gaps = CGFloat(count - 1) * Self.spacing
-        let proposed = (availableWidth - gaps) / CGFloat(count)
-        cardWidth = capsCardWidth ? min(minimum + 40, proposed) : proposed
-        width = CGFloat(count) * cardWidth + gaps
-        columns = Array(repeating: GridItem(.fixed(cardWidth), spacing: Self.spacing, alignment: .topLeading), count: count)
     }
 }

@@ -56,6 +56,25 @@ enum Theme {
     }
 }
 
+/// Use the same dimensions for column tracks, artwork, and loading cards. Otherwise
+/// adaptive tracks grow independently of the fixed-width posters and leave uneven edges.
+struct FittedPosterGrid {
+    private static let spacing: CGFloat = 16
+    let cardWidth: CGFloat
+    let width: CGFloat
+    let columns: [GridItem]
+
+    @MainActor init(availableWidth: CGFloat, capsCardWidth: Bool) {
+        let minimum = Theme.railPosterWidth
+        let count = max(1, Int((availableWidth + Self.spacing) / (minimum + Self.spacing)))
+        let gaps = CGFloat(count - 1) * Self.spacing
+        let proposed = (availableWidth - gaps) / CGFloat(count)
+        cardWidth = capsCardWidth ? min(minimum + 40, proposed) : proposed
+        width = CGFloat(count) * cardWidth + gaps
+        columns = Array(repeating: GridItem(.fixed(cardWidth), spacing: Self.spacing, alignment: .topLeading), count: count)
+    }
+}
+
 extension View {
     /// Inline navigation title on iOS; no-op on the Mac, which has no title display modes.
     @ViewBuilder
