@@ -2,136 +2,296 @@ import AVKit
 import SwiftUI
 import NextupKit
 
-/// One clip in the feed.
-struct Reel: Identifiable, Hashable {
+/// One clip in the feed, identified by its original catalog/video key.
+struct Reel: Identifiable, Hashable, Sendable {
     let item: MediaItem
     let clipKey: String
     let clipName: String
-    /// The title's logo artwork, shown in place of its name when there is one.
+    let clipType: String
+    let alternatives: [TMDBClient.Video]
     var logo: URL?
     var id: String { clipKey }
 }
 
-/// Builds an endless feed of official scene clips (then featurettes, teasers, trailers) from TMDB,
-/// alternating movies and shows, and resolves each clip to MP4 shortly before it is shown.
+/// A resolved source is ephemeral; never persists a playback URL or video file.
+struct PreparedReel {
+    let asset: AVAsset
+    let resolvedKey: String
+    let resolvedName: String
+    let resolvedType: String
+    let isFallback: Bool
+    let preparedAt: Date
+}
+
+/// Builds a continuing discovery feed from the configured TMDB catalog, using the existing
+/// YouTube/IMDb playback workflow. The title queue, bounded warm window and explicit feedback are
+/// independent of the app's normal watch history.
 @MainActor
 @Observable
 final class ReelsFeed {
     private(set) var reels: [Reel] = []
     private(set) var isLoading = false
     private(set) var message: String?
+    private(set) var canLoadMore = true
+    let scope: ClipFeedScope
+    let trailersOnly: Bool
+    private(set) var feedback: ClipFeedback
 
-    // Observed per page: only the page whose clip or ratings arrive redraws, never the whole feed,
-    // so an answer landing mid-swipe can't interrupt the scroll.
-    private var assets: [String: AVAsset] = [:]
+    let playback = ReelsPlayback()
+    private var assets: [String: PreparedReel] = [:]
     private var failed: Set<String> = []
     private var ratingsByTitle: [String: [Rating]] = [:]
     @ObservationIgnored private var resolving: Set<String> = []
-    @ObservationIgnored private var seenTitles: Set<String> = []
-    @ObservationIgnored private var page = 1
     @ObservationIgnored private var ratingsLoading: Set<String> = []
+    @ObservationIgnored private var queue = ClipTitleQueue()
+    @ObservationIgnored private var seenClipKeys: Set<String> = []
+    @ObservationIgnored private var page = 1
+    @ObservationIgnored private var savedOffset = 0
+    @ObservationIgnored private var savedTitles: [MediaItem]?
+    @ObservationIgnored private var pendingPersonalized: [MediaItem] = []
+    @ObservationIgnored private var lastPersonalizationSeed: String?
+    @ObservationIgnored private var focusID: String?
+    @ObservationIgnored private var warmIDs: Set<String> = []
 
-    private static let lists: [TMDBClient.ListKind] = [.trendingMovies, .trendingSeries, .popularMovies, .popularSeries]
+    static let feedbackKey = "nextup.clips.feedback.v1"
 
-    func asset(for reel: Reel) -> AVAsset? { assets[reel.clipKey] }
-    func hasFailed(_ reel: Reel) -> Bool { failed.contains(reel.clipKey) }
+    init(scope: ClipFeedScope = .forYou, trailersOnly: Bool = false, feedback: ClipFeedback = .init()) {
+        self.scope = scope
+        self.trailersOnly = trailersOnly
+        self.feedback = feedback
+    }
+
+    private var lists: [TMDBClient.ListKind] {
+        switch scope {
+        case .forYou: return [.trendingMovies, .trendingSeries, .popularMovies, .popularSeries]
+        case .movies: return [.trendingMovies, .popularMovies, .topRatedMovies]
+        case .shows: return [.trendingSeries, .popularSeries, .topRatedSeries]
+        case .watchlist: return []
+        }
+    }
+
+    func asset(for reel: Reel) -> PreparedReel? { assets[reel.id] }
+    func hasFailed(_ reel: Reel) -> Bool { failed.contains(reel.id) }
     func ratings(for reel: Reel) -> [Rating]? { ratingsByTitle[reel.item.id] }
 
-    func loadMore(tmdb: TMDBClient) async {
-        guard !isLoading else { return }
+    func record(_ reel: Reel, interested: Bool, model: AppModel) {
+        feedback.record(reel.item, interested: interested)
+        model.defaults.save(feedback, key: Self.feedbackKey)
+        if !interested {
+            // Retain already visited pages for stable scroll positions; never show this title again
+            // on a later feed/batch. The caller advances beyond the current title.
+            lastPersonalizationSeed = nil
+        }
+    }
+
+    func resetFeedback(model: AppModel) {
+        feedback = ClipFeedback()
+        model.defaults.save(feedback, key: Self.feedbackKey)
+        lastPersonalizationSeed = nil
+    }
+
+    func stop() {
+        playback.endSession()
+        focusID = nil
+        warmIDs = []
+        assets.removeAll()
+    }
+
+    /// Keep a bounded set of warm assets, including a few behind the current page. Do not retain
+    /// dozens of AVURLAssets after long sessions; resolved URLs are also rechecked after aging.
+    func setFocus(_ reel: Reel) {
+        guard let index = reels.firstIndex(where: { $0.id == reel.id }) else { return }
+        focusID = reel.id
+        if let source = assets[reel.id], Date().timeIntervalSince(source.preparedAt) > 20 * 60 {
+            assets[reel.id] = nil
+        }
+        let window = reels[max(0, index - 2)..<min(reels.count, index + 5)]
+        warmIDs = Set(window.map(\.id))
+        assets = assets.filter { warmIDs.contains($0.key) }
+        let titleIDs = Set(window.map { $0.item.id })
+        // Ratings are small, but a long feed should not make them unbounded either.
+        if ratingsByTitle.count > 40 { ratingsByTitle = ratingsByTitle.filter { titleIDs.contains($0.key) } }
+    }
+
+    func loadMore(model: AppModel, forceRetry: Bool = false) async {
+        guard !isLoading, canLoadMore || forceRetry else { return }
+        let tmdb = model.tmdb
         guard tmdb.isConfigured else {
             message = "Clips use TMDB. Add a TMDB token in Settings."
+            canLoadMore = false
             return
         }
         isLoading = true
+        let account = model.accountsRevision
         defer { isLoading = false }
-        let page = self.page
-        self.page += 1
+        if forceRetry { canLoadMore = true; message = nil }
+        let startingCount = reels.count
 
-        var titles: [MediaItem] = []
-        await withTaskGroup(of: [MediaItem].self) { group in
-            for list in Self.lists {
-                group.addTask { (try? await tmdb.list(list, page: page)) ?? [] }
+        // Continue through empty pages/batches automatically, but bound work and provide a real
+        // retry/refresh when no catalog results survive.
+        for _ in 0..<4 {
+            guard !Task.isCancelled, model.accountsRevision == account else { return }
+            if scope == .forYou && page == 1 && reels.isEmpty {
+                // Start with charts immediately. A small sample of titles the user already saved
+                // provides useful initial variety without a separate recommendation request.
+                pendingPersonalized = Array(model.watchlist.filter {
+                    $0.tmdbID != nil && (!model.preferences.hideWatchedInDiscovery || !model.isTasteWatched($0))
+                }.prefix(6))
             }
-            for await batch in group { titles.append(contentsOf: batch) }
-        }
-        titles = titles.filter { $0.tmdbID != nil && seenTitles.insert($0.id).inserted }.shuffled()
-
-        // Reels join the feed as soon as their clip is known, so the first one plays without
-        // waiting for the whole batch (as in the Flutter app). Movies and shows still alternate.
-        var waiting: [MediaKind: [Reel]] = [:]
-        var lastKind = reels.last?.item.kind
-        func nextKind(all: Bool) -> MediaKind? {
-            let ready = waiting.filter { !$0.value.isEmpty }.map(\.key)
-            if let other = ready.first(where: { $0 != lastKind }) { return other }
-            // A second reel of the same kind waits for one of the other kind, unless the batch is
-            // done or the feed has nothing to show yet.
-            return all || reels.isEmpty ? ready.first : nil
-        }
-        func flush(all: Bool) {
-            while let kind = nextKind(all: all) {
-                reels.append(waiting[kind]!.removeFirst())
-                lastKind = kind
-            }
-        }
-        await withTaskGroup(of: Reel?.self) { group in
-            for title in titles.prefix(16) {
-                group.addTask {
-                    guard let id = title.tmdbID, let videos = try? await tmdb.videos(kind: title.kind, tmdbID: id),
-                          let clip = Self.bestClip(videos) else { return nil }
-                    var item = title
-                    async let logo = try? await tmdb.logo(kind: title.kind, tmdbID: id)
-                    if item.imdbID == nil { item.imdbID = try? await tmdb.externalIMDbID(kind: title.kind, tmdbID: id) }
-                    return Reel(item: item, clipKey: clip.key, clipName: clip.name, logo: await logo ?? nil)
+            if scope == .forYou && !reels.isEmpty {
+                let anchors = feedback.preferred + TasteJournal.read(model.defaults).anchors + model.favorites
+                let positive = anchors.filter { $0.tmdbID != nil && !feedback.excludes($0) }
+                let first = positive.first.map(ClipTitleQueue.key)
+                if let first, first != lastPersonalizationSeed {
+                    lastPersonalizationSeed = first
+                    var seeds: [MediaItem] = []
+                    for item in positive where !seeds.contains(where: { $0.isSameTitle(as: item) }) {
+                        seeds.append(item)
+                        if seeds.count == 3 { break }
+                    }
+                    // Metadata only; blend neighbors of the user's real preferences with fresh
+                    // charts. Keep enough chart entries that one franchise cannot own the feed.
+                    let neighbors = await TasteCatalog.neighbours(seeds, with: tmdb)
+                    guard !Task.isCancelled, model.accountsRevision == account else { return }
+                    queue.blendInPersonalized(Array(neighbors.filter {
+                        !model.preferences.hideWatchedInDiscovery || !model.isTasteWatched($0)
+                    }.prefix(24)), feedback: feedback)
                 }
             }
-            for await reel in group {
-                guard let reel else { continue }
-                waiting[reel.item.kind, default: []].append(reel)
-                flush(all: false)
-                if !reels.isEmpty, message != nil { message = nil }
+
+            // Fill the queue before it runs dry. Unlike the prior prefix(16) drop, all
+            // fetched candidates survive until their own turn.
+            if queue.count < 8 {
+                let fetched = await candidates(model: model, tmdb: tmdb)
+                guard !Task.isCancelled, model.accountsRevision == account else { return }
+                if let fetched {
+                    let allowed = fetched.filter { scope == .watchlist || !model.preferences.hideWatchedInDiscovery || !model.isTasteWatched($0) }
+                    let combined = ClipDiscoveryPolicy.blend(personalized: pendingPersonalized, discovery: allowed)
+                    pendingPersonalized = []
+                    queue.enqueue(combined, scope: scope, feedback: feedback)
+                } else if !pendingPersonalized.isEmpty {
+                    queue.enqueue(pendingPersonalized, scope: scope, feedback: feedback)
+                    pendingPersonalized = []
+                } else if queue.isEmpty {
+                    canLoadMore = false
+                    message = "Couldn't refresh the clip catalog. Try again."
+                    return
+                }
+            }
+
+            var batch = queue.take(12, feedback: feedback)
+            if scope == .forYou, let lastKind = reels.last?.item.kind {
+                // A modest balance of films and TV without delaying all completed lookups.
+                var alternating: [MediaItem] = []
+                var last = lastKind
+                while !batch.isEmpty {
+                    let index = batch.firstIndex { $0.kind != last } ?? 0
+                    let item = batch.remove(at: index)
+                    alternating.append(item)
+                    last = item.kind
+                }
+                batch = alternating
+            }
+            if batch.isEmpty {
+                if scope == .watchlist && savedOffset >= (savedTitles?.count ?? 0) {
+                    canLoadMore = false
+                    message = startingCount == 0 ? "No clips from your watchlist yet." : "You've reached the end of your watchlist."
+                    return
+                }
+                continue
+            }
+            // Resolve small groups, preserving the queue order within each group. This avoids
+            // request storms while giving the first group a chance to enter the feed promptly.
+            for start in stride(from: 0, to: batch.count, by: 4) {
+                guard !Task.isCancelled, model.accountsRevision == account else { return }
+                let groupItems = Array(batch[start..<min(start + 4, batch.count)])
+                let trailersOnly = self.trailersOnly
+                var received: [(Int, Reel)] = []
+                await withTaskGroup(of: (Int, Reel?).self) { group in
+                    for (index, item) in groupItems.enumerated() {
+                        group.addTask { (index, await Self.makeReel(item, tmdb: tmdb, trailersOnly: trailersOnly)) }
+                    }
+                    for await (order, reel) in group {
+                        if let reel { received.append((order, reel)) }
+                    }
+                }
+                guard !Task.isCancelled, model.accountsRevision == account else { return }
+                for (_, reel) in received.sorted(by: { $0.0 < $1.0 }) where !feedback.excludes(reel.item) {
+                    if seenClipKeys.insert(reel.id).inserted { reels.append(reel) }
+                }
+                if !reels.isEmpty { message = nil }
+            }
+            if reels.count > startingCount { return }
+        }
+        canLoadMore = false
+        message = reels.isEmpty ? "No clips found right now. Try again or change filters." : "No new clips right now. Try again."
+    }
+
+    private func candidates(model: AppModel, tmdb: TMDBClient) async -> [MediaItem]? {
+        if scope == .watchlist {
+            if savedTitles == nil {
+                await model.refreshRemoteWatchlists()
+                var saved: [MediaItem] = []
+                let combined = model.watchlist + model.connectedWatchlistServices.flatMap { model.remoteWatchlists[$0] ?? [] }
+                for item in combined where !saved.contains(where: { $0.isSameTitle(as: item) }) { saved.append(item) }
+                savedTitles = saved
+            }
+            let saved = savedTitles ?? []
+            guard savedOffset < saved.count else { return [] }
+            let slice = Array(saved[savedOffset..<min(saved.count, savedOffset + 20)])
+            savedOffset += slice.count
+            var result: [(Int, MediaItem)] = []
+            await withTaskGroup(of: (Int, MediaItem?).self) { group in
+                for (i, title) in slice.enumerated() {
+                    group.addTask {
+                        if title.tmdbID != nil { return (i, title) }
+                        guard let imdb = title.imdbID, let found = try? await tmdb.find(imdbID: imdb), found.kind == title.kind else { return (i, nil) }
+                        return (i, title.filled(from: found))
+                    }
+                }
+                for await (i, item) in group { if let item { result.append((i, item)) } }
+            }
+            return result.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        let page = self.page
+        var fetched: [(Int, [MediaItem])] = []
+        await withTaskGroup(of: (Int, [MediaItem]?).self) { group in
+            for (index, list) in lists.enumerated() {
+                group.addTask { (index, try? await tmdb.list(list, page: page)) }
+            }
+            for await (index, titles) in group {
+                if let titles { fetched.append((index, titles)) }
             }
         }
-        flush(all: true)
-        message = reels.isEmpty ? "No clips found right now. Pull to try again." : nil
-    }
-
-    /// A scene from the title itself, else at worst its trailer or teaser. Featurettes, interviews,
-    /// premieres and behind-the-scenes pieces are never used, even when TMDB files them as clips.
-    nonisolated static func bestClip(_ videos: [TMDBClient.Video]) -> TMDBClient.Video? {
-        let order = ["Clip", "Trailer", "Teaser"]
-        return videos
-            .filter { $0.site == "YouTube" && order.contains($0.type) && CobaltClient.isValidVideoID($0.key) && !isTalk($0.name) }
-            .sorted { a, b in
-                let ra = order.firstIndex(of: a.type) ?? 9, rb = order.firstIndex(of: b.type) ?? 9
-                if ra != rb { return ra < rb }
-                return (a.official ?? false) && !(b.official ?? false)
-            }
-            .first
-    }
-
-    /// Names that give away people talking about the film rather than the film.
-    nonisolated static func isTalk(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        let words = ["interview", "premiere", "red carpet", "behind the scenes", "behind-the-scenes", "bts", "featurette",
-                     "making of", "q&a", "press", "junket", "the cast", "cast of", "reflects", "talks", "discuss",
-                     "explains", "reveals", "on set", "set visit", "reaction", "react", "breakdown", "commentary",
-                     "director", "vignette", "first look", "sneak peek at", "panel", "comic-con", "comic con",
-                     "podcast", "spotlight", "a look at", "exclusive look", "conversation", "in their words",
-                     "sit down", "sits down", "chat", "recap", "review", "honest", "bloopers", "gag reel"]
-        return words.contains { word in
-            // Whole words only, so "Bts" doesn't hit "subtitles" and "react" doesn't hit "reactor".
-            lower.range(of: "\\b\(NSRegularExpression.escapedPattern(for: word))\\b", options: .regularExpression) != nil
+        guard !fetched.isEmpty else { return nil } // don't skip a failed catalog page
+        self.page += 1
+        let batches = fetched.sorted { $0.0 < $1.0 }.map(\.1)
+        var merged: [MediaItem] = []
+        for i in 0..<(batches.map(\.count).max() ?? 0) {
+            for list in batches where list.indices.contains(i) { merged.append(list[i]) }
         }
+        return merged
     }
 
-    /// Resolves this reel first and the next three alongside, so swiping never waits. The one on
-    /// screen jumps ahead of lookups started for later reels.
-    /// Ratings load with the clips, so they are already there when a page comes on screen.
+    nonisolated private static func makeReel(_ title: MediaItem, tmdb: TMDBClient, trailersOnly: Bool) async -> Reel? {
+        guard let id = title.tmdbID,
+              let videos = try? await tmdb.videos(kind: title.kind, tmdbID: id) else { return nil }
+        let ordered = ClipDiscoveryPolicy.bestVideos(videos, trailersOnly: trailersOnly)
+        guard let clip = ordered.first else { return nil }
+        var item = title
+        async let logo = try? await tmdb.logo(kind: title.kind, tmdbID: id)
+        if item.imdbID == nil { item.imdbID = try? await tmdb.externalIMDbID(kind: title.kind, tmdbID: id) }
+        return Reel(item: item, clipKey: clip.key, clipName: clip.name, clipType: clip.type,
+                    alternatives: Array(ordered.dropFirst().prefix(1)), logo: await logo ?? nil)
+    }
+
+    /// Keep one foreground lookup and a short rolling window ahead. Apple-native player remains
+    /// singular; AVURLAsset preflight warms only the bounded URL metadata cache.
     func prepare(around reel: Reel, ratings: @escaping @Sendable @MainActor (MediaItem) async -> [Rating]) async {
-        guard let index = reels.firstIndex(of: reel) else { return }
+        guard let index = reels.firstIndex(where: { $0.id == reel.id }) else { return }
+        setFocus(reel)
         YouTubePlayback.promote(reel.clipKey)
-        let upcoming = Array(reels[index..<min(reels.count, index + 4)])
+        let upcoming = Array(reels[index..<min(reels.count, index + 3)])
         await withTaskGroup(of: Void.self) { group in
             for (offset, candidate) in upcoming.enumerated() {
                 group.addTask { await self.resolve(candidate, foreground: offset == 0) }
@@ -147,25 +307,48 @@ final class ReelsFeed {
         ratingsByTitle[id] = await load(reel.item)
     }
 
-    /// Looks the clip up again after it failed (the "Try Again" button).
     func retry(_ reel: Reel) async {
-        failed.remove(reel.clipKey)
-        assets[reel.clipKey] = nil
+        failed.remove(reel.id)
+        playback.deactivate(id: reel.id)
+        if let source = assets.removeValue(forKey: reel.id) {
+            YouTubePlayback.invalidate(source.resolvedKey)
+        }
         YouTubePlayback.invalidate(reel.clipKey)
         await resolve(reel, foreground: true)
     }
 
+    func markFailed(_ reel: Reel) {
+        if let source = assets.removeValue(forKey: reel.id) { YouTubePlayback.invalidate(source.resolvedKey) }
+        failed.insert(reel.id)
+    }
+
     private func resolve(_ reel: Reel, foreground: Bool) async {
-        guard assets[reel.clipKey] == nil, !failed.contains(reel.clipKey), resolving.insert(reel.clipKey).inserted else { return }
-        defer { resolving.remove(reel.clipKey) }
-        // One file with sound (HLS or muxed MP4), what the original app plays on iOS: it pages
-        // smoothly and starts at once. Else IMDb's trailer file.
-        if let muxed = await YouTubePlayback.source(videoID: reel.clipKey, purpose: .clip, foreground: foreground)?.muxed {
-            assets[reel.clipKey] = AVURLAsset(url: muxed)
-        } else if let imdb = reel.item.imdbID, let stream = await IMDbTrailer.resolve(imdbID: imdb) {
-            assets[reel.clipKey] = AVURLAsset(url: stream.url)
-        } else {
-            failed.insert(reel.clipKey)
+        guard warmIDs.contains(reel.id), assets[reel.id] == nil, !failed.contains(reel.id),
+              resolving.insert(reel.id).inserted else { return }
+        defer { resolving.remove(reel.id) }
+        let candidates = [(reel.clipKey, reel.clipName, reel.clipType)]
+            + reel.alternatives.map { ($0.key, $0.name, $0.type) }
+        for (key, name, type) in candidates {
+            guard warmIDs.contains(reel.id) else { return }
+            if let muxed = await YouTubePlayback.source(videoID: key, purpose: .clip, foreground: foreground)?.muxed {
+                guard warmIDs.contains(reel.id) else { return }
+                let asset = AVURLAsset(url: muxed)
+                assets[reel.id] = PreparedReel(asset: asset, resolvedKey: key, resolvedName: name,
+                                                resolvedType: type, isFallback: key != reel.clipKey, preparedAt: Date())
+                // Warm the next item's native metadata without retaining media files or a second
+                // decoder. Publish the asset first so foreground activation never waits on warmup.
+                if !foreground { _ = try? await asset.load(.isPlayable) }
+                return
+            }
+        }
+        guard warmIDs.contains(reel.id) else { return }
+        if let imdb = reel.item.imdbID, let stream = await IMDbTrailer.resolve(imdbID: imdb) {
+            guard warmIDs.contains(reel.id) else { return }
+            assets[reel.id] = PreparedReel(asset: AVURLAsset(url: stream.url), resolvedKey: reel.clipKey,
+                                            resolvedName: "Trailer", resolvedType: "Trailer", isFallback: true,
+                                            preparedAt: Date())
+        } else if warmIDs.contains(reel.id) {
+            failed.insert(reel.id)
         }
     }
 }

@@ -19,14 +19,29 @@ struct MPVPlayerScreen: View {
     @State private var started = false
     @State private var closing = false
     #if os(iOS)
+    @State private var landscapeTimelineFrame: CGRect = .zero
+    @State private var landscapeScrubbing = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     /// iPhone, either way round: a smaller logo and a two-line description.
     private var compact: Bool { horizontalSizeClass == .compact || verticalSizeClass == .compact }
     private var landscapePhone: Bool { verticalSizeClass == .compact }
+    private var landscapeChrome: Bool { size.width > size.height && size.height > 0 }
+
+    private var subtitlePositionLimit: Double? {
+        guard landscapeChrome, session.controlsVisible, !onTV else { return nil }
+        return PlayerChromeLayout.subtitlePositionLimit(timelineTop: Double(landscapeTimelineFrame.minY),
+                                                        playerHeight: Double(size.height))
+    }
+
+    private var lowerOverlayClearance: CGFloat {
+        guard landscapeChrome, landscapeTimelineFrame.height > 0 else { return 72 }
+        return max(72, size.height - landscapeTimelineFrame.minY + 8)
+    }
     #else
     private let compact = false
     private let landscapePhone = false
+    private let lowerOverlayClearance: CGFloat = 72
     #endif
 
     private var player: MPVPlayer { session.player }
@@ -72,7 +87,7 @@ struct MPVPlayerScreen: View {
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: pausedPanelShowing)
             SkipAndUpNext(session: session)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .padding(.bottom, session.controlsVisible ? 72 : 0)
+                .padding(.bottom, session.controlsVisible ? lowerOverlayClearance : 0)
                 .animation(.smooth, value: session.controlsVisible)
         }
         .coordinateSpace(.named(PlayerOverlaySpace.player))
@@ -94,6 +109,9 @@ struct MPVPlayerScreen: View {
         .onChange(of: session.request.playbackKey) {
             started = false
             detailTab = .info
+            #if os(iOS)
+            finishLandscapeScrub(commit: false)
+            #endif
         }
         .onChange(of: session.isPaused) { _, paused in
             if !paused { detailTab = .info }
@@ -106,6 +124,23 @@ struct MPVPlayerScreen: View {
         #if os(iOS)
         .statusBarHidden(!session.controlsVisible)
         .persistentSystemOverlays(.hidden)
+        .onChange(of: subtitlePositionLimit, initial: true) { _, limit in
+            session.setSubtitlePositionLimit(limit)
+        }
+        .onAppear { session.setSubtitlePositionLimit(subtitlePositionLimit) }
+        .onChange(of: landscapeChrome) { _, wide in
+            if !wide {
+                finishLandscapeScrub(commit: true)
+                landscapeTimelineFrame = .zero
+            } else {
+                // Rotation can end a portrait drag without delivering its editing callback.
+                scrubbing = nil
+            }
+        }
+        .onDisappear {
+            finishLandscapeScrub(commit: false)
+            session.setSubtitlePositionLimit(nil)
+        }
         #else
         .onContinuousHover { phase in
             if case .active = phase { session.showControls() }
@@ -200,6 +235,18 @@ struct MPVPlayerScreen: View {
         HStack(spacing: 12) {
             transportButton("Close", "xmark", size: PlayerGlyph.barSize, glyph: PlayerGlyph.barGlyph, action: closePlayer)
                 .keyboardShortcut(.cancelAction)
+            #if os(iOS)
+            if landscapeChrome {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(session.info.title).font(.headline).lineLimit(1)
+                    if let episode = session.info.episodeLine {
+                        Text(episode).font(.subheadline).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                    }
+                }
+                .shadow(color: .black.opacity(0.75), radius: 5)
+                .accessibilityElement(children: .combine)
+            }
+            #endif
             Spacer()
             #if os(iOS)
             AirPlayButton()
@@ -210,8 +257,10 @@ struct MPVPlayerScreen: View {
                     session.pictureInPicture.start()
                 }
             }
-            #endif
+            if !landscapeChrome { MPVOptionsMenu(session: session) }
+            #else
             MPVOptionsMenu(session: session)
+            #endif
         }
         .padding(.horizontal)
         #if os(macOS)
@@ -224,7 +273,20 @@ struct MPVPlayerScreen: View {
         .foregroundStyle(.white)
     }
 
+    @ViewBuilder
     private var controls: some View {
+        #if os(iOS)
+        if landscapeChrome {
+            landscapeControls
+        } else {
+            standardControls
+        }
+        #else
+        standardControls
+        #endif
+    }
+
+    private var standardControls: some View {
         VStack(spacing: 0) {
             Spacer()
 
@@ -261,6 +323,97 @@ struct MPVPlayerScreen: View {
         }
         .foregroundStyle(.white)
     }
+    #if os(iOS)
+    /// In landscape the picture stays clean while controls are hidden. The familiar centre
+    /// transport remains, with a light timeline and independently tappable glass actions below it.
+    private var landscapeControls: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            VStack(alignment: .leading, spacing: 4) {
+                // Keep the existing paused Info/InSight/Up Next anchor, but do not cover the
+                // subtitles with a large title block while the video is playing.
+                if session.isPaused && !session.request.isClip {
+                    let showsDetails = !pausedPanelShowing || detailTab == .info
+                    PlayerInfoBlock(info: session.info, compact: compact, short: landscapePhone)
+                        .heroScaled(compact ? 1 : HeroScale.factor(for: size))
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(PlayerOverlaySpace.player)) }) {
+                            detailsFrame = $0
+                        }
+                        .opacity(showsDetails ? 1 : 0)
+                        .accessibilityHidden(!showsDetails)
+                }
+
+                VStack(spacing: 3) {
+                    landscapeScrubber
+                    MPVOptionsMenu(session: session, landscapePills: true)
+                }
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(PlayerOverlaySpace.player)) }) {
+                    landscapeTimelineFrame = $0
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .background(alignment: .bottom) {
+                LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                    .padding(.top, -24)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .foregroundStyle(.white)
+    }
+
+    private var landscapeScrubber: some View {
+        let duration = session.duration.isFinite ? max(0, session.duration) : 0
+        let position = scrubbing ?? session.position
+        let now = position.isFinite ? min(max(position, 0), duration) : 0
+        return HStack(spacing: 12) {
+            Text(MPVOptionsMenu.clock(now))
+                .monospacedDigit()
+                .accessibilityHidden(true)
+            Slider(value: Binding(get: { now }, set: { value in
+                session.showControls()
+                if landscapeScrubbing {
+                    scrubbing = value
+                } else {
+                    // VoiceOver's increment/decrement may change a Slider without a touch drag.
+                    session.seek(to: value)
+                }
+            }), in: 0...max(duration, 1), onEditingChanged: { editing in
+                if editing {
+                    if !landscapeScrubbing {
+                        landscapeScrubbing = true
+                        scrubbing = now
+                        session.beginMenuTracking()
+                    }
+                } else {
+                    finishLandscapeScrub(commit: true)
+                }
+            })
+            .tint(.white)
+            .controlSize(.small)
+            .frame(minHeight: 44)
+            .disabled(duration <= 0)
+            .accessibilityLabel("Playback position")
+            .accessibilityValue(Text("\(MPVOptionsMenu.clock(now)) elapsed, \(MPVOptionsMenu.clock(max(0, duration - now))) remaining"))
+            Text("-" + MPVOptionsMenu.clock(max(0, duration - now)))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.88))
+                .accessibilityHidden(true)
+        }
+        .font(.subheadline.weight(.medium))
+    }
+
+    private func finishLandscapeScrub(commit: Bool) {
+        guard landscapeScrubbing else { return }
+        if commit, let target = scrubbing { session.seek(to: target) }
+        scrubbing = nil
+        landscapeScrubbing = false
+        session.endMenuTracking()
+    }
+    #endif
+
 }
 
 /// What a key just did: "Muted", the volume level, the subtitles chosen…

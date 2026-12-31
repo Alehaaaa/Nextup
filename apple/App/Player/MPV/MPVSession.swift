@@ -77,6 +77,17 @@ final class MPVSession {
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var appliedSubtitleStyle: SubtitleStyle?
+    #if os(iOS)
+    /// View-local clearance, not a saved preference. Never replace mpv's rendered captions
+    /// with a second SwiftUI text layer; styled and bitmap tracks keep their own renderer.
+    @ObservationIgnored private var subtitlePositionLimit: Double?
+
+    func setSubtitlePositionLimit(_ limit: Double?) {
+        guard limit != subtitlePositionLimit else { return }
+        subtitlePositionLimit = limit
+        applySubtitleStyle()
+    }
+    #endif
 
     /// The subtitle look, shared with Settings: changes show on the playing video straight away.
     var subtitleStyle: SubtitleStyle {
@@ -85,7 +96,12 @@ final class MPVSession {
     }
 
     func applySubtitleStyle() {
+        #if os(iOS)
+        var style = model.preferences.subtitleStyle
+        style.position = PlayerChromeLayout.subtitlePosition(preferred: style.position, limit: subtitlePositionLimit)
+        #else
         let style = model.preferences.subtitleStyle
+        #endif
         guard style != appliedSubtitleStyle else { return }
         appliedSubtitleStyle = style
         player.apply(style)
