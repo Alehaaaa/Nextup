@@ -12,6 +12,12 @@ enum AppPage: Hashable {
     case downloadManager
     case playlists
     case tasteMatch
+    #if os(iOS)
+    case movieDNA
+    case universes
+    case universe(TMDBRef)
+    case orbit
+    #endif
 }
 
 struct AppPageView: View {
@@ -29,6 +35,12 @@ struct AppPageView: View {
         case .downloadManager: DownloadManagerView()
         case .playlists: IPTVPlaylistsView()
         case .tasteMatch: TasteMatchView()
+        #if os(iOS)
+        case .movieDNA: MovieDNAView()
+        case .universes: UniversesView()
+        case .universe(let ref): UniverseTimelineView(ref: ref)
+        case .orbit: OrbitView()
+        #endif
         }
     }
 }

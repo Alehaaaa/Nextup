@@ -138,6 +138,9 @@ struct TasteMatchView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("Taste Options", systemImage: "ellipsis.circle") {
+                    #if os(iOS)
+                    NavigationLink(value: AppPage.movieDNA) { Label("Movie DNA", systemImage: "waveform.path") }
+                    #endif
                     Button("Rating History", systemImage: "clock") { showsHistory = true }
                     Button("Reset Taste Ratings…", systemImage: "arrow.counterclockwise", role: .destructive) { asksReset = true }
                         .disabled(deck.loading)

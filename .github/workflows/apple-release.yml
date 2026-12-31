@@ -53,7 +53,7 @@ jobs:
         xcodebuild -version
 
     - name: Test release regression suites
-      run: swift test --package-path apple/Packages/NextupKit --filter 'TraktAuthTests|SourcePreferencesSyncTests|DirectorDiscoveryTests|PlaybackTimeRemainingTests|PlaybackSystemMediaPolicyTests|OfflineQueuePolicyTests|ResumeSyncTests'
+      run: swift test --package-path apple/Packages/NextupKit --filter 'TraktAuthTests|SourcePreferencesSyncTests|DirectorDiscoveryTests|PlaybackTimeRemainingTests|PlaybackSystemMediaPolicyTests|DiscoverySignalsTests|OfflineQueuePolicyTests|ResumeSyncTests'
 
     - name: Generate Xcode project
       working-directory: apple
@@ -134,9 +134,11 @@ jobs:
         BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
         SOURCE_URL="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$SOURCE_BRANCH/apps.json"
 
+        notes_file=""
         notes_args=()
         if [[ -s "$PWD/apple/ReleaseNotes/$NEXTUP_VERSION.md" ]]; then
-          notes_args=(--notes-file "$PWD/apple/ReleaseNotes/$NEXTUP_VERSION.md")
+          notes_file="$PWD/apple/ReleaseNotes/$NEXTUP_VERSION.md"
+          notes_args=(--notes-file "$notes_file")
         fi
 
         if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
@@ -172,7 +174,7 @@ jobs:
             --branch "$GITHUB_REF_NAME" \
             --sha "$GITHUB_SHA" \
             --commit-message "$COMMIT_MESSAGE" \
-            --flavor native "${notes_args[@]}"
+            --flavor native ${notes_args[@]+"${notes_args[@]}"}
 
           git -C "$SRC" add apps.json
           git -C "$SRC" commit -q -m "Publish native build ${{ github.run_number }} from ${GITHUB_SHA::7}"
@@ -185,8 +187,8 @@ jobs:
 
         printf 'Native SwiftUI build of commit %s on %s.\n\n**iOS:** %s\n\n**SideStore source:** %s\n' \
           "$GITHUB_SHA" "$GITHUB_REF_NAME" "$IPA_NAME" "$SOURCE_URL" > "$RUNNER_TEMP/notes.md"
-        if [[ ${#notes_args[@]} -gt 0 ]]; then
-          cat "${notes_args[1]}" > "$RUNNER_TEMP/whats-new.md"
+        if [[ -n "$notes_file" ]]; then
+          cat "$notes_file" > "$RUNNER_TEMP/whats-new.md"
           printf '\n' >> "$RUNNER_TEMP/whats-new.md"
           cat "$RUNNER_TEMP/notes.md" >> "$RUNNER_TEMP/whats-new.md"
           mv "$RUNNER_TEMP/whats-new.md" "$RUNNER_TEMP/notes.md"

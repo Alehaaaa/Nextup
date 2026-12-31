@@ -120,6 +120,14 @@ public struct CollectionDetail: Hashable, Sendable {
     public var ref: TMDBRef
     public var overview: String
     public var parts: [MediaItem]
+    public var releaseDates: [Int: Date] = [:]
+
+    public func releasedParts(asOf date: Date = Date()) -> [MediaItem] {
+        parts.filter { item in
+            guard let id = item.tmdbID, let released = releaseDates[id] else { return false }
+            return released <= date
+        }
+    }
 }
 
 extension TMDBClient {
@@ -382,10 +390,21 @@ extension TMDBClient {
             let parts: [Title]
         }
         let raw: Raw = try await get("/collection/\(id)", [:])
-        let parts = raw.parts.compactMap { $0.item(defaultKind: .movie) }
-            .sorted { ($0.year ?? Int.max) < ($1.year ?? Int.max) }
+        let ordered = raw.parts.sorted {
+            let lhs = $0.release_date.flatMap { Self.dateFormatter.date(from: $0) } ?? .distantFuture
+            let rhs = $1.release_date.flatMap { Self.dateFormatter.date(from: $0) } ?? .distantFuture
+            return lhs == rhs ? $0.id < $1.id : lhs < rhs
+        }
+        var dates: [Int: Date] = [:]
+        var seen = Set<Int>()
+        var parts: [MediaItem] = []
+        for title in ordered where seen.insert(title.id).inserted {
+            guard let item = title.item(defaultKind: .movie), !item.title.isEmpty else { continue }
+            parts.append(item)
+            if let date = title.release_date.flatMap({ Self.dateFormatter.date(from: $0) }) { dates[title.id] = date }
+        }
         return CollectionDetail(ref: TMDBRef(id: raw.id, name: raw.name, imageURL: Self.image(raw.backdrop_path, "w1280")),
-                                overview: raw.overview ?? "", parts: parts)
+                                overview: raw.overview ?? "", parts: parts, releaseDates: dates)
     }
 }
 

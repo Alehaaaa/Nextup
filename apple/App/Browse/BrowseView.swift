@@ -94,6 +94,9 @@ struct BrowseView: View {
         #endif
         return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                #if os(iOS)
+                if isDiscoverRoot { DiscoverExperiences() }
+                #endif
                 if let ref = personRef {
                     #if os(macOS)
                     PersonHeader(ref: ref, detail: person, isLoading: person == nil && loadingFirstPage,
