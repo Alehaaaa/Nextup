@@ -25,6 +25,8 @@ final class PictureInPicture: NSObject {
     @ObservationIgnored var onRestore: ((@escaping (Bool) -> Void) -> Void)?
     /// Picture in Picture ended.
     @ObservationIgnored var onStop: (() -> Void)?
+    /// Route the system's playback controls through the owning session, including interruption policy.
+    @ObservationIgnored var onSetPlaying: ((Bool) -> Void)?
 
     @ObservationIgnored private weak var player: MPVPlayer?
     @ObservationIgnored private var controller: AVPictureInPictureController?
@@ -105,7 +107,7 @@ extension PictureInPicture: AVPictureInPictureControllerDelegate {
 
 extension PictureInPicture: AVPictureInPictureSampleBufferPlaybackDelegate {
     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
-        onMain { if playing { player?.play() } else { player?.pause() } }
+        onMain { onSetPlaying?(playing) }
     }
 
     nonisolated func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {

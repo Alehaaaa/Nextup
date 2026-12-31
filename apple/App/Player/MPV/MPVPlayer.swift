@@ -86,6 +86,13 @@ final class MPVPlayer {
         set("vo", "gpu-next")
         set("gpu-api", "vulkan")
         set("hwdec", "videotoolbox")
+        #if os(iOS)
+        // mpv's iOS AudioUnit driver otherwise sets AVAudioSession.mixWithOthers, which can
+        // prevent the app from becoming Now Playing even if Swift configured .playback first.
+        // Keep native decoding/output and let iOS arbitrate exclusive media ownership.
+        set("audio-exclusive", "yes")
+        set("input-media-keys", "no")
+        #endif
         #if os(macOS)
         // AVFoundation output first: mpv's CoreAudio output crashed (hotplug_cb → mp_msg on a freed
         // log) when the audio device changed mid-start, e.g. AirPods moving to the iPhone.
@@ -150,7 +157,7 @@ final class MPVPlayer {
 
     @ObservationIgnored private var loadTiming: (started: ContinuousClock.Instant, fileLoaded: Bool)?
 
-    func load(_ url: URL, startAt seconds: Double, audio: URL? = nil) {
+    func load(_ url: URL, startAt seconds: Double, audio: URL? = nil, startPaused: Bool = false) {
         pendingAudio = audio
         Log.info("mpv load \(Log.redact(url)) at \(Int(seconds)) s", "mpv")
         isLoaded = false
@@ -177,9 +184,11 @@ final class MPVPlayer {
         var options: [String] = []
         if seconds > 5 { options.append("start=\(Int(seconds))") }
         loadTiming = (.now, false)
+        // Preserve a system pause if the next item resolves while a call or route loss is active.
+        if startPaused { options.append("pause=yes"); setFlag("pause", true) }
         command("loadfile", url.isFileURL ? url.path : url.absoluteString, "replace", "-1", options.joined(separator: ","))
-        setFlag("pause", false)
-        isPaused = false
+        setFlag("pause", startPaused)
+        setPaused(startPaused)
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.poll() }

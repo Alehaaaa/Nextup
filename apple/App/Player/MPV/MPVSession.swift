@@ -59,6 +59,8 @@ final class MPVSession {
     #if os(iOS)
     let pictureInPicture: PictureInPicture
     let airPlay: AirPlayHandoff
+    @ObservationIgnored private var mediaInterruption = PlaybackSystemMediaPolicy()
+    @ObservationIgnored private var audioSessionActive = false
     #endif
 
     @ObservationIgnored private let model: AppModel
@@ -97,21 +99,28 @@ final class MPVSession {
         self.model = model
         info = PlayerInfo(request: request)
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo)
-        try? AVAudioSession.sharedInstance().setActive(true)
         pictureInPicture = PictureInPicture(player: player)
         airPlay = AirPlayHandoff(player: player, url: request.url)
         observeApp()
+        observeSystemMedia()
+        pictureInPicture.onSetPlaying = { [weak self] playing in
+            if playing { self?.play() } else { self?.pause() }
+        }
         #endif
         player.onEnd = { [weak self] in self?.itemEnded() }
         tickTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
         applySubtitleStyle()
-        start(request)
-        showControls()
         let nowPlaying = NowPlaying(session: self)
         self.nowPlaying = nowPlaying
+        // Register Apple's remote commands before the first audio begins, not after mpv starts.
+        #if os(iOS)
+        _ = activateAudioSession()
+        #endif
+        start(request)
+        showControls()
+        nowPlaying.update()
         #if os(iOS)
         player.onPauseChange = { [weak pictureInPicture, weak nowPlaying] _ in
             pictureInPicture?.invalidate()
@@ -140,7 +149,12 @@ final class MPVSession {
         #endif
         let resume = request.isClip ? 0 : model.resumePosition(for: request.item, season: request.season, episode: request.episode) ?? 0
         Log.info("Play \(request.displayTitle) · source \(request.sourceLabel ?? "-") · \(Log.redact(request.url))", "player")
-        player.load(request.url, startAt: resume.isFinite && resume > 0 ? resume : 0, audio: request.audioURL)
+        #if os(iOS)
+        let startPaused = mediaInterruption.mustStayPaused || !audioSessionActive
+        #else
+        let startPaused = false
+        #endif
+        player.load(request.url, startAt: resume.isFinite && resume > 0 ? resume : 0, audio: request.audioURL, startPaused: startPaused)
         if !request.isClip { Task { await loadSubtitles() } }
         info = PlayerInfo(request: request)
         let tmdb = model.tmdb
@@ -176,16 +190,32 @@ final class MPVSession {
     var isPaused: Bool { tv?.isPaused ?? player.isPaused }
 
     func togglePause() {
-        if let tv { tv.togglePause() } else { player.togglePause() }
+        if isPaused { play() } else { pause() }
         showControls()
     }
 
-    func play() {
+    @discardableResult
+    func play() -> Bool {
+        guard !closed, player.failure == nil else { return false }
+        #if os(iOS)
+        guard !mediaInterruption.isInterrupted, activateAudioSession() else { return false }
+        mediaInterruption.userPlayed()
+        #endif
         if let tv { if tv.isPaused { tv.togglePause() } } else { player.play() }
+        nowPlaying?.update()
+        return true
     }
 
     func pause() {
+        #if os(iOS)
+        mediaInterruption.userPaused()
+        #endif
+        pauseTransport()
+    }
+
+    private func pauseTransport() {
         if let tv { if !tv.isPaused { tv.togglePause() } } else { player.pause() }
+        nowPlaying?.update()
     }
 
     func seek(to seconds: Double) {
@@ -399,6 +429,13 @@ final class MPVSession {
         #endif
         Log.info("Closed at \(Int(position)) of \(Int(duration)) s", "player")
         player.shutdown()
+        #if os(iOS)
+        if audioSessionActive {
+            do { try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+            catch { Log.error("Audio session deactivation: \(Log.describe(error))", "player") }
+            audioSessionActive = false
+        }
+        #endif
     }
 
     // MARK: Audio
@@ -448,6 +485,63 @@ final class MPVSession {
     // MARK: Background
 
     #if os(iOS)
+    /// MPV decodes the video, but iOS owns the audio session, Now Playing and accessories.
+    /// A non-mixing session is required for the system to route AirPods media commands here.
+    @discardableResult
+    private func activateAudioSession() -> Bool {
+        let audio = AVAudioSession.sharedInstance()
+        do {
+            // Avoid resetting the category/route on an ordinary play/pause toggle.
+            if !audioSessionActive || audio.category != .playback || audio.mode != .moviePlayback || audio.categoryOptions.contains(.mixWithOthers) {
+                try audio.setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo, options: [])
+            }
+            if !audioSessionActive {
+                // The explicit route observer is the fallback if this preference is unavailable.
+                try? audio.setPrefersInterruptionOnRouteDisconnect(true)
+                try audio.setActive(true)
+                audioSessionActive = true
+            }
+            return true
+        } catch {
+            audioSessionActive = false
+            Log.error("Audio session activation: \(Log.describe(error))", "player")
+            return false
+        }
+    }
+
+    private func observeSystemMedia() {
+        let audio = AVAudioSession.sharedInstance()
+        let center = NotificationCenter.default
+        appObservers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: audio, queue: .main) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue
+            let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.uintValue ?? 0
+            MainActor.assumeIsolated {
+                guard let self, !self.closed, let type, let interruption = AVAudioSession.InterruptionType(rawValue: type) else { return }
+                switch interruption {
+                case .began:
+                    self.mediaInterruption.interruptionBegan(wasPlaying: !self.isPaused)
+                    self.audioSessionActive = false
+                    self.pauseTransport()
+                case .ended:
+                    let canResume = UIApplication.shared.applicationState == .active || self.pictureInPicture.isActive || self.airPlay.isActive
+                    let resume = self.mediaInterruption.interruptionEnded(shouldResume: AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume), canResume: canResume)
+                    if resume { _ = self.play() }
+                @unknown default: break
+                }
+            }
+        })
+        appObservers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: audio, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue
+            MainActor.assumeIsolated {
+                guard let self, !self.closed, reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+                // Headphones removed or a wireless route lost: never continue on the phone speaker.
+                // Connecting a new device or a deliberate output override is not a disconnect.
+                self.mediaInterruption.routeDisconnected()
+                self.pauseTransport()
+            }
+        })
+    }
+
     /// iOS allows no GPU work in the background: playback pauses there unless Picture in Picture
     /// (which draws on the CPU) or AirPlay is playing.
     private func observeApp() {
@@ -455,7 +549,7 @@ final class MPVSession {
             NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, !self.pictureInPicture.isActive, !self.airPlay.isActive else { return }
-                    self.player.pause()
+                    self.pause()
                     self.player.suspendVideo()
                 }
             },

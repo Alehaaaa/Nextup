@@ -131,7 +131,7 @@ struct MPVPlayerScreen: View {
                              detailsFrame: detailsFrame, detailTab: $detailTab, showsPausedPanel: pausedPanelShowing,
                              isCompact: compact, isPaused: session.isPaused, controlsVisible: session.controlsVisible,
                              subtitleCue: player.subtitleCue,
-                             play: { session.play() }, pause: { session.pause() }, seek: { session.seek(to: $0) },
+                             play: { _ = session.play() }, pause: { session.pause() }, seek: { session.seek(to: $0) },
                              playEpisode: { episode in Task { await session.play(episode: episode) } })
     }
 

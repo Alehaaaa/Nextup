@@ -47,9 +47,15 @@ final class NowPlaying {
         center.skipBackwardCommand.preferredIntervals = [10]
         center.skipForwardCommand.preferredIntervals = [10]
         center.changePlaybackRateCommand.supportedPlaybackRates = [0.5, 0.75, 1, 1.25, 1.5, 2]
-        on(center.playCommand) { session, _ in session.play(); return .success }
+        on(center.playCommand) { session, _ in session.play() ? .success : .commandFailed }
         on(center.pauseCommand) { session, _ in session.pause(); return .success }
-        on(center.togglePlayPauseCommand) { session, _ in session.togglePause(); return .success }
+        on(center.togglePlayPauseCommand) { session, _ in
+            if session.isPaused {
+                guard session.play() else { return .commandFailed }
+            } else { session.pause() }
+            session.showControls()
+            return .success
+        }
         on(center.stopCommand) { session, _ in session.pause(); return .success }
         on(center.skipBackwardCommand) { session, value in Self.skip(session, -(value ?? 10)) }
         on(center.skipForwardCommand) { session, value in Self.skip(session, value ?? 10) }
@@ -130,7 +136,7 @@ final class NowPlaying {
     }
 
     private func perform(_ action: Action, _ value: Double?) -> MPRemoteCommandHandlerStatus {
-        guard let session, session.player.failure == nil else { return .noActionableNowPlayingItem }
+        guard Self.current === self, let session, session.player.failure == nil else { return .noActionableNowPlayingItem }
         let status = action(session, value)
         update()
         return status
