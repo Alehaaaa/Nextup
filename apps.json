@@ -3,7 +3,7 @@
   "identifier": "io.github.alehaaaa.nextup.native.commits",
   "subtitle": "The native Nextup app for iPhone and iPad.",
   "description": "Nextup is an independent, unofficial fork of Debrify with a Reels feed, Continue Watching synced across Trakt, Simkl and MDBList, offline-first downloads and a reworked glass interface.\n\nEvery commit to swift in Alehaaaa/Nextup is built automatically and published here with a changelog of what changed since the previous build, so updates show up right in SideStore or AltStore. The source keeps the last few builds, so you can always roll back.\n\nNot affiliated with or endorsed by the official Debrify project.",
-  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/Nextup/cc0da9e69bb93bd3aa7aa5e8e1e4a789a6708717/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+  "iconURL": "https://raw.githubusercontent.com/Alehaaaa/Nextup/8660514d049d83e49a96f546c30f875d7c1a37dd/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
   "website": "https://github.com/Alehaaaa/Nextup",
   "tintColor": "#7C4DFF",
   "featuredApps": [
@@ -16,11 +16,20 @@
       "developerName": "Alehaaaa",
       "subtitle": "Nextup for iPhone and iPad.",
       "localizedDescription": "A native SwiftUI rebuild of Nextup, shared with the Mac app. It is in early development and does not yet have every feature of the main app.\n\n• TMDB home rows, search and title pages\n• Stremio addons for catalogs and streams\n• Real-Debrid and TorBox playback\n• Trakt sign-in, scrobbling, paused items and watchlist\n• Continue Watching on this device\n\nNextup doesn't host or provide any content; you connect the services you already use.\n\nThese builds are made by GitHub Actions. SideStore or AltStore re-signs them with your own certificate on install. Nextup is an independent fork of Debrify and isn't affiliated with the official project.",
-      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/Nextup/cc0da9e69bb93bd3aa7aa5e8e1e4a789a6708717/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
+      "iconURL": "https://raw.githubusercontent.com/Alehaaaa/Nextup/8660514d049d83e49a96f546c30f875d7c1a37dd/apple/App/Resources/Assets.xcassets/AppIcon.appiconset/icon-ios-1024.png",
       "tintColor": "#7C4DFF",
       "category": "entertainment",
       "screenshots": {},
       "versions": [
+        {
+          "version": "0.2.10",
+          "buildVersion": "202612311620",
+          "date": "2026-12-31T16:29:43Z",
+          "localizedDescription": "What’s New:\n- Discover now has three new ways to find movies: Movie DNA, Universes and Orbit.\n- Your Movie DNA uses Taste Match reactions, favorites and viewing history, with clear confidence and supporting-title counts. Rate more films to refine the recommendations.\n- Explore real TMDB film collections in release order, track your watched progress and find the next unwatched film.\n- Choose a color in Orbit to uncover films with similar artwork palettes.\n\nBuild 202612311620 from swift@8660514\nhttps://github.com/Alehaaaa/Nextup/compare/ba28ddf...8660514",
+          "downloadURL": "https://github.com/Alehaaaa/Nextup/releases/download/native-build-148-8660514/nextup-native-ios-148-8660514.ipa",
+          "size": 19554076,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "0.2.8",
           "buildVersion": "202612311504",
@@ -100,15 +109,6 @@
           "localizedDescription": "What’s New:\n- Sources & Filters now sync between Nextup devices on the same WebDAV account and folder. This includes preferred and ignored keywords, quality and file size limits, codec and HDR filters, and source order.\n- Show tiles in Downloads now show how many episodes are downloaded, not how many remain to watch.\n\nBuild 202612161327 from swift@d379895\nhttps://github.com/Alehaaaa/Nextup/compare/080f4d9...d379895",
           "downloadURL": "https://github.com/Alehaaaa/Nextup/releases/download/native-build-139-d379895/nextup-native-ios-139-d379895.ipa",
           "size": 18520832,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.1009",
-          "buildVersion": "202612161137",
-          "date": "2026-12-16T11:47:03Z",
-          "localizedDescription": "What’s New:\n- The purple Nextup icon now appears on the iPhone and iPad Home Screen and in AltStore and SideStore.\n- Settings starts with Home and puts Hide Spoilers under Home → Title Details.\n- Trakt shows watched counts after a successful sync and opens invite-code entry only when you choose to connect.\n\nBuild 202612161137 from swift@080f4d9\nhttps://github.com/Alehaaaa/nextup/compare/4344320...080f4d9",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-138-080f4d9/nextup-native-ios-138-080f4d9.ipa",
-          "size": 18504354,
           "minOSVersion": "26.0"
         }
       ],
