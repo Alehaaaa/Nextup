@@ -428,10 +428,22 @@ struct OrbitView: View {
     private var key: Key { Key(accounts: model.accountsRevision, refresh: refresh) }
     private var swatch: OrbitSwatch { OrbitSwatch.all.first { $0.name == selected } ?? OrbitSwatch.all[0] }
     private var ranked: [MediaItem] {
-        samples.map { ($0.item, ($0.scores[swatch.name] ?? 0)) }
-            .filter { $0.1 > 0.025 }
-            .sorted { $0.1 == $1.1 ? $0.0.id < $1.0.id : $0.1 > $1.1 }
-            .prefix(24).map(\.0)
+        let name = swatch.name
+        var scored: [(item: MediaItem, score: Double)] = []
+        for sample in samples {
+            let score: Double = sample.scores[name] ?? 0
+            if score > 0.025 {
+                scored.append((item: sample.item, score: score))
+            }
+        }
+        scored.sort { lhs, rhs in
+            if lhs.score == rhs.score {
+                return lhs.item.id < rhs.item.id
+            }
+            return lhs.score > rhs.score
+        }
+        let top = scored.prefix(24)
+        return top.map { $0.item }
     }
 
     var body: some View {
