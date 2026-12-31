@@ -22,6 +22,15 @@
       "screenshots": {},
       "versions": [
         {
+          "version": "0.2.8",
+          "buildVersion": "202612311504",
+          "date": "2026-12-31T15:12:49Z",
+          "localizedDescription": "What’s New:\n- Nextup now uses a non-mixing iOS audio session for native system media control.\n- AirPods and other system playback commands control the active player; disconnecting headphones pauses playback.\n- Audio interruptions respect iOS resume permission, and closing playback releases media ownership.\n\nBuild 202612311504 from swift@ba28ddf\nhttps://github.com/Alehaaaa/Nextup/commit/ba28ddf00d140f06d5d2fd7acae41ab668e2c9d9",
+          "downloadURL": "https://github.com/Alehaaaa/Nextup/releases/download/native-build-146-ba28ddf/nextup-native-ios-146-ba28ddf.ipa",
+          "size": 19348505,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.7",
           "buildVersion": "202612211748",
           "date": "2026-12-21T18:22:10Z",
@@ -100,15 +109,6 @@
           "localizedDescription": "What’s New:\n- The purple Nextup icon now appears on the iPhone and iPad Home Screen and in AltStore and SideStore.\n- Settings starts with Home and puts Hide Spoilers under Home → Title Details.\n- Trakt shows watched counts after a successful sync and opens invite-code entry only when you choose to connect.\n\nBuild 202612161137 from swift@080f4d9\nhttps://github.com/Alehaaaa/nextup/compare/4344320...080f4d9",
           "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-138-080f4d9/nextup-native-ios-138-080f4d9.ipa",
           "size": 18504354,
-          "minOSVersion": "26.0"
-        },
-        {
-          "version": "0.1.1008",
-          "buildVersion": "202612161113",
-          "date": "2026-12-16T11:23:02Z",
-          "localizedDescription": "What’s New:\n- Nextup has a new purple icon across the apps and native install sources.\n- Settings starts with Home, uses matching icons, and puts Hide Spoilers under Home → Title Details instead of Playback.\n- Trakt keeps the sign-in flow open, asks for a code only when you choose to connect, and shows watched counts after a successful sync.\n\nBuild 202612161113 from swift@4344320\nhttps://github.com/Alehaaaa/nextup/compare/fa0ea9e...4344320",
-          "downloadURL": "https://github.com/Alehaaaa/nextup/releases/download/native-build-137-4344320/nextup-native-ios-137-4344320.ipa",
-          "size": 18840901,
           "minOSVersion": "26.0"
         }
       ],
